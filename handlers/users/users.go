@@ -1,0 +1,281 @@
+package users
+
+import (
+	"go.laravel.com/auth"
+	"go.laravel.com/hash"
+	"go.laravel.com/inertia"
+	"go.laravel.com/model"
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
+
+	"app/actions"
+	"app/models"
+	"app/policies"
+)
+
+type UserFilters struct {
+	Search     string `json:"search"`
+	Role       string `json:"role"`
+	InstansiID *int64 `json:"instansi_id"`
+}
+
+type StoreUser struct {
+	Name             string      `json:"name"`
+	Email            string      `json:"email" transform:"lowercase"`
+	Password         string      `json:"password"`
+	Role             models.Role `json:"role"`
+	InstansiID       *int64      `json:"instansi_id"`
+	DivisiID         *int64      `json:"divisi_id"`
+	CanViewSensitive bool        `json:"can_view_sensitive"`
+	IsActive         bool        `json:"is_active"`
+}
+
+func (StoreUser) Authorize(r *web.Request) error {
+	return auth.Authorize(r, policies.CreateUser())
+}
+
+func (f *StoreUser) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Name, rule.Required, rule.Max(255)),
+		rule.Field(&f.Email, rule.Required, rule.Email, rule.Max(255), model.Unique[models.User]()),
+		rule.Field(&f.Password, rule.Required, rule.Min(8), hash.Password),
+		rule.Field(&f.Role, rule.Required, rule.In(models.RolePicDivisi, models.RolePicMaster, models.RoleAdmin, models.RoleTI)),
+		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
+		rule.Field(&f.DivisiID, model.Exists[models.Divisi]()),
+	)
+}
+
+type UpdateUser struct {
+	Name             string      `json:"name"`
+	Email            string      `json:"email" transform:"lowercase"`
+	Password         *string     `json:"password"`
+	Role             models.Role `json:"role"`
+	InstansiID       *int64      `json:"instansi_id"`
+	DivisiID         *int64      `json:"divisi_id"`
+	CanViewSensitive bool        `json:"can_view_sensitive"`
+	IsActive         bool        `json:"is_active"`
+
+	target models.User
+}
+
+func (f *UpdateUser) Authorize(r *web.Request) error {
+	return auth.Authorize(r, policies.UpdateUser(&f.target))
+}
+
+func (f *UpdateUser) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Name, rule.Required, rule.Max(255)),
+		rule.Field(&f.Email, rule.Required, rule.Email, rule.Max(255), model.Unique[models.User]().Ignore(&f.target)),
+		rule.Field(&f.Password, rule.Min(8), hash.Password),
+		rule.Field(&f.Role, rule.Required, rule.In(models.RolePicDivisi, models.RolePicMaster, models.RoleAdmin, models.RoleTI)),
+		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
+		rule.Field(&f.DivisiID, model.Exists[models.Divisi]()),
+	)
+}
+
+func Index(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, policies.ViewAnyUser()); err != nil {
+		return web.Fail(err)
+	}
+
+	filters, err := r.Query[UserFilters]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	query := model.Query[models.User]().With("instansi", "divisi")
+	if filters.Search != "" {
+		pattern := "%" + filters.Search + "%"
+		query = query.WhereGroup(func(q *model.Builder[models.User]) *model.Builder[models.User] {
+			return q.WhereLike("name", pattern, false).OrWhereLike("email", pattern, false)
+		})
+	}
+	if filters.Role != "" {
+		query = query.WhereEq("role", filters.Role)
+	}
+	if filters.InstansiID != nil && *filters.InstansiID > 0 {
+		query = query.WhereEq("instansi_id", *filters.InstansiID)
+	}
+
+	users, err := query.OrderBy("id").Paginate(r, r.Page(15))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	instansis, err := model.Query[models.Instansi]().OrderBy("code").OrderBy("id").Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	divisis, err := model.Query[models.Divisi]().OrderBy("code").OrderBy("id").Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("Users/Index", inertia.Props{
+		"users":     users,
+		"instansis": instansis,
+		"divisis":   divisis,
+		"filters":   filters,
+	})
+}
+
+func Store(r *web.Request) *web.Response {
+	form, err := r.Validate[StoreUser]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	actor := models.CurrentUser(r)
+	if form.Role == models.RoleTI && !actor.IsTI() {
+		return web.Fail(auth.Deny("Hanya TI yang dapat membuat akun TI."))
+	}
+
+	if resp := validateDivisiBelongsToInstansi(r, form.InstansiID, form.DivisiID); resp != nil {
+		return resp
+	}
+
+	hashed, err := hash.Make(r, form.Password)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	user := models.User{
+		Name:             form.Name,
+		Email:            form.Email,
+		Password:         hashed,
+		Role:             form.Role,
+		InstansiID:       form.InstansiID,
+		DivisiID:         form.DivisiID,
+		CanViewSensitive: form.CanViewSensitive,
+		IsActive:         form.IsActive,
+	}
+	if err := model.Create(r, &user); err != nil {
+		return web.Fail(err)
+	}
+
+	_ = actions.RecordAudit(r, actor, "user.created", "user", &user.ID, nil, auditUserSnapshot(&user), nil)
+
+	inertia.Flash(r, "toast", "Pengguna berhasil ditambahkan.")
+
+	return web.Back()
+}
+
+func Update(r *web.Request) *web.Response {
+	target, err := model.FromRoute[models.User](r, "user")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form := UpdateUser{target: target}
+	if err := r.ValidateInto(&form); err != nil {
+		return web.Fail(err)
+	}
+
+	actor := models.CurrentUser(r)
+	if actor.ID == target.ID && !form.IsActive {
+		return web.Invalid("is_active", "Tidak dapat menonaktifkan akun sendiri.")
+	}
+	if form.Role == models.RoleTI && !actor.IsTI() {
+		return web.Fail(auth.Deny("Hanya TI yang dapat menetapkan role TI."))
+	}
+
+	if resp := validateDivisiBelongsToInstansi(r, form.InstansiID, form.DivisiID); resp != nil {
+		return resp
+	}
+
+	oldValues := auditUserSnapshot(&target)
+
+	target.Name = form.Name
+	target.Email = form.Email
+	target.Role = form.Role
+	target.InstansiID = form.InstansiID
+	target.DivisiID = form.DivisiID
+	target.CanViewSensitive = form.CanViewSensitive
+	target.IsActive = form.IsActive
+
+	if form.Password != nil && *form.Password != "" {
+		hashed, err := hash.Make(r, *form.Password)
+		if err != nil {
+			return web.Fail(err)
+		}
+		target.Password = hashed
+	}
+
+	if err := model.Save(r, &target); err != nil {
+		return web.Fail(err)
+	}
+
+	_ = actions.RecordAudit(r, actor, "user.updated", "user", &target.ID, oldValues, auditUserSnapshot(&target), nil)
+
+	inertia.Flash(r, "toast", "Pengguna berhasil diperbarui.")
+
+	return web.Back()
+}
+
+func Destroy(r *web.Request) *web.Response {
+	target, err := model.FromRoute[models.User](r, "user")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := auth.Authorize(r, policies.DeleteUser(&target)); err != nil {
+		return web.Fail(err)
+	}
+
+	oldActive := target.IsActive
+	target.IsActive = false
+	if err := model.Save(r, &target); err != nil {
+		return web.Fail(err)
+	}
+
+	_ = actions.RecordAudit(
+		r,
+		models.CurrentUser(r),
+		"user.deactivated",
+		"user",
+		&target.ID,
+		map[string]any{"is_active": oldActive},
+		map[string]any{"is_active": false},
+		nil,
+	)
+
+	inertia.Flash(r, "toast", "Pengguna berhasil dinonaktifkan.")
+
+	return web.Back()
+}
+
+func validateDivisiBelongsToInstansi(r *web.Request, instansiID, divisiID *int64) *web.Response {
+	if divisiID == nil {
+		return nil
+	}
+	if instansiID == nil {
+		return web.Invalid("divisi_id", "Instansi harus dipilih jika divisi diisi.")
+	}
+
+	exists, err := model.Query[models.Divisi]().
+		WhereEq("id", *divisiID).
+		WhereEq("instansi_id", *instansiID).
+		Exists(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !exists {
+		return web.Invalid("divisi_id", "Divisi tidak sesuai dengan instansi yang dipilih.")
+	}
+
+	return nil
+}
+
+func auditUserSnapshot(user *models.User) map[string]any {
+	return map[string]any{
+		"name":               user.Name,
+		"email":              user.Email,
+		"role":               user.Role,
+		"instansi_id":        user.InstansiID,
+		"divisi_id":          user.DivisiID,
+		"can_view_sensitive": user.CanViewSensitive,
+		"is_active":          user.IsActive,
+	}
+}

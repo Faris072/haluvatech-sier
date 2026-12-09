@@ -1,0 +1,95 @@
+package routes
+
+import (
+	"net/http"
+
+	"go.laravel.com/auth"
+	"go.laravel.com/config"
+	"go.laravel.com/routing"
+	"go.laravel.com/web"
+
+	"app/handlers/auditlogs"
+	"app/handlers/dashboard"
+	"app/handlers/dictionary"
+	"app/handlers/divisis"
+	"app/handlers/instansis"
+	"app/handlers/masterdata"
+	"app/handlers/profile"
+	"app/handlers/profilepasswords"
+	"app/handlers/recap"
+	"app/handlers/reconciliation"
+	"app/handlers/sessions"
+	"app/handlers/submissions"
+	"app/handlers/users"
+	"app/handlers/welcome"
+)
+
+func Web(route *routing.Router, cfg *config.Config) {
+	route.Get("/", welcome.Show).Name("home")
+
+	route.Middleware(auth.RedirectIfAuthenticated{}).Group(func(route *routing.Router) {
+		route.Get("/login", sessions.Create).Name("login")
+		route.Post("/login", sessions.Store).Name("login.store")
+	})
+
+	route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
+		route.Get("/dashboard", dashboard.Show).Name("dashboard")
+		route.Post("/logout", sessions.Destroy).Name("logout")
+
+		route.Get("/profile", profile.Edit).Name("profile.edit")
+		route.Put("/profile", profile.Update).Name("profile.update")
+		route.Put("/profile/password", profilepasswords.Update).Name("profile.password.update")
+
+		route.Get("/instansis", instansis.Index).Name("instansis.index")
+		route.Post("/instansis", instansis.Store).Name("instansis.store")
+		route.Put("/instansis/{instansi}", instansis.Update).Name("instansis.update")
+		route.Delete("/instansis/{instansi}", instansis.Destroy).Name("instansis.destroy")
+
+		route.Get("/divisis", divisis.Index).Name("divisis.index")
+		route.Post("/divisis", divisis.Store).Name("divisis.store")
+		route.Put("/divisis/{divisi}", divisis.Update).Name("divisis.update")
+		route.Delete("/divisis/{divisi}", divisis.Destroy).Name("divisis.destroy")
+
+		route.Get("/users", users.Index).Name("users.index")
+		route.Post("/users", users.Store).Name("users.store")
+		route.Put("/users/{user}", users.Update).Name("users.update")
+		route.Delete("/users/{user}", users.Destroy).Name("users.destroy")
+
+		route.Get("/audit-logs", auditlogs.Index).Name("auditlogs.index")
+
+		route.Get("/dictionary", dictionary.Index).Name("dictionary.index")
+		route.Post("/dictionary/templates", dictionary.StoreTemplate)
+		route.Post("/dictionary/templates/{template}/activate", dictionary.ActivateTemplate)
+		route.Post("/dictionary/templates/{template}/columns", dictionary.StoreColumn)
+		route.Put("/dictionary/columns/{column}", dictionary.UpdateColumn)
+		route.Delete("/dictionary/columns/{column}", dictionary.DestroyColumn)
+		route.Post("/dictionary/suggestions", dictionary.StoreSuggestion)
+		route.Post("/dictionary/suggestions/{suggestion}/approve", dictionary.ApproveSuggestion)
+		route.Delete("/dictionary/suggestions/{suggestion}", dictionary.DestroySuggestion)
+
+		route.Get("/master-data", masterdata.Index).Name("masterdata.index")
+
+		route.Get("/submissions", submissions.Index).Name("submissions.index")
+		route.Post("/submissions/import", submissions.ImportCSV)
+		route.Post("/submissions/form", submissions.StoreForm)
+		route.Get("/submissions/{batch}", submissions.Show).Name("submissions.show")
+		route.Put("/submissions/{batch}/mapping", submissions.UpdateMapping)
+		route.Put("/submissions/{batch}/rows/{row}", submissions.UpdateRow)
+		route.Post("/submissions/{batch}/submit", submissions.Submit)
+
+		route.Get("/reconciliation", reconciliation.Index).Name("reconciliation.index")
+		route.Post("/reconciliation/rows/{row}/request-evidence", reconciliation.RequestEvidence)
+		route.Post("/reconciliation/rows/{row}/evidence", reconciliation.SubmitEvidence)
+		route.Post("/reconciliation/rows/{row}/approve", reconciliation.Approve)
+		route.Post("/reconciliation/rows/{row}/reject", reconciliation.Reject)
+		route.Post("/reconciliation/rows/{row}/publish", reconciliation.PublishRow)
+		route.Post("/reconciliation/batches/{batch}/publish-clean", reconciliation.PublishCleanBatch)
+
+		route.Get("/recap", recap.Index).Name("recap.index")
+		route.Get("/recap/export", recap.Export).Name("recap.export")
+	})
+
+	route.Fallback(func(*web.Request) *web.Response {
+		return web.Abort(http.StatusNotFound)
+	})
+}

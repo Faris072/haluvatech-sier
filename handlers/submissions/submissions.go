@@ -1,0 +1,573 @@
+package submissions
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"net/http"
+	"strings"
+
+	"go.laravel.com/auth"
+	"go.laravel.com/date"
+	"go.laravel.com/db"
+	"go.laravel.com/inertia"
+	"go.laravel.com/model"
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
+
+	"app/actions"
+	"app/models"
+	"app/policies"
+)
+
+var validEntityTypes = []string{
+	models.EntityTenant,
+	models.EntityAset,
+	models.EntityLokasi,
+	models.EntityUtilitas,
+}
+
+const periodMonthPattern = `^\d{4}-(0[1-9]|1[0-2])$`
+
+type ImportCSVForm struct {
+	EntityType  string      `json:"entity_type"`
+	PeriodMonth string      `json:"period_month"`
+	InstansiID  *int64      `json:"instansi_id"`
+	DivisiID    *int64      `json:"divisi_id"`
+	File        *web.Upload `json:"file"`
+}
+
+func (ImportCSVForm) Authorize(r *web.Request) error {
+	return auth.Authorize(r, policies.SubmitData())
+}
+
+func (f *ImportCSVForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.EntityType, rule.Required, rule.In(validEntityTypes...)),
+		rule.Field(&f.PeriodMonth, rule.Required, rule.Regex(periodMonthPattern)),
+		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
+		rule.Field(&f.DivisiID, model.Exists[models.Divisi]()),
+		rule.Field(&f.File, rule.Required),
+	)
+}
+
+type StoreStandardForm struct {
+	EntityType  string         `json:"entity_type"`
+	PeriodMonth string         `json:"period_month"`
+	InstansiID  *int64         `json:"instansi_id"`
+	DivisiID    *int64         `json:"divisi_id"`
+	Data        map[string]any `json:"data"`
+}
+
+func (StoreStandardForm) Authorize(r *web.Request) error {
+	return auth.Authorize(r, policies.SubmitData())
+}
+
+func (f *StoreStandardForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.EntityType, rule.Required, rule.In(validEntityTypes...)),
+		rule.Field(&f.PeriodMonth, rule.Required, rule.Regex(periodMonthPattern)),
+		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
+		rule.Field(&f.DivisiID, model.Exists[models.Divisi]()),
+		rule.Field(&f.Data, rule.Required),
+	)
+}
+
+type UpdateMappingForm struct {
+	ColumnMapping   map[string]string `json:"column_mapping"`
+	SaveSuggestions bool              `json:"save_suggestions"`
+
+	batch models.ImportBatch
+}
+
+func (f *UpdateMappingForm) Authorize(r *web.Request) error {
+	if err := auth.Authorize(r, policies.AccessBatch(f.batch)); err != nil {
+		return err
+	}
+	return auth.Authorize(r, policies.SubmitData())
+}
+
+func (f *UpdateMappingForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.ColumnMapping, rule.Required),
+	)
+}
+
+type UpdateRowForm struct {
+	RawData map[string]any `json:"raw_data"`
+
+	batch models.ImportBatch
+}
+
+func (f *UpdateRowForm) Authorize(r *web.Request) error {
+	if err := auth.Authorize(r, policies.AccessBatch(f.batch)); err != nil {
+		return err
+	}
+	return auth.Authorize(r, policies.SubmitData())
+}
+
+func (f *UpdateRowForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.RawData, rule.Required),
+	)
+}
+
+func Index(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, policies.SubmitData()); err != nil {
+		return web.Fail(err)
+	}
+
+	user := models.CurrentUser(r)
+	query := model.Query[models.ImportBatch]().With("instansi", "divisi", "template")
+
+	if user != nil && !user.IsAdminOrTI() {
+		if user.HasRole(models.RolePicDivisi) && user.DivisiID != nil {
+			query = query.WhereEq("divisi_id", *user.DivisiID)
+		} else if user.HasRole(models.RolePicMaster) && user.InstansiID != nil {
+			query = query.WhereEq("instansi_id", *user.InstansiID)
+		}
+	}
+
+	batches, err := query.OrderByDesc("id").Paginate(r, r.Page(15))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	templates, err := model.Query[models.DataDictionaryTemplate]().
+		With("columns").
+		WhereEq("is_active", true).
+		OrderBy("entity_type").
+		OrderBy("id").
+		Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("Submissions/Index", inertia.Props{
+		"batches":   batches,
+		"templates": templates,
+	})
+}
+
+func ImportCSV(r *web.Request) *web.Response {
+	form, err := r.Validate[ImportCSVForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	user := models.CurrentUser(r)
+	instansiID, divisiID, err := resolveActorScope(r, user, form.InstansiID, form.DivisiID)
+	if err != nil {
+		return web.Invalid("divisi_id", err.Error())
+	}
+
+	tmpl, cols, err := findActiveTemplate(r, form.EntityType, instansiID)
+	if err != nil {
+		return web.Invalid("entity_type", "Template aktif untuk entitas ini belum tersedia.")
+	}
+
+	file, err := form.File.Open()
+	if err != nil {
+		return web.Invalid("file", "Gagal membaca berkas CSV yang diunggah.")
+	}
+	defer file.Close()
+
+	headers, parsedRows, err := actions.ParseCSV(file)
+	if err != nil {
+		return web.Invalid("file", err.Error())
+	}
+	if len(parsedRows) == 0 {
+		return web.Invalid("file", "Berkas CSV tidak memiliki baris data.")
+	}
+
+	suggestedMapping := actions.SuggestColumnMapping(r, form.EntityType, &instansiID, headers, cols)
+
+	headersJSON := db.NewJSON(headers)
+	mappingJSON := db.NewJSON(suggestedMapping)
+	fileName := form.File.Name
+
+	batch := models.ImportBatch{
+		InstansiID:    instansiID,
+		DivisiID:      divisiID,
+		UploadedBy:    user.ID,
+		EntityType:    form.EntityType,
+		TemplateID:    tmpl.ID,
+		PeriodMonth:   form.PeriodMonth,
+		FileName:      &fileName,
+		SourceType:    "csv",
+		SourceHeaders: &headersJSON,
+		ColumnMapping: &mappingJSON,
+		Status:        models.BatchDraft,
+	}
+
+	err = db.Transaction(r, func(ctx context.Context) error {
+		if err := model.Create(ctx, &batch); err != nil {
+			return err
+		}
+
+		for i, rowMap := range parsedRows {
+			rawMap := make(map[string]any, len(rowMap))
+			for k, v := range rowMap {
+				rawMap[k] = v
+			}
+			row := models.SubmissionRow{
+				BatchID:              batch.ID,
+				RowNumber:            i + 1,
+				RawData:              db.NewJSON(rawMap),
+				OperationType:        "new",
+				ValidationStatus:     models.RowValid,
+				ReconciliationStatus: models.ReconcilePending,
+			}
+			if err := model.Create(ctx, &row); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := actions.ValidateBatchRows(r, &batch, cols); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "File CSV berhasil diunggah dan divalidasi.")
+
+	return web.Redirect(fmt.Sprintf("/submissions/%d", batch.ID))
+}
+
+func StoreForm(r *web.Request) *web.Response {
+	form, err := r.Validate[StoreStandardForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	user := models.CurrentUser(r)
+	instansiID, divisiID, err := resolveActorScope(r, user, form.InstansiID, form.DivisiID)
+	if err != nil {
+		return web.Invalid("divisi_id", err.Error())
+	}
+
+	tmpl, cols, err := findActiveTemplate(r, form.EntityType, instansiID)
+	if err != nil {
+		return web.Invalid("entity_type", "Template aktif untuk entitas ini belum tersedia.")
+	}
+
+	colMapping := make(map[string]string, len(cols))
+	for _, col := range cols {
+		colMapping[col.ColumnKey] = col.ColumnKey
+	}
+	mappingJSON := db.NewJSON(colMapping)
+
+	batch := models.ImportBatch{
+		InstansiID:    instansiID,
+		DivisiID:      divisiID,
+		UploadedBy:    user.ID,
+		EntityType:    form.EntityType,
+		TemplateID:    tmpl.ID,
+		PeriodMonth:   form.PeriodMonth,
+		SourceType:    "form",
+		ColumnMapping: &mappingJSON,
+		Status:        models.BatchDraft,
+	}
+
+	err = db.Transaction(r, func(ctx context.Context) error {
+		if err := model.Create(ctx, &batch); err != nil {
+			return err
+		}
+
+		row := models.SubmissionRow{
+			BatchID:              batch.ID,
+			RowNumber:            1,
+			RawData:              db.NewJSON(maps.Clone(form.Data)),
+			OperationType:        "new",
+			ValidationStatus:     models.RowValid,
+			ReconciliationStatus: models.ReconcilePending,
+		}
+		return model.Create(ctx, &row)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := actions.ValidateBatchRows(r, &batch, cols); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Draf form standar berhasil disimpan.")
+
+	return web.Redirect(fmt.Sprintf("/submissions/%d", batch.ID))
+}
+
+func Show(r *web.Request) *web.Response {
+	batch, err := model.FromRoute[models.ImportBatch](r, "batch")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.Authorize(r, policies.AccessBatch(batch)); err != nil {
+		return web.Fail(err)
+	}
+
+	cols, err := loadTemplateColumns(r, batch.TemplateID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	rows, err := model.Query[models.SubmissionRow]().
+		WhereEq("batch_id", batch.ID).
+		OrderBy("row_number").
+		OrderBy("id").
+		Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	user := models.CurrentUser(r)
+	for i := range rows {
+		actions.MaskSubmissionRowForUser(&rows[i], user)
+	}
+
+	return inertia.Render("Submissions/Show", inertia.Props{
+		"batch":   batch,
+		"columns": cols,
+		"rows":    rows,
+	})
+}
+
+func UpdateMapping(r *web.Request) *web.Response {
+	batch, err := model.FromRoute[models.ImportBatch](r, "batch")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form := UpdateMappingForm{batch: batch}
+	if err := r.ValidateInto(&form); err != nil {
+		return web.Fail(err)
+	}
+
+	if batch.Status != models.BatchDraft {
+		return web.Invalid("column_mapping", "Hanya batch berstatus draf yang dapat diubah pemetaannya.")
+	}
+
+	cleaned := make(map[string]string, len(form.ColumnMapping))
+	for src, target := range form.ColumnMapping {
+		t := strings.TrimSpace(target)
+		if t != "" {
+			cleaned[src] = t
+		}
+	}
+
+	mappingJSON := db.NewJSON(cleaned)
+	if err := model.Update(r, &batch, db.Values{
+		"column_mapping": &mappingJSON,
+	}); err != nil {
+		return web.Fail(err)
+	}
+
+	if form.SaveSuggestions {
+		saveMappedSuggestions(r, models.CurrentUser(r), batch, cleaned)
+	}
+
+	cols, err := loadTemplateColumns(r, batch.TemplateID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := actions.ValidateBatchRows(r, &batch, cols); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Pemetaan kolom berhasil disimpan dan divalidasi ulang.")
+
+	return web.Back()
+}
+
+func UpdateRow(r *web.Request) *web.Response {
+	batch, err := model.FromRoute[models.ImportBatch](r, "batch")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	row, err := model.FromRoute[models.SubmissionRow](r, "row")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if row.BatchID != batch.ID {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	form := UpdateRowForm{batch: batch}
+	if err := r.ValidateInto(&form); err != nil {
+		return web.Fail(err)
+	}
+
+	if batch.Status != models.BatchDraft {
+		return web.Invalid("raw_data", "Hanya batch berstatus draf yang barisnya dapat diubah.")
+	}
+
+	if err := model.Update(r, &row, db.Values{
+		"raw_data": db.NewJSON(maps.Clone(form.RawData)),
+	}); err != nil {
+		return web.Fail(err)
+	}
+
+	cols, err := loadTemplateColumns(r, batch.TemplateID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := actions.ValidateBatchRows(r, &batch, cols); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Baris data berhasil diperbarui dan divalidasi ulang.")
+
+	return web.Back()
+}
+
+func Submit(r *web.Request) *web.Response {
+	batch, err := model.FromRoute[models.ImportBatch](r, "batch")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.Authorize(r, policies.AccessBatch(batch)); err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.Authorize(r, policies.SubmitData()); err != nil {
+		return web.Fail(err)
+	}
+
+	if batch.Status != models.BatchDraft {
+		return web.Invalid("status", "Batch ini sudah dikirim sebelumnya.")
+	}
+	if batch.TotalRows == 0 {
+		return web.Invalid("status", "Batch tidak memiliki baris data untuk dikirim.")
+	}
+	if batch.FlaggedRows > 0 {
+		return web.Invalid("status", "Perbaiki semua baris yang ditandai sebelum mengirim ke rekonsiliasi.")
+	}
+
+	now := date.Now(r)
+	if err := model.Update(r, &batch, db.Values{
+		"status":       models.BatchSubmitted,
+		"submitted_at": &now,
+	}); err != nil {
+		return web.Fail(err)
+	}
+
+	if err := actions.ReconcileBatch(r, &batch); err != nil {
+		return web.Fail(err)
+	}
+
+	actor := models.CurrentUser(r)
+	_ = actions.RecordAudit(r, actor, "import_batch.submitted", "import_batch", &batch.ID, nil, map[string]any{
+		"entity_type":  batch.EntityType,
+		"period_month": batch.PeriodMonth,
+		"total_rows":   batch.TotalRows,
+	}, nil)
+
+	inertia.Flash(r, "toast", "Batch berhasil dikirim ke antrean rekonsiliasi.")
+
+	return web.Back()
+}
+
+func resolveActorScope(ctx context.Context, user *models.User, reqInstansiID, reqDivisiID *int64) (int64, int64, error) {
+	if user != nil && !user.IsAdminOrTI() {
+		if user.InstansiID == nil || user.DivisiID == nil {
+			return 0, 0, fmt.Errorf("akun pengguna belum terhubung ke instansi dan divisi")
+		}
+		return *user.InstansiID, *user.DivisiID, nil
+	}
+
+	if reqDivisiID != nil && *reqDivisiID > 0 {
+		div, err := model.Find[models.Divisi](ctx, *reqDivisiID)
+		if err != nil {
+			return 0, 0, fmt.Errorf("divisi tidak ditemukan")
+		}
+		return div.InstansiID, div.ID, nil
+	}
+
+	if user != nil && user.InstansiID != nil && user.DivisiID != nil {
+		return *user.InstansiID, *user.DivisiID, nil
+	}
+
+	q := model.Query[models.Divisi]().OrderBy("id")
+	if reqInstansiID != nil && *reqInstansiID > 0 {
+		q = q.WhereEq("instansi_id", *reqInstansiID)
+	}
+	div, err := q.First(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("belum ada data divisi untuk menampung pengajuan")
+	}
+	return div.InstansiID, div.ID, nil
+}
+
+func findActiveTemplate(ctx context.Context, entityType string, instansiID int64) (models.DataDictionaryTemplate, []models.DataDictionaryColumn, error) {
+	templates, err := model.Query[models.DataDictionaryTemplate]().
+		WhereEq("entity_type", entityType).
+		WhereEq("is_active", true).
+		OrderByDesc("id").
+		Get(ctx)
+	if err != nil || len(templates) == 0 {
+		return models.DataDictionaryTemplate{}, nil, fmt.Errorf("template aktif tidak ditemukan")
+	}
+
+	selected := templates[0]
+	for _, t := range templates {
+		if t.InstansiID != nil && *t.InstansiID == instansiID {
+			selected = t
+			break
+		}
+		if t.InstansiID == nil {
+			selected = t
+		}
+	}
+
+	cols, err := loadTemplateColumns(ctx, selected.ID)
+	if err != nil {
+		return models.DataDictionaryTemplate{}, nil, err
+	}
+	return selected, cols, nil
+}
+
+func loadTemplateColumns(ctx context.Context, templateID int64) ([]models.DataDictionaryColumn, error) {
+	return model.Query[models.DataDictionaryColumn]().
+		WhereEq("template_id", templateID).
+		OrderBy("sort_order").
+		OrderBy("id").
+		Get(ctx)
+}
+
+func saveMappedSuggestions(ctx context.Context, actor *models.User, batch models.ImportBatch, mapping map[string]string) {
+	var approverID *int64
+	if actor != nil {
+		approverID = &actor.ID
+	}
+	replacer := strings.NewReplacer(" ", "_", "-", "_")
+	for src, target := range mapping {
+		term := replacer.Replace(strings.ToLower(strings.TrimSpace(src)))
+		if term == "" || term == target {
+			continue
+		}
+		count, err := model.Query[models.SuggestionDictionary]().
+			WhereEq("entity_type", batch.EntityType).
+			WhereEq("source_term", term).
+			WhereEq("target_column_key", target).
+			Count(ctx)
+		if err != nil || count > 0 {
+			continue
+		}
+		instansiID := batch.InstansiID
+		_ = model.Create(ctx, &models.SuggestionDictionary{
+			EntityType:      batch.EntityType,
+			SourceTerm:      term,
+			TargetColumnKey: target,
+			InstansiID:      &instansiID,
+			Status:          models.SuggestionApproved,
+			ApprovedBy:      approverID,
+		})
+	}
+}

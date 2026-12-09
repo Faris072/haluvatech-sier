@@ -1,0 +1,388 @@
+package reconciliation
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"go.laravel.com/auth"
+	"go.laravel.com/db"
+	"go.laravel.com/inertia"
+	"go.laravel.com/model"
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
+
+	"app/actions"
+	"app/models"
+	"app/policies"
+)
+
+type ReconciliationFilters struct {
+	Status               string `json:"status"`
+	ReconciliationStatus string `json:"reconciliation_status"`
+	EntityType           string `json:"entity_type"`
+	BatchID              string `json:"batch_id"`
+}
+
+type ReviewerNoteForm struct {
+	ReviewerNote string `json:"reviewer_note"`
+}
+
+func (ReviewerNoteForm) Authorize(r *web.Request) error {
+	return auth.Authorize(r, policies.ReconcileData())
+}
+
+func (f *ReviewerNoteForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.ReviewerNote, rule.Required, rule.Max(2000)),
+	)
+}
+
+type OptionalReviewerNoteForm struct {
+	ReviewerNote *string `json:"reviewer_note"`
+}
+
+func (OptionalReviewerNoteForm) Authorize(r *web.Request) error {
+	return auth.Authorize(r, policies.ReconcileData())
+}
+
+func (f *OptionalReviewerNoteForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.ReviewerNote, rule.Max(2000)),
+	)
+}
+
+type EvidenceNoteForm struct {
+	EvidenceNote string `json:"evidence_note"`
+
+	batch models.ImportBatch
+}
+
+func (f *EvidenceNoteForm) Authorize(r *web.Request) error {
+	return auth.Authorize(r, policies.SubmitEvidence(f.batch))
+}
+
+func (f *EvidenceNoteForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.EvidenceNote, rule.Required, rule.Max(2000)),
+	)
+}
+
+func Index(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, policies.ReconcileData()); err != nil {
+		if err2 := auth.Authorize(r, policies.SubmitData()); err2 != nil {
+			return web.Fail(err2)
+		}
+	}
+
+	filters, err := r.Query[ReconciliationFilters]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	if filters.Status == "" && filters.ReconciliationStatus != "" {
+		filters.Status = filters.ReconciliationStatus
+	}
+
+	user := models.CurrentUser(r)
+	batches, err := accessibleBatches(r, user)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	targetBatchIDs := filterBatchIDs(batches, filters.EntityType, filters.BatchID)
+
+	rowQuery := model.Query[models.SubmissionRow]().
+		With("batch", "conflict_master")
+	if len(targetBatchIDs) == 0 {
+		rowQuery = rowQuery.WhereEq("batch_id", -1)
+	} else {
+		rowQuery = rowQuery.WhereIn("batch_id", targetBatchIDs)
+	}
+
+	if filters.Status != "" {
+		rowQuery = rowQuery.WhereEq("reconciliation_status", filters.Status)
+	} else {
+		rowQuery = rowQuery.Where("reconciliation_status", "!=", models.ReconcilePending)
+	}
+
+	rows, err := rowQuery.OrderByDesc("id").Paginate(r, r.Page(15))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	items := rows.Items()
+	for i := range items {
+		actions.MaskSubmissionRowForUser(&items[i], user)
+		if items[i].ConflictMaster != nil {
+			actions.MaskMasterForUser(items[i].ConflictMaster, user)
+		}
+	}
+
+	return inertia.Render("Reconciliation/Index", inertia.Props{
+		"rows":    rows,
+		"batches": batches,
+		"filters": filters,
+	})
+}
+
+func RequestEvidence(r *web.Request) *web.Response {
+	row, batch, err := loadRowAndBatch(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.Authorize(r, policies.AccessBatch(batch)); err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[ReviewerNoteForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	oldStatus := row.ReconciliationStatus
+	note := strings.TrimSpace(form.ReviewerNote)
+	if err := model.Update(r, &row, db.Values{
+		"reconciliation_status": models.ReconcileNeedsEvidence,
+		"reviewer_note":         note,
+	}); err != nil {
+		return web.Fail(err)
+	}
+
+	_ = actions.RecordAudit(
+		r,
+		models.CurrentUser(r),
+		"submission_row.request_evidence",
+		"submission_row",
+		&row.ID,
+		map[string]any{"reconciliation_status": oldStatus},
+		map[string]any{"reconciliation_status": models.ReconcileNeedsEvidence, "reviewer_note": note},
+		&note,
+	)
+
+	inertia.Flash(r, "toast", "Permintaan bukti berhasil dikirim ke PIC Divisi.")
+	return web.Back()
+}
+
+func SubmitEvidence(r *web.Request) *web.Response {
+	row, batch, err := loadRowAndBatch(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form := EvidenceNoteForm{batch: batch}
+	if err := r.ValidateInto(&form); err != nil {
+		return web.Fail(err)
+	}
+
+	oldStatus := row.ReconciliationStatus
+	note := strings.TrimSpace(form.EvidenceNote)
+	if err := model.Update(r, &row, db.Values{
+		"reconciliation_status": models.ReconcileConflict,
+		"evidence_note":         note,
+	}); err != nil {
+		return web.Fail(err)
+	}
+
+	_ = actions.RecordAudit(
+		r,
+		models.CurrentUser(r),
+		"submission_row.evidence_submitted",
+		"submission_row",
+		&row.ID,
+		map[string]any{"reconciliation_status": oldStatus},
+		map[string]any{"reconciliation_status": models.ReconcileConflict, "evidence_note": note},
+		&note,
+	)
+
+	inertia.Flash(r, "toast", "Bukti klarifikasi berhasil dikirim untuk ditinjau ulang.")
+	return web.Back()
+}
+
+func Approve(r *web.Request) *web.Response {
+	row, batch, err := loadRowAndBatch(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.Authorize(r, policies.AccessBatch(batch)); err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[OptionalReviewerNoteForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	oldStatus := row.ReconciliationStatus
+	values := db.Values{
+		"reconciliation_status": models.ReconcileApproved,
+	}
+	var reason *string
+	if form.ReviewerNote != nil && strings.TrimSpace(*form.ReviewerNote) != "" {
+		trimmed := strings.TrimSpace(*form.ReviewerNote)
+		values["reviewer_note"] = trimmed
+		reason = &trimmed
+	}
+
+	if err := model.Update(r, &row, values); err != nil {
+		return web.Fail(err)
+	}
+
+	_ = actions.RecordAudit(
+		r,
+		models.CurrentUser(r),
+		"submission_row.approved",
+		"submission_row",
+		&row.ID,
+		map[string]any{"reconciliation_status": oldStatus},
+		map[string]any{"reconciliation_status": models.ReconcileApproved, "reviewer_note": reason},
+		reason,
+	)
+
+	inertia.Flash(r, "toast", "Baris data disetujui.")
+	return web.Back()
+}
+
+func Reject(r *web.Request) *web.Response {
+	row, batch, err := loadRowAndBatch(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.Authorize(r, policies.AccessBatch(batch)); err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[ReviewerNoteForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	oldStatus := row.ReconciliationStatus
+	note := strings.TrimSpace(form.ReviewerNote)
+	if err := model.Update(r, &row, db.Values{
+		"reconciliation_status": models.ReconcileRejected,
+		"reviewer_note":         note,
+	}); err != nil {
+		return web.Fail(err)
+	}
+
+	_ = actions.RecordAudit(
+		r,
+		models.CurrentUser(r),
+		"submission_row.rejected",
+		"submission_row",
+		&row.ID,
+		map[string]any{"reconciliation_status": oldStatus},
+		map[string]any{"reconciliation_status": models.ReconcileRejected, "reviewer_note": note},
+		&note,
+	)
+
+	inertia.Flash(r, "toast", "Baris data ditolak.")
+	return web.Back()
+}
+
+func PublishRow(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, policies.ReconcileData()); err != nil {
+		return web.Fail(err)
+	}
+
+	row, batch, err := loadRowAndBatch(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.Authorize(r, policies.AccessBatch(batch)); err != nil {
+		return web.Fail(err)
+	}
+
+	if err := actions.PublishSubmissionRow(r, models.CurrentUser(r), row.ID); err != nil {
+		return web.Invalid("publish", err.Error())
+	}
+
+	inertia.Flash(r, "toast", "Baris data berhasil dipublikasikan ke Master Data.")
+	return web.Back()
+}
+
+func PublishCleanBatch(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, policies.ReconcileData()); err != nil {
+		return web.Fail(err)
+	}
+
+	batch, err := model.FromRoute[models.ImportBatch](r, "batch")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.Authorize(r, policies.AccessBatch(batch)); err != nil {
+		return web.Fail(err)
+	}
+
+	publishedCount, skippedReasons, err := actions.PublishCleanBatchRows(r, models.CurrentUser(r), batch.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	msg := fmt.Sprintf("%d baris berhasil dipublikasikan.", publishedCount)
+	if len(skippedReasons) > 0 {
+		msg = fmt.Sprintf("%d baris berhasil dipublikasikan, %d dilewati: %s", publishedCount, len(skippedReasons), strings.Join(skippedReasons, "; "))
+	}
+
+	inertia.Flash(r, "toast", msg)
+	return web.Back()
+}
+
+func loadRowAndBatch(r *web.Request) (models.SubmissionRow, models.ImportBatch, error) {
+	row, err := model.FromRoute[models.SubmissionRow](r, "row")
+	if err != nil {
+		return models.SubmissionRow{}, models.ImportBatch{}, err
+	}
+	batch, err := model.Find[models.ImportBatch](r, row.BatchID)
+	if err != nil {
+		return models.SubmissionRow{}, models.ImportBatch{}, err
+	}
+	return row, batch, nil
+}
+
+func accessibleBatches(r *web.Request, user *models.User) ([]models.ImportBatch, error) {
+	query := model.Query[models.ImportBatch]()
+	if user == nil {
+		query = query.WhereEq("id", -1)
+	} else if !user.IsAdminOrTI() {
+		if user.HasRole(models.RolePicMaster) {
+			if user.InstansiID != nil {
+				query = query.WhereEq("instansi_id", *user.InstansiID)
+			} else {
+				query = query.WhereEq("id", -1)
+			}
+		} else if user.HasRole(models.RolePicDivisi) {
+			if user.DivisiID != nil {
+				query = query.WhereEq("divisi_id", *user.DivisiID)
+			} else {
+				query = query.WhereEq("id", -1)
+			}
+		}
+	}
+
+	return query.OrderByDesc("id").Get(r)
+}
+
+func filterBatchIDs(batches []models.ImportBatch, entityType, batchIDParam string) []int64 {
+	var parsedBatchID int64
+	if batchIDParam != "" && batchIDParam != "all" {
+		id, err := strconv.ParseInt(batchIDParam, 10, 64)
+		if err != nil || id <= 0 {
+			return nil
+		}
+		parsedBatchID = id
+	}
+
+	ids := make([]int64, 0, len(batches))
+	for _, b := range batches {
+		if entityType != "" && b.EntityType != entityType {
+			continue
+		}
+		if parsedBatchID > 0 && b.ID != parsedBatchID {
+			continue
+		}
+		ids = append(ids, b.ID)
+	}
+	return ids
+}

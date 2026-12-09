@@ -1,0 +1,291 @@
+export type Role = 'pic_divisi' | 'pic_master' | 'admin' | 'ti';
+
+export const ROLE_LABELS: Record<Role, string> = {
+    pic_divisi: 'PIC Divisi',
+    pic_master: 'PIC Master',
+    admin: 'Admin',
+    ti: 'TI (Superadmin)',
+};
+
+export interface Instansi {
+    id: number;
+    code: string;
+    name: string;
+    is_active: boolean;
+    created_at: string;
+    updated_at: string;
+    divisis_count?: number;
+    divisis?: Divisi[];
+}
+
+export interface Divisi {
+    id: number;
+    instansi_id: number;
+    code: string;
+    name: string;
+    is_active: boolean;
+    created_at: string;
+    updated_at: string;
+    instansi?: Instansi | null;
+}
+
+export interface User {
+    id: number;
+    name: string;
+    email: string;
+    email_verified_at?: string | null;
+    role: Role;
+    instansi_id?: number | null;
+    divisi_id?: number | null;
+    can_view_sensitive: boolean;
+    is_active: boolean;
+    created_at: string;
+    updated_at: string;
+    instansi?: Instansi | null;
+    divisi?: Divisi | null;
+}
+
+export interface AuditLog {
+    id: number;
+    actor_id?: number | null;
+    action: string;
+    target_type: string;
+    target_id?: number | null;
+    old_values?: Record<string, unknown> | null;
+    new_values?: Record<string, unknown> | null;
+    reason?: string | null;
+    created_at: string;
+    actor?: User | null;
+}
+
+export interface PaginationLink {
+    url: string | null;
+    label: string;
+    active: boolean;
+}
+
+export interface Paginator<T> {
+    current_page: number;
+    data: T[];
+    first_page_url: string;
+    from: number | null;
+    last_page: number;
+    last_page_url: string;
+    links: PaginationLink[];
+    next_page_url: string | null;
+    path: string;
+    per_page: number;
+    prev_page_url: string | null;
+    to: number | null;
+    total: number;
+}
+
+export interface AuthCapabilities {
+    manageInstansi: boolean;
+    manageDivisi: boolean;
+    manageUsers: boolean;
+    viewAuditLogs: boolean;
+    manageDictionary: boolean;
+    viewMasterData: boolean;
+    submitData: boolean;
+    reconcileData: boolean;
+    viewRecap: boolean;
+}
+
+export type EntityType = 'tenant' | 'aset' | 'lokasi' | 'utilitas';
+
+export const ENTITY_TYPE_LABELS: Record<EntityType, string> = {
+    tenant: 'Tenant',
+    aset: 'Aset',
+    lokasi: 'Lokasi',
+    utilitas: 'Utilitas',
+};
+
+export type ColumnDataType = 'string' | 'number' | 'date' | 'boolean' | 'enum';
+export type SuggestionStatus = 'approved' | 'pending';
+export type MasterStatus = 'published' | 'archived';
+export type BatchStatus = 'draft' | 'submitted' | 'partially_published' | 'published' | 'rejected';
+export type RowValidationStatus = 'valid' | 'flagged';
+export type ReconciliationStatus =
+    | 'pending'
+    | 'clean'
+    | 'conflict'
+    | 'needs_evidence'
+    | 'approved'
+    | 'rejected'
+    | 'published';
+
+export interface ValidationRules {
+    enum_values?: string[];
+    min?: number | null;
+    max?: number | null;
+}
+
+export interface DataDictionaryColumn {
+    id: number;
+    template_id: number;
+    column_key: string;
+    display_label: string;
+    data_type: ColumnDataType;
+    is_required: boolean;
+    is_unique_key: boolean;
+    is_sensitive: boolean;
+    validation_rules?: ValidationRules | null;
+    owner_divisi_id?: number | null;
+    relation_target?: EntityType | null;
+    sort_order: number;
+    created_at: string;
+    updated_at: string;
+    owner_divisi?: Divisi | null;
+}
+
+export interface DataDictionaryTemplate {
+    id: number;
+    entity_type: EntityType;
+    version: number;
+    name: string;
+    description?: string | null;
+    instansi_id?: number | null;
+    is_active: boolean;
+    created_by?: number | null;
+    created_at: string;
+    updated_at: string;
+    instansi?: Instansi | null;
+    columns?: DataDictionaryColumn[];
+}
+
+export interface SuggestionDictionary {
+    id: number;
+    entity_type: EntityType;
+    source_term: string;
+    target_column_key: string;
+    instansi_id?: number | null;
+    status: SuggestionStatus;
+    approved_by?: number | null;
+    created_at: string;
+    updated_at: string;
+    instansi?: Instansi | null;
+}
+
+export interface MasterRelation {
+    id: number;
+    source_master_id: number;
+    target_master_id: number;
+    relation_type: string;
+    created_at: string;
+    updated_at: string;
+    target_master?: MasterRecord | null;
+}
+
+export interface MasterRecord {
+    id: number;
+    instansi_id: number;
+    owner_divisi_id?: number | null;
+    entity_type: EntityType;
+    master_code: string;
+    name: string;
+    attributes: Record<string, unknown>;
+    sensitive_attributes?: Record<string, unknown> | null;
+    has_sensitive?: boolean;
+    parent_master_id?: number | null;
+    status: MasterStatus;
+    source_submission_id?: number | null;
+    published_by?: number | null;
+    published_at?: string | null;
+    created_at: string;
+    updated_at: string;
+    instansi?: Instansi | null;
+    owner_divisi?: Divisi | null;
+    relations?: MasterRelation[];
+}
+
+export interface ImportBatch {
+    id: number;
+    instansi_id: number;
+    divisi_id: number;
+    uploaded_by: number;
+    entity_type: EntityType;
+    template_id: number;
+    period_month: string;
+    file_name?: string | null;
+    source_type: 'csv' | 'form';
+    source_headers?: string[] | null;
+    column_mapping?: Record<string, string> | null;
+    status: BatchStatus;
+    total_rows: number;
+    valid_rows: number;
+    flagged_rows: number;
+    published_rows: number;
+    submitted_at?: string | null;
+    created_at: string;
+    updated_at: string;
+    instansi?: Instansi | null;
+    divisi?: Divisi | null;
+    uploader?: User | null;
+    template?: DataDictionaryTemplate | null;
+}
+
+export interface FieldDiff {
+    column_key: string;
+    label: string;
+    old_value?: unknown;
+    new_value?: unknown;
+    is_sensitive: boolean;
+}
+
+export interface SubmissionRow {
+    id: number;
+    batch_id: number;
+    row_number: number;
+    raw_data: Record<string, unknown>;
+    normalized_data?: Record<string, unknown> | null;
+    sensitive_data?: Record<string, unknown> | null;
+    has_sensitive?: boolean;
+    operation_type: 'new' | 'update';
+    matched_master_id?: number | null;
+    validation_status: RowValidationStatus;
+    validation_errors?: string[] | Record<string, string> | null;
+    reconciliation_status: ReconciliationStatus;
+    conflict_master_id?: number | null;
+    similarity_score?: number | null;
+    diff_summary?: FieldDiff[] | null;
+    reviewer_note?: string | null;
+    evidence_note?: string | null;
+    published_master_id?: number | null;
+    published_at?: string | null;
+    created_at: string;
+    updated_at: string;
+    batch?: ImportBatch | null;
+    conflict_master?: MasterRecord | null;
+    matched_master?: MasterRecord | null;
+}
+
+export interface RecapDivisionSummary {
+    divisi_id: number;
+    divisi_code: string;
+    divisi_name: string;
+    submitted_batches: number;
+    total_rows: number;
+    published_rows: number;
+    conflict_rows: number;
+    is_complete: boolean;
+}
+
+export interface RecapSummary {
+    period_month: string;
+    instansi_id?: number | null;
+    instansi_name?: string | null;
+    is_complete: boolean;
+    counts: Record<EntityType, number>;
+    divisions: RecapDivisionSummary[];
+}
+
+export interface SharedProps {
+    [key: string]: unknown;
+    name: string;
+    status?: string | null;
+    auth?: {
+        user?: User | null;
+        can?: AuthCapabilities;
+    };
+}

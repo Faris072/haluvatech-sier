@@ -1,0 +1,23 @@
+# Project Memory (haluvatech-sier)
+
+## Stack & Environment
+- Backend: `go.laravel.com v0.3.0` (Go 1.27), PostgreSQL 18 (`127.0.0.1:5433/haluvatech_sier` via Docker), `SESSION_DRIVER=database`, `APP_PORT=8006` (`APP_URL=http://localhost:8006`).
+- Frontend: React 19, Inertia v3.8, Tailwind v4, Vite+, `shadcn/ui` (`components.json`, `resources/js/components/ui/*`, `resources/js/lib/utils.ts`).
+
+## Fase 1 Architecture & Conventions
+- Organization: Multi-instansi (`Instansi` 1—N `Divisi`, unique `(instansi_id, code)`).
+- RBAC: 4 roles (`pic_divisi`, `pic_master`, `admin`, `ti`), 1 user = 1 role + optional `instansi_id`/`divisi_id` + `can_view_sensitive` + `is_active`. Active-only auth provider in `models/users.go`.
+- Policies (`policies/`): `ManageInstansi`, `ManageDivisi`, `ViewAnyUser`, `CreateUser`, `UpdateUser` (non-TI cannot edit TI), `DeleteUser` (cannot deactivate self), `ViewAnyAuditLog`. `users.Update` also blocks self-deactivation.
+- Audit Log (`actions/audit.go`): `RecordAudit` logs actor, action, target, old/new JSONB values (strips `password`/`remember_token`), reason, timestamp.
+- Routes (`routes/web.go`): Public landing page `GET /` (`welcome.Show` -> `Welcome.tsx`); guest-only `/login`; auth-protected `/dashboard`, `/profile`, `/instansis`, `/divisis`, `/users`, `/audit-logs`.
+- Seeder (`database/seeders/seeders.go`): Idempotent sample `SIER`/`PIER`, 3 divisi (`TI`, `KEU`, `OPR`), and initial `ti@sier.id` (password: `password`).
+
+## Fase 2 Core Domain Architecture
+- Schema (`database/migrations/2026_12_09_000005..000007_*`): `data_dictionary_templates`, `data_dictionary_columns`, `suggestion_dictionary`, unified `master_records` + `master_relations`, `import_batches`, `submission_rows`.
+- Domain Actions (`actions/`):
+  - `csv.go`: Native stdlib `encoding/csv` parser (UTF-8 BOM strip, `,`/`;` auto-detect) + `SuggestColumnMapping` via `suggestion_dictionary` (`Kamus Saran`).
+  - `validate_submission.go`: Transactional `ValidateBatchRows` (in-batch unique duplicate check, required/type/enum validation, `normalized_data` vs `sensitive_data` split).
+  - `reconcile.go`: `NormalizedLevenshtein` (`>= 0.80`) + exact `master_code` linkage, `F.2` sensitive masking (`"[Sensitif - perlu pemeriksaan]"` when `!can_view_sensitive`), `C.4` dependency-safe & freshness-checked partial publish + `RecordAudit`.
+- Policies & Routes (`policies/fase2.go`, `routes/web.go`, `bootstrap/app.go`): `manageDictionary`, `viewMasterData`, `submitData`, `reconcileData`, `viewRecap`; `/dictionary`, `/master-data`, `/submissions`, `/reconciliation`, `/recap`, `/recap/export` (`web.StreamDownload` CSV).
+- Frontend (`resources/js/`): 6 `shadcn/ui` pages (`Dictionary/Index`, `MasterData/Index`, `Submissions/Index`, `Submissions/Show`, `Reconciliation/Index`, `Recap/Index`) + 5 gated sidebar items in `AppLayout.tsx`.
+- Seeder (`seedDictionaryAndSuggestions`): 4 active v1 templates (`lokasi`, `tenant`, `aset`, `utilitas`) with `npwp` (`is_sensitive: true`) and `kode_tenant`/`kode_lokasi` relations + initial `suggestion_dictionary` mappings.

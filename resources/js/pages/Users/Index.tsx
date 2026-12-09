@@ -1,0 +1,498 @@
+import { Head, router, useForm, usePage } from '@inertiajs/react';
+import { Pencil, Plus, Search, UserX } from 'lucide-react';
+import { type FormEvent, useState } from 'react';
+
+import { Pagination } from '@/components/Pagination';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import AppLayout from '@/layouts/AppLayout';
+import {
+    type Divisi,
+    type Instansi,
+    type Paginator,
+    ROLE_LABELS,
+    type Role,
+    type SharedProps,
+    type User,
+} from '@/types';
+
+interface UsersIndexProps {
+    users: Paginator<User>;
+    instansis: Instansi[];
+    divisis: Divisi[];
+    filters?: {
+        search?: string;
+        role?: string;
+        instansi_id?: string;
+    };
+}
+
+const ALL_ROLES: Role[] = ['pic_divisi', 'pic_master', 'admin', 'ti'];
+
+export default function Index({ users, instansis, divisis, filters }: UsersIndexProps) {
+    const { props } = usePage<SharedProps>();
+    const currentUser = props.auth?.user;
+    const isTI = currentUser?.role === 'ti';
+
+    const [search, setSearch] = useState(filters?.search ?? '');
+    const [roleFilter, setRoleFilter] = useState(filters?.role ?? 'all');
+    const [instansiFilter, setInstansiFilter] = useState(filters?.instansi_id ?? 'all');
+    const [dialogOpen, setDialogOpen] = useState(false);
+    const [editing, setEditing] = useState<User | null>(null);
+    const [deactivating, setDeactivating] = useState<User | null>(null);
+
+    const form = useForm({
+        name: '',
+        email: '',
+        password: '',
+        role: 'pic_divisi' as Role,
+        instansi_id: 'none',
+        divisi_id: 'none',
+        can_view_sensitive: false,
+        is_active: true,
+    });
+
+    const filteredDivisis =
+        form.data.instansi_id === 'none' ? [] : divisis.filter((d) => String(d.instansi_id) === form.data.instansi_id);
+
+    const applyFilters = (nextSearch: string, nextRole: string, nextInstansi: string) => {
+        router.get(
+            '/users',
+            {
+                search: nextSearch || undefined,
+                role: nextRole !== 'all' ? nextRole : undefined,
+                instansi_id: nextInstansi !== 'all' ? nextInstansi : undefined,
+            },
+            { preserveState: true, replace: true },
+        );
+    };
+
+    const handleSearch = (e: FormEvent) => {
+        e.preventDefault();
+        applyFilters(search, roleFilter, instansiFilter);
+    };
+
+    const openCreate = () => {
+        setEditing(null);
+        form.setData({
+            name: '',
+            email: '',
+            password: '',
+            role: 'pic_divisi',
+            instansi_id: 'none',
+            divisi_id: 'none',
+            can_view_sensitive: false,
+            is_active: true,
+        });
+        form.clearErrors();
+        setDialogOpen(true);
+    };
+
+    const openEdit = (item: User) => {
+        setEditing(item);
+        form.setData({
+            name: item.name,
+            email: item.email,
+            password: '',
+            role: item.role,
+            instansi_id: item.instansi_id ? String(item.instansi_id) : 'none',
+            divisi_id: item.divisi_id ? String(item.divisi_id) : 'none',
+            can_view_sensitive: item.can_view_sensitive,
+            is_active: item.is_active,
+        });
+        form.clearErrors();
+        setDialogOpen(true);
+    };
+
+    const handleInstansiChange = (value: string) => {
+        form.setData((prev) => ({
+            ...prev,
+            instansi_id: value,
+            divisi_id: 'none',
+        }));
+    };
+
+    const submitForm = (e: FormEvent) => {
+        e.preventDefault();
+        const payload = {
+            name: form.data.name,
+            email: form.data.email,
+            password: form.data.password || undefined,
+            role: form.data.role,
+            instansi_id: form.data.instansi_id === 'none' ? null : Number(form.data.instansi_id),
+            divisi_id: form.data.divisi_id === 'none' ? null : Number(form.data.divisi_id),
+            can_view_sensitive: form.data.can_view_sensitive,
+            is_active: form.data.is_active,
+        };
+
+        if (editing) {
+            router.put(`/users/${editing.id}`, payload, {
+                preserveScroll: true,
+                onSuccess: () => setDialogOpen(false),
+                onError: (errs) => form.setError(errs as Record<string, string>),
+            });
+            return;
+        }
+
+        router.post('/users', payload, {
+            preserveScroll: true,
+            onSuccess: () => setDialogOpen(false),
+            onError: (errs) => form.setError(errs as Record<string, string>),
+        });
+    };
+
+    const confirmDeactivate = () => {
+        if (!deactivating) return;
+        router.delete(`/users/${deactivating.id}`, {
+            preserveScroll: true,
+            onSuccess: () => setDeactivating(null),
+        });
+    };
+
+    const availableRoles = isTI ? ALL_ROLES : ALL_ROLES.filter((r) => r !== 'ti');
+
+    return (
+        <AppLayout title="Manajemen Pengguna">
+            <Head title="Manajemen Pengguna" />
+
+            <Card>
+                <CardHeader className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+                    <CardTitle>Daftar Pengguna</CardTitle>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <Select
+                            value={roleFilter}
+                            onValueChange={(value) => {
+                                setRoleFilter(value);
+                                applyFilters(search, value, instansiFilter);
+                            }}
+                        >
+                            <SelectTrigger className="w-40">
+                                <SelectValue placeholder="Semua Peran" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="all">Semua Peran</SelectItem>
+                                {ALL_ROLES.map((role) => (
+                                    <SelectItem key={role} value={role}>
+                                        {ROLE_LABELS[role]}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+
+                        <Select
+                            value={instansiFilter}
+                            onValueChange={(value) => {
+                                setInstansiFilter(value);
+                                applyFilters(search, roleFilter, value);
+                            }}
+                        >
+                            <SelectTrigger className="w-44">
+                                <SelectValue placeholder="Semua Instansi" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="all">Semua Instansi</SelectItem>
+                                {instansis.map((ins) => (
+                                    <SelectItem key={ins.id} value={String(ins.id)}>
+                                        {ins.code} — {ins.name}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+
+                        <form onSubmit={handleSearch} className="flex items-center gap-2">
+                            <div className="relative">
+                                <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
+                                <Input
+                                    value={search}
+                                    onChange={(e) => setSearch(e.target.value)}
+                                    placeholder="Cari nama atau email..."
+                                    className="w-48 pl-8"
+                                />
+                            </div>
+                            <Button type="submit" variant="outline" size="sm">
+                                Cari
+                            </Button>
+                        </form>
+
+                        <Button onClick={openCreate} size="sm">
+                            <Plus className="size-4" />
+                            Tambah Pengguna
+                        </Button>
+                    </div>
+                </CardHeader>
+
+                <CardContent>
+                    <Table>
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead>Nama & Email</TableHead>
+                                <TableHead>Peran</TableHead>
+                                <TableHead>Instansi / Divisi</TableHead>
+                                <TableHead>Data Sensitif</TableHead>
+                                <TableHead>Status</TableHead>
+                                <TableHead className="text-right">Aksi</TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {users.data.length === 0 ? (
+                                <TableRow>
+                                    <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
+                                        Tidak ada data pengguna.
+                                    </TableCell>
+                                </TableRow>
+                            ) : (
+                                users.data.map((item) => {
+                                    const canModify = isTI || item.role !== 'ti';
+                                    const isSelf = item.id === currentUser?.id;
+                                    return (
+                                        <TableRow key={item.id}>
+                                            <TableCell>
+                                                <div className="font-medium">{item.name}</div>
+                                                <div className="text-xs text-muted-foreground">{item.email}</div>
+                                            </TableCell>
+                                            <TableCell>
+                                                <Badge variant={item.role === 'ti' ? 'default' : 'secondary'}>
+                                                    {ROLE_LABELS[item.role] ?? item.role}
+                                                </Badge>
+                                            </TableCell>
+                                            <TableCell className="text-sm">
+                                                <div>{item.instansi?.code ?? '—'}</div>
+                                                <div className="text-xs text-muted-foreground">
+                                                    {item.divisi ? `${item.divisi.code} — ${item.divisi.name}` : '—'}
+                                                </div>
+                                            </TableCell>
+                                            <TableCell>
+                                                <Badge variant={item.can_view_sensitive ? 'warning' : 'outline'}>
+                                                    {item.can_view_sensitive ? 'Sensitif' : 'Standar'}
+                                                </Badge>
+                                            </TableCell>
+                                            <TableCell>
+                                                <Badge variant={item.is_active ? 'success' : 'secondary'}>
+                                                    {item.is_active ? 'Aktif' : 'Nonaktif'}
+                                                </Badge>
+                                            </TableCell>
+                                            <TableCell className="text-right">
+                                                <div className="flex justify-end gap-1">
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="icon"
+                                                        disabled={!canModify}
+                                                        onClick={() => openEdit(item)}
+                                                        aria-label={`Edit ${item.name}`}
+                                                    >
+                                                        <Pencil className="size-4" />
+                                                    </Button>
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="icon"
+                                                        disabled={!canModify || isSelf || !item.is_active}
+                                                        onClick={() => setDeactivating(item)}
+                                                        aria-label={`Nonaktifkan ${item.name}`}
+                                                    >
+                                                        <UserX className="size-4 text-destructive" />
+                                                    </Button>
+                                                </div>
+                                            </TableCell>
+                                        </TableRow>
+                                    );
+                                })
+                            )}
+                        </TableBody>
+                    </Table>
+
+                    <Pagination paginator={users} />
+                </CardContent>
+            </Card>
+
+            <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+                <DialogContent className="sm:max-w-lg">
+                    <DialogHeader>
+                        <DialogTitle>{editing ? 'Edit Pengguna' : 'Tambah Pengguna'}</DialogTitle>
+                        <DialogDescription>Atur identitas, peran RBAC, dan unit organisasi pengguna.</DialogDescription>
+                    </DialogHeader>
+                    <form onSubmit={submitForm} className="space-y-4">
+                        <div className="grid gap-4 sm:grid-cols-2">
+                            <div className="space-y-2">
+                                <Label htmlFor="user-name">Nama Lengkap</Label>
+                                <Input
+                                    id="user-name"
+                                    value={form.data.name}
+                                    onChange={(e) => form.setData('name', e.target.value)}
+                                    required
+                                    aria-invalid={Boolean(form.errors.name)}
+                                />
+                                {form.errors.name && <p className="text-xs text-destructive">{form.errors.name}</p>}
+                            </div>
+
+                            <div className="space-y-2">
+                                <Label htmlFor="user-email">Email</Label>
+                                <Input
+                                    id="user-email"
+                                    type="email"
+                                    value={form.data.email}
+                                    onChange={(e) => form.setData('email', e.target.value)}
+                                    required
+                                    aria-invalid={Boolean(form.errors.email)}
+                                />
+                                {form.errors.email && <p className="text-xs text-destructive">{form.errors.email}</p>}
+                            </div>
+                        </div>
+
+                        <div className="grid gap-4 sm:grid-cols-2">
+                            <div className="space-y-2">
+                                <Label htmlFor="user-password">
+                                    {editing ? 'Password Baru (Opsional)' : 'Password'}
+                                </Label>
+                                <Input
+                                    id="user-password"
+                                    type="password"
+                                    value={form.data.password}
+                                    onChange={(e) => form.setData('password', e.target.value)}
+                                    required={!editing}
+                                    placeholder={editing ? 'Kosongkan jika tidak diubah' : 'Minimal 8 karakter'}
+                                    aria-invalid={Boolean(form.errors.password)}
+                                />
+                                {form.errors.password && (
+                                    <p className="text-xs text-destructive">{form.errors.password}</p>
+                                )}
+                            </div>
+
+                            <div className="space-y-2">
+                                <Label>Peran (Role)</Label>
+                                <Select
+                                    value={form.data.role}
+                                    onValueChange={(value) => form.setData('role', value as Role)}
+                                >
+                                    <SelectTrigger className="w-full">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {availableRoles.map((role) => (
+                                            <SelectItem key={role} value={role}>
+                                                {ROLE_LABELS[role]}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                                {form.errors.role && <p className="text-xs text-destructive">{form.errors.role}</p>}
+                            </div>
+                        </div>
+
+                        <div className="grid gap-4 sm:grid-cols-2">
+                            <div className="space-y-2">
+                                <Label>Instansi</Label>
+                                <Select value={form.data.instansi_id} onValueChange={handleInstansiChange}>
+                                    <SelectTrigger className="w-full">
+                                        <SelectValue placeholder="Pilih instansi" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="none">Tidak terikat instansi</SelectItem>
+                                        {instansis.map((ins) => (
+                                            <SelectItem key={ins.id} value={String(ins.id)}>
+                                                {ins.code} — {ins.name}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                                {form.errors.instansi_id && (
+                                    <p className="text-xs text-destructive">{form.errors.instansi_id}</p>
+                                )}
+                            </div>
+
+                            <div className="space-y-2">
+                                <Label>Divisi</Label>
+                                <Select
+                                    value={form.data.divisi_id}
+                                    onValueChange={(value) => form.setData('divisi_id', value)}
+                                    disabled={form.data.instansi_id === 'none'}
+                                >
+                                    <SelectTrigger className="w-full">
+                                        <SelectValue placeholder="Pilih divisi" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="none">Tidak terikat divisi</SelectItem>
+                                        {filteredDivisis.map((div) => (
+                                            <SelectItem key={div.id} value={String(div.id)}>
+                                                {div.code} — {div.name}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                                {form.errors.divisi_id && (
+                                    <p className="text-xs text-destructive">{form.errors.divisi_id}</p>
+                                )}
+                            </div>
+                        </div>
+
+                        <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:gap-6">
+                            <div className="flex items-center gap-2">
+                                <Checkbox
+                                    id="user-sensitive"
+                                    checked={form.data.can_view_sensitive}
+                                    onCheckedChange={(checked) => form.setData('can_view_sensitive', checked === true)}
+                                />
+                                <Label htmlFor="user-sensitive" className="cursor-pointer font-normal">
+                                    Dapat melihat data sensitif
+                                </Label>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                                <Checkbox
+                                    id="user-active"
+                                    checked={form.data.is_active}
+                                    onCheckedChange={(checked) => form.setData('is_active', checked === true)}
+                                />
+                                <Label htmlFor="user-active" className="cursor-pointer font-normal">
+                                    Akun aktif
+                                </Label>
+                            </div>
+                        </div>
+
+                        <DialogFooter>
+                            <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
+                                Batal
+                            </Button>
+                            <Button type="submit" disabled={form.processing}>
+                                {form.processing ? 'Menyimpan...' : 'Simpan'}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            <Dialog open={Boolean(deactivating)} onOpenChange={(open) => !open && setDeactivating(null)}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Nonaktifkan Pengguna</DialogTitle>
+                        <DialogDescription>
+                            Pengguna <span className="font-semibold text-foreground">{deactivating?.name}</span> tidak
+                            akan dapat masuk ke sistem setelah dinonaktifkan.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button variant="outline" onClick={() => setDeactivating(null)}>
+                            Batal
+                        </Button>
+                        <Button variant="destructive" onClick={confirmDeactivate}>
+                            Nonaktifkan
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+        </AppLayout>
+    );
+}

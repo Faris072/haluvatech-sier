@@ -1,0 +1,16 @@
+package migrations
+
+import "go.laravel.com/db"
+
+var All = []db.Migration{
+	{Name: "0001_01_01_000000_create_users_table", Run: createUsersTable},
+	{Name: "0001_01_01_000001_create_cache_table", Run: createCacheTable},
+	{Name: "0001_01_01_000002_create_jobs_table", Run: createJobsTable},
+	{Name: "2026_12_09_000001_create_instansis_table", Run: createInstansisTable},
+	{Name: "2026_12_09_000002_create_divisis_table", Run: createDivisisTable},
+	{Name: "2026_12_09_000003_add_rbac_columns_to_users_table", Run: addRbacColumnsToUsersTable},
+	{Name: "2026_12_09_000004_create_audit_logs_table", Run: createAuditLogsTable},
+	{Name: "2026_12_09_000005_create_dictionary_tables", Run: createDictionaryTables},
+	{Name: "2026_12_09_000006_create_master_records_tables", Run: createMasterRecordsTables},
+	{Name: "2026_12_09_000007_create_submission_tables", Run: createSubmissionTables},
+}
