@@ -13,6 +13,7 @@ import (
 	"app/handlers/dictionary"
 	"app/handlers/divisis"
 	"app/handlers/instansis"
+	"app/handlers/lookups"
 	"app/handlers/masterdata"
 	"app/handlers/profile"
 	"app/handlers/profilepasswords"
@@ -58,6 +59,11 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Delete("/users/{user}", users.Destroy).Name("users.destroy")
 
 		route.Get("/audit-logs", auditlogs.Index).Name("auditlogs.index")
+
+		route.Get("/lookups/instansis", lookups.Instansis)
+		route.Get("/lookups/divisis", lookups.Divisis)
+		route.Get("/lookups/batches", lookups.Batches)
+		route.Get("/lookups/audit-targets", lookups.AuditTargets)
 
 		route.Get("/templates", templates.Index).Name("templates.index")
 		route.Post("/templates", templates.StoreTemplate)

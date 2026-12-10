@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
 import type { AuditLog, Paginator } from '@/types';
@@ -53,25 +53,18 @@ export default function Index({ audit_logs, filters }: AuditLogsIndexProps) {
                 <CardHeader className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                     <CardTitle>Riwayat Audit Sistem</CardTitle>
                     <div className="flex flex-wrap items-center gap-2">
-                        <Select
+                        <SearchableSelect
                             value={targetType}
                             onValueChange={(value) => {
                                 setTargetType(value);
                                 applyFilters(search, value);
                             }}
-                        >
-                            <SelectTrigger className="w-44">
-                                <SelectValue placeholder="Semua Target" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="all">Semua Target</SelectItem>
-                                {TARGET_TYPES.map((type) => (
-                                    <SelectItem key={type} value={type}>
-                                        {type}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                            pinnedOptions={[{ value: 'all', label: 'Semua Target' }]}
+                            options={TARGET_TYPES.map((type) => ({ value: type, label: type }))}
+                            searchEndpoint="/lookups/audit-targets"
+                            placeholder="Semua Target"
+                            className="w-44"
+                        />
 
                         <form onSubmit={handleSearch} className="flex items-center gap-2">
                             <div className="relative">

@@ -18,7 +18,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PasswordInput } from '@/components/ui/password-input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
 import {
@@ -174,45 +174,33 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                 <CardHeader className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
                     <CardTitle>Daftar Pengguna</CardTitle>
                     <div className="flex flex-wrap items-center gap-2">
-                        <Select
+                        <SearchableSelect
                             value={roleFilter}
                             onValueChange={(value) => {
                                 setRoleFilter(value);
                                 applyFilters(search, value, instansiFilter);
                             }}
-                        >
-                            <SelectTrigger className="w-40">
-                                <SelectValue placeholder="Semua Peran" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="all">Semua Peran</SelectItem>
-                                {ALL_ROLES.map((role) => (
-                                    <SelectItem key={role} value={role}>
-                                        {ROLE_LABELS[role]}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                            pinnedOptions={[{ value: 'all', label: 'Semua Peran' }]}
+                            options={ALL_ROLES.map((role) => ({ value: role, label: ROLE_LABELS[role] }))}
+                            placeholder="Semua Peran"
+                            className="w-40"
+                        />
 
-                        <Select
+                        <SearchableSelect
                             value={instansiFilter}
                             onValueChange={(value) => {
                                 setInstansiFilter(value);
                                 applyFilters(search, roleFilter, value);
                             }}
-                        >
-                            <SelectTrigger className="w-44">
-                                <SelectValue placeholder="Semua Kawasan / Instansi" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="all">Semua Kawasan / Instansi</SelectItem>
-                                {instansis.map((ins) => (
-                                    <SelectItem key={ins.id} value={String(ins.id)}>
-                                        {ins.code} — {ins.name}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                            pinnedOptions={[{ value: 'all', label: 'Semua Kawasan / Instansi' }]}
+                            options={instansis.map((ins) => ({
+                                value: String(ins.id),
+                                label: `${ins.code} — ${ins.name}`,
+                            }))}
+                            searchEndpoint="/lookups/instansis"
+                            placeholder="Semua Kawasan / Instansi"
+                            className="w-52"
+                        />
 
                         <form onSubmit={handleSearch} className="flex items-center gap-2">
                             <div className="relative">
@@ -373,21 +361,12 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
 
                             <div className="space-y-2">
                                 <Label>Peran (Role)</Label>
-                                <Select
+                                <SearchableSelect
                                     value={form.data.role}
                                     onValueChange={(value) => form.setData('role', value as Role)}
-                                >
-                                    <SelectTrigger className="w-full">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {availableRoles.map((role) => (
-                                            <SelectItem key={role} value={role}>
-                                                {ROLE_LABELS[role]}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
+                                    options={availableRoles.map((role) => ({ value: role, label: ROLE_LABELS[role] }))}
+                                    placeholder="Pilih peran"
+                                />
                                 {form.errors.role && <p className="text-xs text-destructive">{form.errors.role}</p>}
                             </div>
                         </div>
@@ -395,19 +374,17 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                         <div className="grid gap-4 sm:grid-cols-2">
                             <div className="space-y-2">
                                 <Label>Kawasan / Instansi</Label>
-                                <Select value={form.data.instansi_id} onValueChange={handleInstansiChange}>
-                                    <SelectTrigger className="w-full">
-                                        <SelectValue placeholder="Pilih kawasan / instansi" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="none">Tidak terikat kawasan / instansi</SelectItem>
-                                        {instansis.map((ins) => (
-                                            <SelectItem key={ins.id} value={String(ins.id)}>
-                                                {ins.code} — {ins.name}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
+                                <SearchableSelect
+                                    value={form.data.instansi_id}
+                                    onValueChange={handleInstansiChange}
+                                    pinnedOptions={[{ value: 'none', label: 'Tidak terikat kawasan / instansi' }]}
+                                    options={instansis.map((ins) => ({
+                                        value: String(ins.id),
+                                        label: `${ins.code} — ${ins.name}`,
+                                    }))}
+                                    searchEndpoint="/lookups/instansis"
+                                    placeholder="Pilih kawasan / instansi"
+                                />
                                 {form.errors.instansi_id && (
                                     <p className="text-xs text-destructive">{form.errors.instansi_id}</p>
                                 )}
@@ -415,23 +392,22 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
 
                             <div className="space-y-2">
                                 <Label>Divisi</Label>
-                                <Select
+                                <SearchableSelect
                                     value={form.data.divisi_id}
                                     onValueChange={(value) => form.setData('divisi_id', value)}
                                     disabled={form.data.instansi_id === 'none'}
-                                >
-                                    <SelectTrigger className="w-full">
-                                        <SelectValue placeholder="Pilih divisi" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="none">Tidak terikat divisi</SelectItem>
-                                        {filteredDivisis.map((div) => (
-                                            <SelectItem key={div.id} value={String(div.id)}>
-                                                {div.code} — {div.name}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
+                                    pinnedOptions={[{ value: 'none', label: 'Tidak terikat divisi' }]}
+                                    options={filteredDivisis.map((div) => ({
+                                        value: String(div.id),
+                                        label: `${div.code} — ${div.name}`,
+                                    }))}
+                                    searchEndpoint="/lookups/divisis"
+                                    searchParams={{
+                                        instansi_id:
+                                            form.data.instansi_id !== 'none' ? form.data.instansi_id : undefined,
+                                    }}
+                                    placeholder="Pilih divisi"
+                                />
                                 {form.errors.divisi_id && (
                                     <p className="text-xs text-destructive">{form.errors.divisi_id}</p>
                                 )}

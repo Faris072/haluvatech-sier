@@ -15,7 +15,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
 import { type DataDictionaryTemplate, ENTITY_TYPE_LABELS, type Instansi, type SuggestionDictionary } from '@/types';
@@ -433,25 +433,19 @@ export default function Index({ templates, suggestions, instansis, entityTypes, 
                         <div className="grid gap-4 sm:grid-cols-2">
                             <div className="space-y-2">
                                 <Label>Entitas</Label>
-                                <Select
+                                <SearchableSelect
                                     value={suggestionForm.data.entity_type}
                                     onValueChange={(v) => suggestionForm.setData('entity_type', v)}
-                                >
-                                    <SelectTrigger className="w-full">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {availableEntities.map((type) => (
-                                            <SelectItem key={type} value={type}>
-                                                {formatEntityLabel(type)}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
+                                    options={availableEntities.map((type) => ({
+                                        value: type,
+                                        label: formatEntityLabel(type),
+                                    }))}
+                                    placeholder="Pilih entitas"
+                                />
                             </div>
                             <div className="space-y-2">
                                 <Label>Status</Label>
-                                <Select
+                                <SearchableSelect
                                     value={suggestionForm.data.status}
                                     onValueChange={(v) =>
                                         suggestionForm.setData(
@@ -459,18 +453,9 @@ export default function Index({ templates, suggestions, instansis, entityTypes, 
                                             v as 'approved' | 'ai_suggested' | 'ambiguous' | 'disabled',
                                         )
                                     }
-                                >
-                                    <SelectTrigger className="w-full">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {STATUS_OPTIONS.map((opt) => (
-                                            <SelectItem key={opt.value} value={opt.value}>
-                                                {opt.label}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
+                                    options={STATUS_OPTIONS}
+                                    placeholder="Pilih status"
+                                />
                             </div>
                         </div>
 
@@ -538,22 +523,17 @@ export default function Index({ templates, suggestions, instansis, entityTypes, 
 
                         <div className="space-y-2">
                             <Label>Kawasan / Instansi (Opsional)</Label>
-                            <Select
+                            <SearchableSelect
                                 value={suggestionForm.data.instansi_id}
                                 onValueChange={(v) => suggestionForm.setData('instansi_id', v)}
-                            >
-                                <SelectTrigger className="w-full">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="none">Berlaku Global (Semua Kawasan / Instansi)</SelectItem>
-                                    {instansis.map((ins) => (
-                                        <SelectItem key={ins.id} value={String(ins.id)}>
-                                            {ins.code} — {ins.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                                pinnedOptions={[{ value: 'none', label: 'Berlaku Global (Semua Kawasan / Instansi)' }]}
+                                options={instansis.map((ins) => ({
+                                    value: String(ins.id),
+                                    label: `${ins.code} — ${ins.name}`,
+                                }))}
+                                searchEndpoint="/lookups/instansis"
+                                placeholder="Pilih kawasan / instansi"
+                            />
                         </div>
 
                         <DialogFooter>

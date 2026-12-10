@@ -16,7 +16,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
 import { cn } from '@/lib/utils';
@@ -164,21 +164,12 @@ export default function Index({ batches, templates, entityTypes }: SubmissionsIn
                         <div className="grid gap-4 sm:grid-cols-2">
                             <div className="space-y-1.5">
                                 <Label>Entitas</Label>
-                                <Select
+                                <SearchableSelect
                                     value={importForm.data.entity_type}
                                     onValueChange={(v) => importForm.setData('entity_type', v as EntityType)}
-                                >
-                                    <SelectTrigger className="w-full">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {entityOptions.map((opt) => (
-                                            <SelectItem key={opt.value} value={opt.value}>
-                                                {opt.label}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
+                                    options={entityOptions}
+                                    placeholder="Pilih entitas"
+                                />
                                 {importForm.errors.entity_type && (
                                     <p className="text-xs text-destructive">{importForm.errors.entity_type}</p>
                                 )}
@@ -354,24 +345,15 @@ export default function Index({ batches, templates, entityTypes }: SubmissionsIn
                         <div className="grid gap-4 sm:grid-cols-2">
                             <div className="space-y-2">
                                 <Label>Entitas</Label>
-                                <Select
+                                <SearchableSelect
                                     value={formEntity}
                                     onValueChange={(v) => {
                                         setFormEntity(v as EntityType);
                                         setFormValues({});
                                     }}
-                                >
-                                    <SelectTrigger className="w-full">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {entityOptions.map((opt) => (
-                                            <SelectItem key={opt.value} value={opt.value}>
-                                                {opt.label}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
+                                    options={entityOptions}
+                                    placeholder="Pilih entitas"
+                                />
                             </div>
                             <div className="space-y-2">
                                 <Label htmlFor="form-period">Periode Bulan</Label>

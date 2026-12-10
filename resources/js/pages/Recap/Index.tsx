@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
 import { ENTITY_TYPE_LABELS, type EntityType, type Instansi, type RecapSummary, type SharedProps } from '@/types';
@@ -104,25 +104,21 @@ export default function Index({ summary, instansis, filters }: RecapIndexProps) 
                         />
 
                         {instansis.length > 0 && (
-                            <Select
+                            <SearchableSelect
                                 value={instansiId}
                                 onValueChange={(val) => {
                                     setInstansiId(val);
                                     applyFilter(periodMonth, val);
                                 }}
-                            >
-                                <SelectTrigger className="w-48">
-                                    <SelectValue placeholder="Semua Kawasan / Instansi" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="all">Semua Kawasan / Instansi</SelectItem>
-                                    {instansis.map((ins) => (
-                                        <SelectItem key={ins.id} value={String(ins.id)}>
-                                            {ins.code} — {ins.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                                pinnedOptions={[{ value: 'all', label: 'Semua Kawasan / Instansi' }]}
+                                options={instansis.map((ins) => ({
+                                    value: String(ins.id),
+                                    label: `${ins.code} — ${ins.name}`,
+                                }))}
+                                searchEndpoint="/lookups/instansis"
+                                placeholder="Semua Kawasan / Instansi"
+                                className="w-52"
+                            />
                         )}
 
                         <Button asChild size="sm" variant="outline">

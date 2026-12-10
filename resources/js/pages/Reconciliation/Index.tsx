@@ -16,7 +16,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
 import { cn } from '@/lib/utils';
@@ -269,47 +269,34 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                 <CardHeader className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                     <CardTitle>Antrean Rekonsiliasi</CardTitle>
                     <div className="flex flex-wrap items-center gap-2">
-                        <Select
+                        <SearchableSelect
                             value={statusFilter}
                             onValueChange={(val) => {
                                 setStatusFilter(val);
                                 applyFilters(val, batchFilter);
                             }}
-                        >
-                            <SelectTrigger className="w-44">
-                                <SelectValue placeholder="Semua Status" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="all">Semua Status</SelectItem>
-                                {STATUS_OPTIONS.map((opt) => (
-                                    <SelectItem key={opt.value} value={opt.value}>
-                                        {opt.label}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                            pinnedOptions={[{ value: 'all', label: 'Semua Status' }]}
+                            options={STATUS_OPTIONS}
+                            placeholder="Semua Status"
+                            className="w-44"
+                        />
 
                         {batches.length > 0 && (
-                            <Select
+                            <SearchableSelect
                                 value={batchFilter}
                                 onValueChange={(val) => {
                                     setBatchFilter(val);
                                     applyFilters(statusFilter, val);
                                 }}
-                            >
-                                <SelectTrigger className="w-52">
-                                    <SelectValue placeholder="Semua Batch" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="all">Semua Batch</SelectItem>
-                                    {batches.map((b) => (
-                                        <SelectItem key={b.id} value={String(b.id)}>
-                                            #{b.id} • {formatEntityTypeLabel(b.entity_type, entityTypes)} (
-                                            {b.period_month})
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                                pinnedOptions={[{ value: 'all', label: 'Semua Batch' }]}
+                                options={batches.map((b) => ({
+                                    value: String(b.id),
+                                    label: `#${b.id} • ${formatEntityTypeLabel(b.entity_type, entityTypes)} (${b.period_month})`,
+                                }))}
+                                searchEndpoint="/lookups/batches"
+                                placeholder="Semua Batch"
+                                className="w-56"
+                            />
                         )}
 
                         {canReconcile && batchFilter !== 'all' && (

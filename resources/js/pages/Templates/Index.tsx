@@ -16,7 +16,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
 import {
@@ -414,22 +414,16 @@ export default function Index({ templates, instansis, divisis, entityTypes, filt
                     <form onSubmit={submitTemplate} className="space-y-4">
                         <div className="space-y-2">
                             <Label>Entitas</Label>
-                            <Select
+                            <SearchableSelect
                                 value={templateForm.data.entity_type}
                                 onValueChange={(v) => templateForm.setData('entity_type', v)}
-                            >
-                                <SelectTrigger className="w-full">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {availableEntities.map((type) => (
-                                        <SelectItem key={type} value={type}>
-                                            {formatEntityLabel(type)}
-                                        </SelectItem>
-                                    ))}
-                                    <SelectItem value="__custom__">+ Entitas Baru...</SelectItem>
-                                </SelectContent>
-                            </Select>
+                                options={availableEntities.map((type) => ({
+                                    value: type,
+                                    label: formatEntityLabel(type),
+                                }))}
+                                pinnedOptions={[{ value: '__custom__', label: '+ Entitas Baru...' }]}
+                                placeholder="Pilih entitas"
+                            />
                             {templateForm.data.entity_type === '__custom__' && (
                                 <Input
                                     value={templateForm.data.custom_entity_type}
@@ -465,22 +459,17 @@ export default function Index({ templates, instansis, divisis, entityTypes, filt
                         </div>
                         <div className="space-y-2">
                             <Label>Kawasan / Instansi (Opsional)</Label>
-                            <Select
+                            <SearchableSelect
                                 value={templateForm.data.instansi_id}
                                 onValueChange={(v) => templateForm.setData('instansi_id', v)}
-                            >
-                                <SelectTrigger className="w-full">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="none">Berlaku Global (Semua Kawasan / Instansi)</SelectItem>
-                                    {instansis.map((ins) => (
-                                        <SelectItem key={ins.id} value={String(ins.id)}>
-                                            {ins.code} — {ins.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                                pinnedOptions={[{ value: 'none', label: 'Berlaku Global (Semua Kawasan / Instansi)' }]}
+                                options={instansis.map((ins) => ({
+                                    value: String(ins.id),
+                                    label: `${ins.code} — ${ins.name}`,
+                                }))}
+                                searchEndpoint="/lookups/instansis"
+                                placeholder="Pilih kawasan / instansi"
+                            />
                         </div>
                         <DialogFooter>
                             <Button type="button" variant="outline" onClick={() => setTemplateDialogOpen(false)}>
@@ -528,40 +517,25 @@ export default function Index({ templates, instansis, divisis, entityTypes, filt
                         <div className="grid gap-4 sm:grid-cols-2">
                             <div className="space-y-2">
                                 <Label>Tipe Data</Label>
-                                <Select
+                                <SearchableSelect
                                     value={columnForm.data.data_type}
                                     onValueChange={(v) => columnForm.setData('data_type', v as ColumnDataType)}
-                                >
-                                    <SelectTrigger className="w-full">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {DATA_TYPES.map((dt) => (
-                                            <SelectItem key={dt} value={dt}>
-                                                {dt}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
+                                    options={DATA_TYPES.map((dt) => ({ value: dt, label: dt }))}
+                                    placeholder="Pilih tipe data"
+                                />
                             </div>
                             <div className="space-y-2">
                                 <Label>Relasi Entitas Induk</Label>
-                                <Select
+                                <SearchableSelect
                                     value={columnForm.data.relation_target}
                                     onValueChange={(v) => columnForm.setData('relation_target', v)}
-                                >
-                                    <SelectTrigger className="w-full">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="none">Tidak ada relasi</SelectItem>
-                                        {availableEntities.map((et) => (
-                                            <SelectItem key={et} value={et}>
-                                                {formatEntityLabel(et)}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
+                                    pinnedOptions={[{ value: 'none', label: 'Tidak ada relasi' }]}
+                                    options={availableEntities.map((et) => ({
+                                        value: et,
+                                        label: formatEntityLabel(et),
+                                    }))}
+                                    placeholder="Pilih relasi"
+                                />
                             </div>
                         </div>
 
@@ -580,22 +554,17 @@ export default function Index({ templates, instansis, divisis, entityTypes, filt
                         <div className="grid gap-4 sm:grid-cols-2">
                             <div className="space-y-2">
                                 <Label>Divisi Pemilik (Opsional)</Label>
-                                <Select
+                                <SearchableSelect
                                     value={columnForm.data.owner_divisi_id}
                                     onValueChange={(v) => columnForm.setData('owner_divisi_id', v)}
-                                >
-                                    <SelectTrigger className="w-full">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="none">Umum</SelectItem>
-                                        {divisis.map((d) => (
-                                            <SelectItem key={d.id} value={String(d.id)}>
-                                                {d.code} — {d.name}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
+                                    pinnedOptions={[{ value: 'none', label: 'Umum' }]}
+                                    options={divisis.map((d) => ({
+                                        value: String(d.id),
+                                        label: `${d.code} — ${d.name}`,
+                                    }))}
+                                    searchEndpoint="/lookups/divisis"
+                                    placeholder="Pilih divisi pemilik"
+                                />
                             </div>
                             <div className="space-y-2">
                                 <Label htmlFor="col-order">Urutan</Label>

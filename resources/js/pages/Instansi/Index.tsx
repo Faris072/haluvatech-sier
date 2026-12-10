@@ -17,7 +17,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
 import type { Instansi, Paginator } from '@/types';
@@ -218,18 +218,12 @@ export default function Index({ instansis, filters }: InstansiIndexProps) {
 
                         <div className="space-y-2">
                             <Label>Tipe / Kategori</Label>
-                            <Select value={form.data.category} onValueChange={(v) => form.setData('category', v)}>
-                                <SelectTrigger className="w-full">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {CATEGORY_OPTIONS.map((opt) => (
-                                        <SelectItem key={opt} value={opt}>
-                                            {opt}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                            <SearchableSelect
+                                value={form.data.category}
+                                onValueChange={(v) => form.setData('category', v)}
+                                options={CATEGORY_OPTIONS.map((opt) => ({ value: opt, label: opt }))}
+                                placeholder="Pilih tipe / kategori"
+                            />
                             {form.errors.category && <p className="text-xs text-destructive">{form.errors.category}</p>}
                         </div>
 

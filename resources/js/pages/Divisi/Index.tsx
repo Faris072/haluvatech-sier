@@ -17,7 +17,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
 import type { Divisi, Instansi, Paginator } from '@/types';
@@ -122,25 +122,21 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
                 <CardHeader className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                     <CardTitle>Daftar Divisi</CardTitle>
                     <div className="flex flex-wrap items-center gap-2">
-                        <Select
+                        <SearchableSelect
                             value={instansiFilter}
                             onValueChange={(value) => {
                                 setInstansiFilter(value);
                                 applyFilters(search, value);
                             }}
-                        >
-                            <SelectTrigger className="w-48">
-                                <SelectValue placeholder="Semua Kawasan / Instansi" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="all">Semua Kawasan / Instansi</SelectItem>
-                                {instansis.map((ins) => (
-                                    <SelectItem key={ins.id} value={String(ins.id)}>
-                                        {ins.code} — {ins.name}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                            pinnedOptions={[{ value: 'all', label: 'Semua Kawasan / Instansi' }]}
+                            options={instansis.map((ins) => ({
+                                value: String(ins.id),
+                                label: `${ins.code} — ${ins.name}`,
+                            }))}
+                            searchEndpoint="/lookups/instansis"
+                            placeholder="Semua Kawasan / Instansi"
+                            className="w-52"
+                        />
 
                         <form onSubmit={handleSearch} className="flex items-center gap-2">
                             <div className="relative">
@@ -238,21 +234,16 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
                     <form onSubmit={submitForm} className="space-y-4">
                         <div className="space-y-2">
                             <Label>Kawasan / Instansi</Label>
-                            <Select
+                            <SearchableSelect
                                 value={form.data.instansi_id}
                                 onValueChange={(value) => form.setData('instansi_id', value)}
-                            >
-                                <SelectTrigger className="w-full">
-                                    <SelectValue placeholder="Pilih kawasan / instansi" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {instansis.map((ins) => (
-                                        <SelectItem key={ins.id} value={String(ins.id)}>
-                                            {ins.code} — {ins.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                                options={instansis.map((ins) => ({
+                                    value: String(ins.id),
+                                    label: `${ins.code} — ${ins.name}`,
+                                }))}
+                                searchEndpoint="/lookups/instansis"
+                                placeholder="Pilih kawasan / instansi"
+                            />
                             {form.errors.instansi_id && (
                                 <p className="text-xs text-destructive">{form.errors.instansi_id}</p>
                             )}

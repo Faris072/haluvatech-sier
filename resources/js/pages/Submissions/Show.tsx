@@ -16,7 +16,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
 import { cn } from '@/lib/utils';
@@ -218,7 +218,7 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
                             {headers.map((header) => (
                                 <div key={header} className="space-y-1 rounded-lg border p-2.5">
                                     <Label className="font-mono text-xs text-muted-foreground">{header}</Label>
-                                    <Select
+                                    <SearchableSelect
                                         disabled={!isDraft}
                                         value={mapping[header] || 'ignore'}
                                         onValueChange={(val) =>
@@ -227,19 +227,13 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
                                                 [header]: val === 'ignore' ? '' : val,
                                             }))
                                         }
-                                    >
-                                        <SelectTrigger className="h-8 w-full text-xs">
-                                            <SelectValue placeholder="Abaikan kolom" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="ignore">— Abaikan —</SelectItem>
-                                            {columns.map((col) => (
-                                                <SelectItem key={col.id} value={col.column_key}>
-                                                    {col.display_label} ({col.column_key}){col.is_required ? ' *' : ''}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                        pinnedOptions={[{ value: 'ignore', label: '— Abaikan —' }]}
+                                        options={columns.map((col) => ({
+                                            value: col.column_key,
+                                            label: `${col.display_label} (${col.column_key})${col.is_required ? ' *' : ''}`,
+                                        }))}
+                                        placeholder="Abaikan kolom"
+                                    />
                                 </div>
                             ))}
                         </div>
