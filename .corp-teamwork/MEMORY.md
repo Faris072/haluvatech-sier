@@ -1,7 +1,7 @@
 # Project Memory (haluvatech-sier)
 
 ## Stack & Environment
-- Backend: `go.laravel.com v0.3.0` (Go 1.27), PostgreSQL 18 (`127.0.0.1:5433/haluvatech_sier` via Docker), `SESSION_DRIVER=database`, `APP_PORT=8006` (`APP_URL=http://localhost:8006`).
+- Backend: `go.laravel.com v0.3.0` (Go 1.27), PostgreSQL 18 (`127.0.0.1:5433/haluvatech_sier` via Docker), `SESSION_DRIVER=database`, `APP_PORT=8006` (`APP_URL=http://localhost:8006`), `github.com/xuri/excelize/v2`.
 - Frontend: React 19, Inertia v3.8, Tailwind v4, Vite+, `shadcn/ui` (`components.json`, `resources/js/components/ui/*`, `resources/js/lib/utils.ts`).
 
 ## Fase 1 Architecture & Conventions
@@ -21,3 +21,9 @@
 - Policies & Routes (`policies/fase2.go`, `routes/web.go`, `bootstrap/app.go`): `manageDictionary`, `viewMasterData`, `submitData`, `reconcileData`, `viewRecap`; `/dictionary`, `/master-data`, `/submissions`, `/reconciliation`, `/recap`, `/recap/export` (`web.StreamDownload` CSV).
 - Frontend (`resources/js/`): 6 `shadcn/ui` pages (`Dictionary/Index`, `MasterData/Index`, `Submissions/Index`, `Submissions/Show`, `Reconciliation/Index`, `Recap/Index`) + 5 gated sidebar items in `AppLayout.tsx`.
 - Seeder (`seedDictionaryAndSuggestions`): 4 active v1 templates (`lokasi`, `tenant`, `aset`, `utilitas`) with `npwp` (`is_sensitive: true`) and `kode_tenant`/`kode_lokasi` relations + initial `suggestion_dictionary` mappings.
+
+## Fase 3 Advanced Architecture
+- Mock AI & Mock OCR Services (`services/ai.go`, `services/ocr.go`, `services/services.go`): `AISuggestionProvider` (`MockAIProvider`, metadata-only token + Indonesian domain synonym matching) and `OCRProvider` (`MockOCRProvider`, text/binary extraction), wired into `services.Services`.
+- Schema & Models (`2026_12_09_000008_create_fase3_tables.go`, `models/submission.go`, `models/fase3.go`): `evidence_file_name`, `evidence_file_path` (`json:"-"`), `ocr_extracted_text`, `ai_confidence`, `ai_reason` on `submission_rows`; `period_reminders` table (`incomplete_period`/`needs_evidence`).
+- Excel (`actions/excel.go`): `ParseTabularFile` / `ParseXLSX` (`.xlsx` + `.csv`) and `WriteRecapXLSX` via `excelize/v2`.
+- Endpoints & Commands: `POST /submissions/{batch}/ai-suggest`, `SubmitEvidence` with `storage.Put` (`storage/app/private/evidence/`) + OCR + `F.2` masking on `OCRExtractedText`, `GET /recap/export?format=xlsx`, `POST /recap/remind`, `POST /reminders/{reminder}/read`, `commands/check_periods.go` (`periods:check` `Daily()`), upgraded `Dashboard.tsx`.

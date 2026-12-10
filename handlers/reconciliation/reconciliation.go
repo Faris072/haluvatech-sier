@@ -2,13 +2,17 @@ package reconciliation
 
 import (
 	"fmt"
+	"io"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.laravel.com/auth"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
+	"go.laravel.com/storage"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -16,6 +20,7 @@ import (
 	"app/actions"
 	"app/models"
 	"app/policies"
+	"app/services"
 )
 
 type ReconciliationFilters struct {
@@ -54,7 +59,8 @@ func (f *OptionalReviewerNoteForm) Rules() validation.Rules {
 }
 
 type EvidenceNoteForm struct {
-	EvidenceNote string `json:"evidence_note"`
+	EvidenceNote string      `json:"evidence_note"`
+	EvidenceFile *web.Upload `json:"evidence_file"`
 
 	batch models.ImportBatch
 }
@@ -177,10 +183,57 @@ func SubmitEvidence(r *web.Request) *web.Response {
 
 	oldStatus := row.ReconciliationStatus
 	note := strings.TrimSpace(form.EvidenceNote)
-	if err := model.Update(r, &row, db.Values{
+	values := db.Values{
 		"reconciliation_status": models.ReconcileConflict,
 		"evidence_note":         note,
-	}); err != nil {
+	}
+	auditNew := map[string]any{
+		"reconciliation_status": models.ReconcileConflict,
+		"evidence_note":         note,
+	}
+
+	if form.EvidenceFile != nil {
+		const maxEvidenceSize = 5 << 20
+		ext := strings.ToLower(filepath.Ext(strings.TrimSpace(form.EvidenceFile.Name)))
+		switch ext {
+		case ".pdf", ".png", ".jpg", ".jpeg", ".txt", ".csv":
+		default:
+			return web.Invalid("evidence_file", "Format berkas bukti harus .pdf, .png, .jpg, .jpeg, .txt, atau .csv.")
+		}
+		if form.EvidenceFile.Size > maxEvidenceSize {
+			return web.Invalid("evidence_file", "Ukuran berkas bukti maksimal 5 MB.")
+		}
+
+		f, err := form.EvidenceFile.Open()
+		if err != nil {
+			return web.Invalid("evidence_file", "Gagal membaca berkas bukti yang diunggah.")
+		}
+		content, readErr := io.ReadAll(f)
+		_ = f.Close()
+		if readErr != nil {
+			return web.Invalid("evidence_file", "Gagal membaca isi berkas bukti.")
+		}
+		if int64(len(content)) > maxEvidenceSize {
+			return web.Invalid("evidence_file", "Ukuran berkas bukti maksimal 5 MB.")
+		}
+
+		relPath := fmt.Sprintf("evidence/row-%d-%d%s", row.ID, time.Now().Unix(), ext)
+		if err := storage.Put(r, relPath, content); err != nil {
+			return web.Fail(err)
+		}
+
+		ocrRes, err := services.From(r).OCR.ExtractText(r, form.EvidenceFile.Name, form.EvidenceFile.ContentType(), content)
+		if err != nil {
+			return web.Fail(err)
+		}
+
+		values["evidence_file_name"] = form.EvidenceFile.Name
+		values["evidence_file_path"] = relPath
+		values["ocr_extracted_text"] = ocrRes.ExtractedText
+		auditNew["evidence_file_name"] = form.EvidenceFile.Name
+	}
+
+	if err := model.Update(r, &row, values); err != nil {
 		return web.Fail(err)
 	}
 
@@ -191,7 +244,7 @@ func SubmitEvidence(r *web.Request) *web.Response {
 		"submission_row",
 		&row.ID,
 		map[string]any{"reconciliation_status": oldStatus},
-		map[string]any{"reconciliation_status": models.ReconcileConflict, "evidence_note": note},
+		auditNew,
 		&note,
 	)
 

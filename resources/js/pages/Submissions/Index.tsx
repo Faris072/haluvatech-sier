@@ -137,7 +137,7 @@ export default function Index({ batches, templates }: SubmissionsIndexProps) {
                             }}
                         >
                             <Upload className="size-4" />
-                            Import CSV
+                            Import CSV / XLSX
                         </Button>
                     </div>
                 </CardHeader>
@@ -158,7 +158,7 @@ export default function Index({ batches, templates }: SubmissionsIndexProps) {
                             {batches.data.length === 0 ? (
                                 <TableRow>
                                     <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
-                                        Belum ada pengajuan data. Mulai dengan Import CSV atau Form Standar.
+                                        Belum ada pengajuan data. Mulai dengan Import CSV / XLSX atau Form Standar.
                                     </TableCell>
                                 </TableRow>
                             ) : (
@@ -213,10 +213,10 @@ export default function Index({ batches, templates }: SubmissionsIndexProps) {
             <Dialog open={importOpen} onOpenChange={setImportOpen}>
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>Import File CSV</DialogTitle>
+                        <DialogTitle>Import File CSV / XLSX</DialogTitle>
                         <DialogDescription>
-                            Unggah file CSV (pemisah koma atau titik koma). Header akan dipetakan otomatis lewat Kamus
-                            Saran.
+                            Unggah file CSV (pemisah koma atau titik koma) atau Excel (.xlsx). Header akan dipetakan
+                            otomatis lewat Kamus Saran.
                         </DialogDescription>
                     </DialogHeader>
                     <form onSubmit={submitImport} className="space-y-4">
@@ -254,11 +254,11 @@ export default function Index({ batches, templates }: SubmissionsIndexProps) {
                         </div>
 
                         <div className="space-y-2">
-                            <Label htmlFor="import-file">Berkas CSV</Label>
+                            <Label htmlFor="import-file">Berkas CSV / XLSX</Label>
                             <Input
                                 id="import-file"
                                 type="file"
-                                accept=".csv,text/csv"
+                                accept=".csv,.xlsx"
                                 onChange={(e) => importForm.setData('file', e.target.files?.[0] ?? null)}
                                 required
                             />

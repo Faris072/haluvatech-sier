@@ -1,5 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { ArrowLeft, CheckCircle2, Pencil, Save, Send, AlertTriangle } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle2, Pencil, Save, Send, Sparkles } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -30,6 +30,7 @@ interface SubmissionsShowProps {
 export default function Show({ batch, columns, rows }: SubmissionsShowProps) {
     const [mapping, setMapping] = useState<Record<string, string>>(batch.column_mapping ?? {});
     const [savingMapping, setSavingMapping] = useState(false);
+    const [suggestingAI, setSuggestingAI] = useState(false);
     const [submittingBatch, setSubmittingBatch] = useState(false);
     const [editingRow, setEditingRow] = useState<SubmissionRow | null>(null);
     const [rowValues, setRowValues] = useState<Record<string, string>>({});
@@ -46,6 +47,18 @@ export default function Show({ batch, columns, rows }: SubmissionsShowProps) {
             {
                 preserveScroll: true,
                 onFinish: () => setSavingMapping(false),
+            },
+        );
+    };
+
+    const requestAISuggestions = () => {
+        setSuggestingAI(true);
+        router.post(
+            `/submissions/${batch.id}/ai-suggest`,
+            {},
+            {
+                preserveScroll: true,
+                onFinish: () => setSuggestingAI(false),
             },
         );
     };
@@ -138,21 +151,33 @@ export default function Show({ batch, columns, rows }: SubmissionsShowProps) {
                 </CardHeader>
             </Card>
 
-            {batch.source_type === 'csv' && headers.length > 0 && (
+            {(batch.source_type === 'csv' || batch.source_type === 'xlsx') && headers.length > 0 && (
                 <Card>
-                    <CardHeader className="flex flex-row items-center justify-between gap-4">
+                    <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                         <div>
-                            <CardTitle className="text-base">Pemetaan Kolom CSV</CardTitle>
+                            <CardTitle className="text-base">
+                                Pemetaan Kolom {batch.source_type === 'xlsx' ? 'XLSX' : 'CSV'}
+                            </CardTitle>
                             <CardDescription>
-                                Cocokkan header file CSV dengan kolom standar kamus data (otomatis terisi dari Kamus
-                                Saran).
+                                Cocokkan header file dengan kolom standar kamus data (otomatis terisi dari Kamus Saran).
                             </CardDescription>
                         </div>
                         {isDraft && (
-                            <Button size="sm" variant="outline" onClick={saveMapping} disabled={savingMapping}>
-                                <Save className="size-4" />
-                                {savingMapping ? 'Menyimpan...' : 'Simpan Pemetaan'}
-                            </Button>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    onClick={requestAISuggestions}
+                                    disabled={suggestingAI}
+                                >
+                                    <Sparkles className="size-4" />
+                                    {suggestingAI ? 'Memproses AI...' : 'Saran Mapping AI (Mock)'}
+                                </Button>
+                                <Button size="sm" variant="outline" onClick={saveMapping} disabled={savingMapping}>
+                                    <Save className="size-4" />
+                                    {savingMapping ? 'Menyimpan...' : 'Simpan Pemetaan'}
+                                </Button>
+                            </div>
                         )}
                     </CardHeader>
                     <CardContent>
@@ -240,6 +265,16 @@ export default function Show({ batch, columns, rows }: SubmissionsShowProps) {
                                                 <p className="mt-1 text-destructive">
                                                     {formatErrors(row.validation_errors)}
                                                 </p>
+                                            )}
+                                            {(row.ai_confidence != null || row.ai_reason) && (
+                                                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                                                    {row.ai_confidence != null && (
+                                                        <Badge variant="secondary" className="text-[10px]">
+                                                            AI {Math.round(row.ai_confidence * 100)}%
+                                                        </Badge>
+                                                    )}
+                                                    {row.ai_reason && <span>{row.ai_reason}</span>}
+                                                </div>
                                             )}
                                         </TableCell>
                                         <TableCell>

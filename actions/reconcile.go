@@ -177,6 +177,10 @@ func MaskSubmissionRowForUser(row *models.SubmissionRow, user *models.User) {
 	}
 
 	row.SensitiveData = nil
+	if row.HasSensitive && row.OCRExtractedText != nil {
+		maskedText := sensitiveMaskLabel
+		row.OCRExtractedText = &maskedText
+	}
 	if row.DiffSummary != nil {
 		masked := make([]models.FieldDiff, len(row.DiffSummary.V))
 		for i, d := range row.DiffSummary.V {

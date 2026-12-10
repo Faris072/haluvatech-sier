@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"strings"
 
@@ -19,6 +20,7 @@ import (
 	"app/actions"
 	"app/models"
 	"app/policies"
+	"app/services"
 )
 
 var validEntityTypes = []string{
@@ -169,16 +171,16 @@ func ImportCSV(r *web.Request) *web.Response {
 
 	file, err := form.File.Open()
 	if err != nil {
-		return web.Invalid("file", "Gagal membaca berkas CSV yang diunggah.")
+		return web.Invalid("file", "Gagal membaca berkas yang diunggah.")
 	}
 	defer file.Close()
 
-	headers, parsedRows, err := actions.ParseCSV(file)
+	headers, parsedRows, sourceType, err := actions.ParseTabularFile(form.File.Name, file)
 	if err != nil {
 		return web.Invalid("file", err.Error())
 	}
 	if len(parsedRows) == 0 {
-		return web.Invalid("file", "Berkas CSV tidak memiliki baris data.")
+		return web.Invalid("file", "Berkas tidak memiliki baris data.")
 	}
 
 	suggestedMapping := actions.SuggestColumnMapping(r, form.EntityType, &instansiID, headers, cols)
@@ -195,7 +197,7 @@ func ImportCSV(r *web.Request) *web.Response {
 		TemplateID:    tmpl.ID,
 		PeriodMonth:   form.PeriodMonth,
 		FileName:      &fileName,
-		SourceType:    "csv",
+		SourceType:    sourceType,
 		SourceHeaders: &headersJSON,
 		ColumnMapping: &mappingJSON,
 		Status:        models.BatchDraft,
@@ -234,7 +236,7 @@ func ImportCSV(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", "File CSV berhasil diunggah dan divalidasi.")
+	inertia.Flash(r, "toast", fmt.Sprintf("File %s berhasil diunggah dan divalidasi.", strings.ToUpper(sourceType)))
 
 	return web.Redirect(fmt.Sprintf("/submissions/%d", batch.ID))
 }
@@ -381,6 +383,114 @@ func UpdateMapping(r *web.Request) *web.Response {
 	}
 
 	inertia.Flash(r, "toast", "Pemetaan kolom berhasil disimpan dan divalidasi ulang.")
+
+	return web.Back()
+}
+
+func AISuggest(r *web.Request) *web.Response {
+	batch, err := model.FromRoute[models.ImportBatch](r, "batch")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.Authorize(r, policies.AccessBatch(batch)); err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.Authorize(r, policies.SubmitData()); err != nil {
+		return web.Fail(err)
+	}
+	if batch.Status != models.BatchDraft {
+		return web.Invalid("status", "Hanya batch berstatus draf yang dapat menggunakan saran mapping AI.")
+	}
+
+	existingMapping := make(map[string]string)
+	if batch.ColumnMapping != nil {
+		maps.Copy(existingMapping, batch.ColumnMapping.V)
+	}
+
+	var unmapped []string
+	if batch.SourceHeaders != nil {
+		for _, h := range batch.SourceHeaders.V {
+			if strings.TrimSpace(h) == "" {
+				continue
+			}
+			if strings.TrimSpace(existingMapping[h]) == "" {
+				unmapped = append(unmapped, h)
+			}
+		}
+	}
+
+	if len(unmapped) == 0 {
+		inertia.Flash(r, "toast", "Semua kolom sumber sudah terpetakan.")
+		return web.Back()
+	}
+
+	cols, err := loadTemplateColumns(r, batch.TemplateID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	suggestions, err := services.From(r).AI.SuggestMappings(r, batch.EntityType, unmapped, cols)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if len(suggestions) == 0 {
+		inertia.Flash(r, "toast", "AI tidak menemukan saran mapping tambahan untuk kolom yang belum terpetakan.")
+		return web.Back()
+	}
+
+	replacer := strings.NewReplacer(" ", "_", "-", "_")
+	var totalConf float64
+	reasonParts := make([]string, 0, len(suggestions))
+
+	for _, s := range suggestions {
+		existingMapping[s.SourceHeader] = s.TargetColumnKey
+		totalConf += s.Confidence
+		reasonParts = append(reasonParts, fmt.Sprintf("%s -> %s (%.0f%%: %s)", s.SourceHeader, s.TargetColumnKey, s.Confidence*100, s.Reason))
+
+		term := replacer.Replace(strings.ToLower(strings.TrimSpace(s.SourceHeader)))
+		if term == "" {
+			continue
+		}
+		count, countErr := model.Query[models.SuggestionDictionary]().
+			WhereEq("entity_type", batch.EntityType).
+			WhereEq("source_term", term).
+			WhereEq("target_column_key", s.TargetColumnKey).
+			Count(r)
+		if countErr == nil && count == 0 {
+			instansiID := batch.InstansiID
+			_ = model.Create(r, &models.SuggestionDictionary{
+				EntityType:      batch.EntityType,
+				SourceTerm:      term,
+				TargetColumnKey: s.TargetColumnKey,
+				InstansiID:      &instansiID,
+				Status:          models.SuggestionPending,
+			})
+		}
+	}
+
+	mappingJSON := db.NewJSON(existingMapping)
+	if err := model.Update(r, &batch, db.Values{
+		"column_mapping": &mappingJSON,
+	}); err != nil {
+		return web.Fail(err)
+	}
+
+	if err := actions.ValidateBatchRows(r, &batch, cols); err != nil {
+		return web.Fail(err)
+	}
+
+	avgConf := math.Round((totalConf/float64(len(suggestions)))*100) / 100
+	summaryReason := strings.Join(reasonParts, "; ")
+	if _, err := model.Query[models.SubmissionRow]().
+		WhereEq("batch_id", batch.ID).
+		Update(r, db.Values{
+			"ai_confidence": avgConf,
+			"ai_reason":     summaryReason,
+		}); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", fmt.Sprintf("AI menyarankan %d mapping kolom dan memvalidasi ulang baris.", len(suggestions)))
 
 	return web.Back()
 }

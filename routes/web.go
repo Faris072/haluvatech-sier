@@ -34,6 +34,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 	route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 		route.Get("/dashboard", dashboard.Show).Name("dashboard")
+		route.Post("/reminders/{reminder}/read", dashboard.MarkReminderRead)
 		route.Post("/logout", sessions.Destroy).Name("logout")
 
 		route.Get("/profile", profile.Edit).Name("profile.edit")
@@ -76,6 +77,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Put("/submissions/{batch}/mapping", submissions.UpdateMapping)
 		route.Put("/submissions/{batch}/rows/{row}", submissions.UpdateRow)
 		route.Post("/submissions/{batch}/submit", submissions.Submit)
+		route.Post("/submissions/{batch}/ai-suggest", submissions.AISuggest)
 
 		route.Get("/reconciliation", reconciliation.Index).Name("reconciliation.index")
 		route.Post("/reconciliation/rows/{row}/request-evidence", reconciliation.RequestEvidence)
@@ -87,6 +89,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 		route.Get("/recap", recap.Index).Name("recap.index")
 		route.Get("/recap/export", recap.Export).Name("recap.export")
+		route.Post("/recap/remind", recap.SendReminders)
 	})
 
 	route.Fallback(func(*web.Request) *web.Response {

@@ -1,5 +1,5 @@
 import { Head, router, usePage } from '@inertiajs/react';
-import { Check, Eye, FileQuestion, Lock, Rocket, Send, X } from 'lucide-react';
+import { Check, Eye, FileQuestion, FileText, Lock, Rocket, Send, X } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 
 import { Pagination } from '@/components/Pagination';
@@ -71,6 +71,7 @@ export default function Index({ rows, batches = [], filters }: ReconciliationInd
     const [diffRow, setDiffRow] = useState<SubmissionRow | null>(null);
     const [actionTarget, setActionTarget] = useState<{ row: SubmissionRow; type: ActionType } | null>(null);
     const [note, setNote] = useState('');
+    const [evidenceFile, setEvidenceFile] = useState<File | null>(null);
     const [processing, setProcessing] = useState(false);
 
     const applyFilters = (nextStatus: string, nextBatch: string) => {
@@ -87,6 +88,7 @@ export default function Index({ rows, batches = [], filters }: ReconciliationInd
     const openAction = (row: SubmissionRow, type: ActionType) => {
         setActionTarget({ row, type });
         setNote('');
+        setEvidenceFile(null);
     };
 
     const submitAction = (e: FormEvent) => {
@@ -106,12 +108,16 @@ export default function Index({ rows, batches = [], filters }: ReconciliationInd
 
         const payload =
             type === 'submit_evidence'
-                ? { evidence_note: note }
+                ? {
+                      evidence_note: note,
+                      ...(evidenceFile ? { evidence_file: evidenceFile } : {}),
+                  }
                 : type === 'publish'
                   ? {}
                   : { reviewer_note: note || undefined };
 
         router.post(endpointMap[type], payload, {
+            forceFormData: type === 'submit_evidence',
             preserveScroll: true,
             onSuccess: () => setActionTarget(null),
             onFinish: () => setProcessing(false),
@@ -406,6 +412,30 @@ export default function Index({ rows, batches = [], filters }: ReconciliationInd
                                     </dl>
                                 </div>
                             )}
+                            {(diffRow.evidence_file_name || diffRow.ocr_extracted_text) && (
+                                <div className="space-y-2 rounded-lg border bg-muted/30 p-3">
+                                    {diffRow.evidence_file_name && (
+                                        <div className="flex items-center gap-2 text-xs">
+                                            <FileText className="size-3.5 text-primary" />
+                                            <span className="text-muted-foreground">Lampiran Bukti:</span>
+                                            <span className="font-medium">{diffRow.evidence_file_name}</span>
+                                        </div>
+                                    )}
+                                    {diffRow.ocr_extracted_text && (
+                                        <div className="space-y-1">
+                                            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                                                {diffRow.ocr_extracted_text === '[Sensitif - perlu pemeriksaan]' && (
+                                                    <Lock className="size-3 text-amber-600" />
+                                                )}
+                                                <span>Hasil Ekstraksi OCR:</span>
+                                            </div>
+                                            <p className="whitespace-pre-wrap rounded border bg-background p-2 font-mono text-xs">
+                                                {diffRow.ocr_extracted_text}
+                                            </p>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                         </div>
                     )}
 
@@ -435,6 +465,20 @@ export default function Index({ rows, batches = [], filters }: ReconciliationInd
                                             onChange={(e) => setNote(e.target.value)}
                                             required={actionMeta[actionTarget.type].required}
                                         />
+                                    </div>
+                                )}
+                                {actionTarget.type === 'submit_evidence' && (
+                                    <div className="space-y-2">
+                                        <Label htmlFor="recon-evidence-file">Lampiran Bukti (Opsional)</Label>
+                                        <Input
+                                            id="recon-evidence-file"
+                                            type="file"
+                                            accept=".pdf,.png,.jpg,.jpeg,.txt,.csv"
+                                            onChange={(e) => setEvidenceFile(e.target.files?.[0] ?? null)}
+                                        />
+                                        <p className="text-xs text-muted-foreground">
+                                            Format: PDF, PNG, JPG, TXT, atau CSV (maks. 5 MB).
+                                        </p>
                                     </div>
                                 )}
                                 <DialogFooter>

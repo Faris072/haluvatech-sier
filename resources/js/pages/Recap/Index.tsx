@@ -1,5 +1,5 @@
-import { Head, router } from '@inertiajs/react';
-import { Building, CheckCircle2, Download, Layers, MapPin, Zap } from 'lucide-react';
+import { Head, router, usePage } from '@inertiajs/react';
+import { BellRing, Building, CheckCircle2, Download, FileSpreadsheet, Layers, MapPin, Zap } from 'lucide-react';
 import { useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
-import { ENTITY_TYPE_LABELS, type EntityType, type Instansi, type RecapSummary } from '@/types';
+import { ENTITY_TYPE_LABELS, type EntityType, type Instansi, type RecapSummary, type SharedProps } from '@/types';
 
 interface RecapIndexProps {
     summary: RecapSummary;
@@ -28,10 +28,14 @@ const CARD_META: { key: EntityType; icon: typeof Building }[] = [
 ];
 
 export default function Index({ summary, instansis, filters }: RecapIndexProps) {
+    const { props } = usePage<SharedProps>();
+    const canReconcile = Boolean(props.auth?.can?.reconcileData);
+
     const [periodMonth, setPeriodMonth] = useState(filters?.period_month ?? summary.period_month);
     const [instansiId, setInstansiId] = useState(
         filters?.instansi_id ?? (summary.instansi_id ? String(summary.instansi_id) : 'all'),
     );
+    const [sendingRemind, setSendingRemind] = useState(false);
 
     const applyFilter = (nextPeriod: string, nextInstansi: string) => {
         router.get(
@@ -44,9 +48,25 @@ export default function Index({ summary, instansis, filters }: RecapIndexProps) 
         );
     };
 
+    const sendReminders = () => {
+        setSendingRemind(true);
+        router.post(
+            '/recap/remind',
+            {
+                period_month: periodMonth,
+                instansi_id: instansiId !== 'all' ? Number(instansiId) : undefined,
+            },
+            {
+                preserveScroll: true,
+                onFinish: () => setSendingRemind(false),
+            },
+        );
+    };
+
     const exportHref = `/recap/export?period_month=${encodeURIComponent(periodMonth)}${
         instansiId !== 'all' ? `&instansi_id=${encodeURIComponent(instansiId)}` : ''
     }`;
+    const exportXlsxHref = `${exportHref}&format=xlsx`;
 
     return (
         <AppLayout title="Rekap Bulanan & Ekspor">
@@ -105,12 +125,26 @@ export default function Index({ summary, instansis, filters }: RecapIndexProps) 
                             </Select>
                         )}
 
-                        <Button asChild size="sm">
+                        <Button asChild size="sm" variant="outline">
                             <a href={exportHref}>
                                 <Download className="size-4" />
                                 Export CSV
                             </a>
                         </Button>
+
+                        <Button asChild size="sm">
+                            <a href={exportXlsxHref}>
+                                <FileSpreadsheet className="size-4" />
+                                Export XLSX
+                            </a>
+                        </Button>
+
+                        {canReconcile && (
+                            <Button size="sm" variant="secondary" onClick={sendReminders} disabled={sendingRemind}>
+                                <BellRing className="size-4" />
+                                {sendingRemind ? 'Mengirim...' : 'Kirim Pengingat Divisi'}
+                            </Button>
+                        )}
                     </div>
                 </CardHeader>
             </Card>

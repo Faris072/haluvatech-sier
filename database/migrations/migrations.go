@@ -13,4 +13,5 @@ var All = []db.Migration{
 	{Name: "2026_12_09_000005_create_dictionary_tables", Run: createDictionaryTables},
 	{Name: "2026_12_09_000006_create_master_records_tables", Run: createMasterRecordsTables},
 	{Name: "2026_12_09_000007_create_submission_tables", Run: createSubmissionTables},
+	{Name: "2026_12_09_000008_create_fase3_tables", Run: createFase3Tables},
 }

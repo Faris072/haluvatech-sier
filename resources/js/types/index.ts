@@ -208,7 +208,7 @@ export interface ImportBatch {
     template_id: number;
     period_month: string;
     file_name?: string | null;
-    source_type: 'csv' | 'form';
+    source_type: 'csv' | 'xlsx' | 'form';
     source_headers?: string[] | null;
     column_mapping?: Record<string, string> | null;
     status: BatchStatus;
@@ -251,6 +251,10 @@ export interface SubmissionRow {
     diff_summary?: FieldDiff[] | null;
     reviewer_note?: string | null;
     evidence_note?: string | null;
+    evidence_file_name?: string | null;
+    ocr_extracted_text?: string | null;
+    ai_confidence?: number | null;
+    ai_reason?: string | null;
     published_master_id?: number | null;
     published_at?: string | null;
     created_at: string;
@@ -278,6 +282,40 @@ export interface RecapSummary {
     is_complete: boolean;
     counts: Record<EntityType, number>;
     divisions: RecapDivisionSummary[];
+}
+
+export interface PeriodReminder {
+    id: number;
+    instansi_id: number;
+    divisi_id: number;
+    period_month: string;
+    reminder_type: 'incomplete_period' | 'needs_evidence';
+    message: string;
+    created_by?: number | null;
+    read_at?: string | null;
+    created_at: string;
+    updated_at: string;
+    instansi?: Instansi | null;
+    divisi?: Divisi | null;
+    creator?: User | null;
+}
+
+export interface DashboardStats {
+    instansi_count?: number;
+    divisi_count?: number;
+    active_users_count?: number;
+    master_counts?: Partial<Record<EntityType, number>>;
+    reconciliation_counts?: {
+        clean?: number;
+        conflict?: number;
+        needs_evidence?: number;
+        approved?: number;
+    };
+    period_status?: {
+        period_month: string;
+        status_label: string;
+        is_complete: boolean;
+    };
 }
 
 export interface SharedProps {

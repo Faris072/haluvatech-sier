@@ -88,6 +88,11 @@ type SubmissionRow struct {
 	DiffSummary          *db.JSON[[]FieldDiff]    `json:"diff_summary"`
 	ReviewerNote         *string                  `json:"reviewer_note"`
 	EvidenceNote         *string                  `json:"evidence_note"`
+	EvidenceFileName     *string                  `json:"evidence_file_name"`
+	EvidenceFilePath     *string                  `json:"-"`
+	OCRExtractedText     *string                  `json:"ocr_extracted_text"`
+	AIConfidence         *float64                 `json:"ai_confidence"`
+	AIReason             *string                  `json:"ai_reason"`
 	PublishedMasterID    *int64                   `json:"published_master_id"`
 	PublishedAt          *time.Time               `json:"published_at"`
 	HasSensitive         bool                     `json:"has_sensitive" db:"-"`

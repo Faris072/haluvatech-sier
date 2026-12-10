@@ -1,25 +1,49 @@
 package recap
 
 import (
+	"context"
 	"encoding/csv"
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.laravel.com/auth"
 	"go.laravel.com/date"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/actions"
 	"app/models"
 	"app/policies"
 )
 
+const periodMonthPattern = `^\d{4}-(0[1-9]|1[0-2])$`
+
 type RecapFilters struct {
+	PeriodMonth string `json:"period_month" query:"period_month"`
+	InstansiID  *int64 `json:"instansi_id" query:"instansi_id"`
+	Format      string `json:"format" query:"format"`
+}
+
+type SendRemindersForm struct {
 	PeriodMonth string `json:"period_month"`
 	InstansiID  *int64 `json:"instansi_id"`
+}
+
+func (SendRemindersForm) Authorize(r *web.Request) error {
+	return auth.Authorize(r, policies.ReconcileData())
+}
+
+func (f *SendRemindersForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.PeriodMonth, rule.Required, rule.Regex(periodMonthPattern)),
+		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
+	)
 }
 
 type RecapDivisionSummary struct {
@@ -53,7 +77,7 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	summary, err := buildRecapSummary(r, filters.PeriodMonth, instansiID)
+	summary, err := BuildRecapSummary(r, filters.PeriodMonth, instansiID)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -80,7 +104,7 @@ func Export(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	summary, err := buildRecapSummary(r, filters.PeriodMonth, instansiID)
+	summary, err := BuildRecapSummary(r, filters.PeriodMonth, instansiID)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -101,6 +125,49 @@ func Export(r *web.Request) *web.Response {
 		instansiLabel = *summary.InstansiName
 	}
 
+	metadata := [][]string{
+		{"Rekap Data Master SIER", filters.PeriodMonth},
+		{"Instansi", instansiLabel},
+		{"Status Kelengkapan", summary.StatusLabel},
+		{"Tenant Resmi", strconv.Itoa(summary.Counts[models.EntityTenant])},
+		{"Aset Resmi", strconv.Itoa(summary.Counts[models.EntityAset])},
+		{"Lokasi Resmi", strconv.Itoa(summary.Counts[models.EntityLokasi])},
+		{"Utilitas Resmi", strconv.Itoa(summary.Counts[models.EntityUtilitas])},
+	}
+	tableHeaders := []string{"ID", "Instansi", "Divisi Pemilik", "Tipe Entitas", "Kode Master", "Nama", "Status", "Dipublikasikan Pada"}
+	tableRows := make([][]string, 0, len(records))
+	for _, rec := range records {
+		instName := ""
+		if rec.Instansi != nil {
+			instName = rec.Instansi.Name
+		}
+		divName := ""
+		if rec.OwnerDivisi != nil {
+			divName = rec.OwnerDivisi.Name
+		}
+		publishedAt := ""
+		if rec.PublishedAt != nil {
+			publishedAt = rec.PublishedAt.Format(time.RFC3339)
+		}
+		tableRows = append(tableRows, []string{
+			strconv.FormatInt(rec.ID, 10),
+			instName,
+			divName,
+			rec.EntityType,
+			rec.MasterCode,
+			rec.Name,
+			rec.Status,
+			publishedAt,
+		})
+	}
+
+	if strings.EqualFold(filters.Format, "xlsx") {
+		filename := fmt.Sprintf("rekap-master-%s.xlsx", filters.PeriodMonth)
+		return web.StreamDownload(filename, func(w io.Writer) error {
+			return actions.WriteRecapXLSX(w, metadata, tableHeaders, tableRows)
+		})
+	}
+
 	filename := fmt.Sprintf("rekap-master-%s.csv", filters.PeriodMonth)
 	return web.StreamDownload(filename, func(w io.Writer) error {
 		if _, err := w.Write([]byte{0xEF, 0xBB, 0xBF}); err != nil {
@@ -108,47 +175,19 @@ func Export(r *web.Request) *web.Response {
 		}
 
 		cw := csv.NewWriter(w)
-		headerRows := [][]string{
-			{"Rekap Data Master SIER", filters.PeriodMonth},
-			{"Instansi", instansiLabel},
-			{"Status Kelengkapan", summary.StatusLabel},
-			{"Tenant Resmi", strconv.Itoa(summary.Counts[models.EntityTenant])},
-			{"Aset Resmi", strconv.Itoa(summary.Counts[models.EntityAset])},
-			{"Lokasi Resmi", strconv.Itoa(summary.Counts[models.EntityLokasi])},
-			{"Utilitas Resmi", strconv.Itoa(summary.Counts[models.EntityUtilitas])},
-			{},
-			{"ID", "Instansi", "Divisi Pemilik", "Tipe Entitas", "Kode Master", "Nama", "Status", "Dipublikasikan Pada"},
-		}
-		for _, row := range headerRows {
+		for _, row := range metadata {
 			if err := cw.Write(row); err != nil {
 				return err
 			}
 		}
-
-		for _, rec := range records {
-			instName := ""
-			if rec.Instansi != nil {
-				instName = rec.Instansi.Name
-			}
-			divName := ""
-			if rec.OwnerDivisi != nil {
-				divName = rec.OwnerDivisi.Name
-			}
-			publishedAt := ""
-			if rec.PublishedAt != nil {
-				publishedAt = rec.PublishedAt.Format(time.RFC3339)
-			}
-
-			if err := cw.Write([]string{
-				strconv.FormatInt(rec.ID, 10),
-				instName,
-				divName,
-				rec.EntityType,
-				rec.MasterCode,
-				rec.Name,
-				rec.Status,
-				publishedAt,
-			}); err != nil {
+		if err := cw.Write([]string{}); err != nil {
+			return err
+		}
+		if err := cw.Write(tableHeaders); err != nil {
+			return err
+		}
+		for _, row := range tableRows {
+			if err := cw.Write(row); err != nil {
 				return err
 			}
 		}
@@ -156,6 +195,160 @@ func Export(r *web.Request) *web.Response {
 		cw.Flush()
 		return cw.Error()
 	})
+}
+
+func SendReminders(r *web.Request) *web.Response {
+	form, err := r.Validate[SendRemindersForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	user := models.CurrentUser(r)
+	instansiID := form.InstansiID
+	if user != nil && !user.IsAdminOrTI() {
+		instansiID = user.InstansiID
+	}
+
+	var actorID *int64
+	if user != nil {
+		actorID = &user.ID
+	}
+
+	created, err := GeneratePeriodReminders(r, form.PeriodMonth, instansiID, actorID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := actions.RecordAudit(r, user, "recap.send_reminders", "period_reminder", nil, nil, map[string]any{
+		"period_month":  form.PeriodMonth,
+		"instansi_id":   instansiID,
+		"created_count": created,
+	}, nil); err != nil {
+		return web.Fail(err)
+	}
+
+	if created > 0 {
+		inertia.Flash(r, "toast", fmt.Sprintf("%d pengingat periode berhasil dikirim.", created))
+	} else {
+		inertia.Flash(r, "toast", "Tidak ada pengingat baru yang perlu dikirim.")
+	}
+
+	return web.Back()
+}
+
+// GeneratePeriodReminders creates deduplicated unread PeriodReminder records
+// for active divisions with an incomplete period or needs_evidence rows.
+func GeneratePeriodReminders(ctx context.Context, periodMonth string, instansiID *int64, actorID *int64) (int, error) {
+	divQuery := model.Query[models.Divisi]().WhereEq("is_active", true).OrderBy("code").OrderBy("id")
+	if instansiID != nil && *instansiID > 0 {
+		divQuery = divQuery.WhereEq("instansi_id", *instansiID)
+	}
+	divisis, err := divQuery.Get(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if len(divisis) == 0 {
+		return 0, nil
+	}
+
+	batchQuery := model.Query[models.ImportBatch]().WhereEq("period_month", periodMonth)
+	if instansiID != nil && *instansiID > 0 {
+		batchQuery = batchQuery.WhereEq("instansi_id", *instansiID)
+	}
+	batches, err := batchQuery.Get(ctx)
+	if err != nil {
+		return 0, err
+	}
+
+	batchDivisi := make(map[int64]int64, len(batches))
+	batchIDs := make([]any, 0, len(batches))
+	submittedBatchesByDivisi := make(map[int64]int)
+	for _, b := range batches {
+		batchDivisi[b.ID] = b.DivisiID
+		batchIDs = append(batchIDs, b.ID)
+		if b.Status != models.BatchDraft {
+			submittedBatchesByDivisi[b.DivisiID]++
+		}
+	}
+
+	pendingByDivisi := make(map[int64]int)
+	needsEvidenceByDivisi := make(map[int64]int)
+	if len(batchIDs) > 0 {
+		rows, err := model.Query[models.SubmissionRow]().WhereIn("batch_id", batchIDs).Get(ctx)
+		if err != nil {
+			return 0, err
+		}
+		for _, row := range rows {
+			divID := batchDivisi[row.BatchID]
+			if row.ReconciliationStatus == models.ReconcileNeedsEvidence {
+				needsEvidenceByDivisi[divID]++
+			}
+			if row.ReconciliationStatus != models.ReconcilePublished && row.ReconciliationStatus != models.ReconcileRejected {
+				pendingByDivisi[divID]++
+			}
+		}
+	}
+
+	existingQuery := model.Query[models.PeriodReminder]().
+		WhereEq("period_month", periodMonth).
+		WhereNull("read_at")
+	if instansiID != nil && *instansiID > 0 {
+		existingQuery = existingQuery.WhereEq("instansi_id", *instansiID)
+	}
+	existing, err := existingQuery.Get(ctx)
+	if err != nil {
+		return 0, err
+	}
+
+	type reminderKey struct {
+		divisiID     int64
+		reminderType string
+	}
+	seen := make(map[reminderKey]bool, len(existing))
+	for _, rem := range existing {
+		seen[reminderKey{divisiID: rem.DivisiID, reminderType: rem.ReminderType}] = true
+	}
+
+	created := 0
+	createReminder := func(d models.Divisi, remType, msg string) error {
+		key := reminderKey{divisiID: d.ID, reminderType: remType}
+		if seen[key] {
+			return nil
+		}
+		rem := models.PeriodReminder{
+			InstansiID:   d.InstansiID,
+			DivisiID:     d.ID,
+			PeriodMonth:  periodMonth,
+			ReminderType: remType,
+			Message:      msg,
+			CreatedBy:    actorID,
+		}
+		if err := model.Create(ctx, &rem); err != nil {
+			return err
+		}
+		seen[key] = true
+		created++
+		return nil
+	}
+
+	for _, d := range divisis {
+		submitted := submittedBatchesByDivisi[d.ID]
+		pending := pendingByDivisi[d.ID]
+		if submitted == 0 || pending > 0 {
+			msg := fmt.Sprintf("Periode %s untuk divisi %s belum lengkap (%d batch terkirim, %d baris belum selesai).", periodMonth, d.Name, submitted, pending)
+			if err := createReminder(d, models.ReminderIncompletePeriod, msg); err != nil {
+				return created, err
+			}
+		}
+		if needsEvidenceByDivisi[d.ID] > 0 {
+			msg := fmt.Sprintf("Terdapat %d baris data pada periode %s untuk divisi %s yang membutuhkan bukti klarifikasi.", needsEvidenceByDivisi[d.ID], periodMonth, d.Name)
+			if err := createReminder(d, models.ReminderNeedsEvidence, msg); err != nil {
+				return created, err
+			}
+		}
+	}
+
+	return created, nil
 }
 
 func resolveFilters(r *web.Request) (RecapFilters, *int64, error) {
@@ -193,7 +386,7 @@ func loadAccessibleInstansis(r *web.Request, user *models.User) ([]models.Instan
 	return q.Get(r)
 }
 
-func buildRecapSummary(r *web.Request, periodMonth string, instansiID *int64) (RecapSummary, error) {
+func BuildRecapSummary(ctx context.Context, periodMonth string, instansiID *int64) (RecapSummary, error) {
 	counts := map[string]int{
 		models.EntityTenant:   0,
 		models.EntityAset:     0,
@@ -205,7 +398,7 @@ func buildRecapSummary(r *web.Request, periodMonth string, instansiID *int64) (R
 	if instansiID != nil {
 		masterQuery = masterQuery.WhereEq("instansi_id", *instansiID)
 	}
-	masters, err := masterQuery.Get(r)
+	masters, err := masterQuery.Get(ctx)
 	if err != nil {
 		return RecapSummary{}, err
 	}
@@ -217,7 +410,7 @@ func buildRecapSummary(r *web.Request, periodMonth string, instansiID *int64) (R
 
 	var instansiName *string
 	if instansiID != nil {
-		inst, err := model.Find[models.Instansi](r, *instansiID)
+		inst, err := model.Find[models.Instansi](ctx, *instansiID)
 		if err == nil {
 			instansiName = &inst.Name
 		}
@@ -227,7 +420,7 @@ func buildRecapSummary(r *web.Request, periodMonth string, instansiID *int64) (R
 	if instansiID != nil {
 		divQuery = divQuery.WhereEq("instansi_id", *instansiID)
 	}
-	divisis, err := divQuery.Get(r)
+	divisis, err := divQuery.Get(ctx)
 	if err != nil {
 		return RecapSummary{}, err
 	}
@@ -236,7 +429,7 @@ func buildRecapSummary(r *web.Request, periodMonth string, instansiID *int64) (R
 	if instansiID != nil {
 		batchQuery = batchQuery.WhereEq("instansi_id", *instansiID)
 	}
-	batches, err := batchQuery.Get(r)
+	batches, err := batchQuery.Get(ctx)
 	if err != nil {
 		return RecapSummary{}, err
 	}
@@ -257,7 +450,7 @@ func buildRecapSummary(r *web.Request, periodMonth string, instansiID *int64) (R
 	pendingOrDisputedByDivisi := make(map[int64]int)
 
 	if len(batchIDs) > 0 {
-		rows, err := model.Query[models.SubmissionRow]().WhereIn("batch_id", batchIDs).Get(r)
+		rows, err := model.Query[models.SubmissionRow]().WhereIn("batch_id", batchIDs).Get(ctx)
 		if err != nil {
 			return RecapSummary{}, err
 		}
