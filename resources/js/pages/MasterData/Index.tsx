@@ -28,7 +28,7 @@ import {
 
 interface MasterDataIndexProps {
     records: Paginator<MasterRecord>;
-    entityTypes?: EntityTypeOption[];
+    entityTypes?: (string | EntityTypeOption)[];
     filters?: {
         entity_type?: EntityType;
         search?: string;
@@ -45,7 +45,12 @@ const DEFAULT_ENTITY_TYPES: EntityTypeOption[] = [
 export default function Index({ records, entityTypes, filters }: MasterDataIndexProps) {
     const { props } = usePage<SharedProps>();
     const canViewSensitive = Boolean(props.auth?.user?.can_view_sensitive);
-    const entityOptions = entityTypes && entityTypes.length > 0 ? entityTypes : DEFAULT_ENTITY_TYPES;
+    const entityOptions: EntityTypeOption[] =
+        entityTypes && entityTypes.length > 0
+            ? entityTypes.map((item) =>
+                  typeof item === 'string' ? { value: item, label: formatEntityTypeLabel(item) } : item,
+              )
+            : DEFAULT_ENTITY_TYPES;
 
     const [entityType, setEntityType] = useState<string>(filters?.entity_type ?? entityOptions[0]?.value ?? 'tenant');
     const [search, setSearch] = useState(filters?.search ?? '');
