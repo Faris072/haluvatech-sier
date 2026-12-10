@@ -130,10 +130,10 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
                             }}
                         >
                             <SelectTrigger className="w-48">
-                                <SelectValue placeholder="Semua Instansi" />
+                                <SelectValue placeholder="Semua Kawasan / Instansi" />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="all">Semua Instansi</SelectItem>
+                                <SelectItem value="all">Semua Kawasan / Instansi</SelectItem>
                                 {instansis.map((ins) => (
                                     <SelectItem key={ins.id} value={String(ins.id)}>
                                         {ins.code} — {ins.name}
@@ -168,7 +168,7 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
                     <Table>
                         <TableHeader>
                             <TableRow>
-                                <TableHead>Instansi</TableHead>
+                                <TableHead>Kawasan / Instansi</TableHead>
                                 <TableHead>Kode</TableHead>
                                 <TableHead>Nama Divisi</TableHead>
                                 <TableHead>Status</TableHead>
@@ -231,17 +231,19 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
                 <DialogContent>
                     <DialogHeader>
                         <DialogTitle>{editing ? 'Edit Divisi' : 'Tambah Divisi'}</DialogTitle>
-                        <DialogDescription>Pilih instansi induk dan masukkan kode serta nama divisi.</DialogDescription>
+                        <DialogDescription>
+                            Pilih kawasan / instansi induk dan masukkan kode serta nama divisi.
+                        </DialogDescription>
                     </DialogHeader>
                     <form onSubmit={submitForm} className="space-y-4">
                         <div className="space-y-2">
-                            <Label>Instansi</Label>
+                            <Label>Kawasan / Instansi</Label>
                             <Select
                                 value={form.data.instansi_id}
                                 onValueChange={(value) => form.setData('instansi_id', value)}
                             >
                                 <SelectTrigger className="w-full">
-                                    <SelectValue placeholder="Pilih instansi" />
+                                    <SelectValue placeholder="Pilih kawasan / instansi" />
                                 </SelectTrigger>
                                 <SelectContent>
                                     {instansis.map((ins) => (

@@ -23,11 +23,9 @@ import (
 	"app/services"
 )
 
-var validEntityTypes = []string{
-	models.EntityTenant,
-	models.EntityAset,
-	models.EntityLokasi,
-	models.EntityUtilitas,
+type EntityTypeOption struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
 }
 
 const periodMonthPattern = `^\d{4}-(0[1-9]|1[0-2])$`
@@ -46,7 +44,7 @@ func (ImportCSVForm) Authorize(r *web.Request) error {
 
 func (f *ImportCSVForm) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.EntityType, rule.Required, rule.In(validEntityTypes...)),
+		rule.Field(&f.EntityType, rule.Required, rule.Max(64)),
 		rule.Field(&f.PeriodMonth, rule.Required, rule.Regex(periodMonthPattern)),
 		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
 		rule.Field(&f.DivisiID, model.Exists[models.Divisi]()),
@@ -68,7 +66,7 @@ func (StoreStandardForm) Authorize(r *web.Request) error {
 
 func (f *StoreStandardForm) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.EntityType, rule.Required, rule.In(validEntityTypes...)),
+		rule.Field(&f.EntityType, rule.Required, rule.Max(64)),
 		rule.Field(&f.PeriodMonth, rule.Required, rule.Regex(periodMonthPattern)),
 		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
 		rule.Field(&f.DivisiID, model.Exists[models.Divisi]()),
@@ -147,8 +145,9 @@ func Index(r *web.Request) *web.Response {
 	}
 
 	return inertia.Render("Submissions/Index", inertia.Props{
-		"batches":   batches,
-		"templates": templates,
+		"batches":     batches,
+		"templates":   templates,
+		"entityTypes": buildEntityTypeOptions(templates),
 	})
 }
 
@@ -313,6 +312,8 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	_ = model.Load(r, &batch, "instansi", "divisi", "template")
+
 	cols, err := loadTemplateColumns(r, batch.TemplateID)
 	if err != nil {
 		return web.Fail(err)
@@ -332,10 +333,13 @@ func Show(r *web.Request) *web.Response {
 		actions.MaskSubmissionRowForUser(&rows[i], user)
 	}
 
+	entityTypes, _ := loadEntityTypeOptions(r)
+
 	return inertia.Render("Submissions/Show", inertia.Props{
-		"batch":   batch,
-		"columns": cols,
-		"rows":    rows,
+		"batch":       batch,
+		"columns":     cols,
+		"rows":        rows,
+		"entityTypes": entityTypes,
 	})
 }
 
@@ -641,6 +645,62 @@ func findActiveTemplate(ctx context.Context, entityType string, instansiID int64
 		return models.DataDictionaryTemplate{}, nil, err
 	}
 	return selected, cols, nil
+}
+
+func loadEntityTypeOptions(ctx context.Context) ([]EntityTypeOption, error) {
+	templates, err := model.Query[models.DataDictionaryTemplate]().
+		WhereEq("is_active", true).
+		OrderBy("entity_type").
+		OrderBy("id").
+		Get(ctx)
+	if err != nil {
+		return buildEntityTypeOptions(nil), err
+	}
+	return buildEntityTypeOptions(templates), nil
+}
+
+func buildEntityTypeOptions(templates []models.DataDictionaryTemplate) []EntityTypeOption {
+	knownLabels := map[string]string{
+		models.EntityTenant:   "Tenant",
+		models.EntityAset:     "Aset",
+		models.EntityLokasi:   "Lokasi",
+		models.EntityUtilitas: "Utilitas",
+	}
+
+	seen := make(map[string]bool)
+	options := make([]EntityTypeOption, 0, len(templates))
+	for _, t := range templates {
+		if t.EntityType == "" || seen[t.EntityType] {
+			continue
+		}
+		seen[t.EntityType] = true
+		label, ok := knownLabels[t.EntityType]
+		if !ok {
+			label = formatEntityLabel(t.EntityType)
+		}
+		options = append(options, EntityTypeOption{
+			Value: t.EntityType,
+			Label: label,
+		})
+	}
+
+	if len(options) == 0 {
+		for _, val := range []string{models.EntityTenant, models.EntityAset, models.EntityLokasi, models.EntityUtilitas} {
+			options = append(options, EntityTypeOption{Value: val, Label: knownLabels[val]})
+		}
+	}
+
+	return options
+}
+
+func formatEntityLabel(entityType string) string {
+	parts := strings.Fields(strings.NewReplacer("_", " ", "-", " ").Replace(entityType))
+	for i, part := range parts {
+		if len(part) > 0 {
+			parts[i] = strings.ToUpper(part[:1]) + strings.ToLower(part[1:])
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 func loadTemplateColumns(ctx context.Context, templateID int64) ([]models.DataDictionaryColumn, error) {

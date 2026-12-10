@@ -154,7 +154,7 @@ func TestDictionaryRBACAndTemplateSuggestionManagement(t *testing.T) {
 
 	for _, denied := range []models.User{picDivisi, picMaster} {
 		client.ActingAs(&denied).Get("/dictionary").AssertForbidden()
-		client.ActingAs(&denied).Post("/dictionary/templates", url.Values{
+		client.ActingAs(&denied).Post("/templates", url.Values{
 			"entity_type": {models.EntityTenant},
 			"name":        {"Ditolak"},
 		}).AssertForbidden()
@@ -171,8 +171,8 @@ func TestDictionaryRBACAndTemplateSuggestionManagement(t *testing.T) {
 		AssertInertia("Dictionary/Index")
 
 	client.ActingAs(&ti).
-		From("/dictionary").
-		Post("/dictionary/templates", url.Values{
+		From("/templates").
+		Post("/templates", url.Values{
 			"entity_type": {models.EntityTenant},
 			"name":        {"Kamus Tenant Resmi"},
 			"instansi_id": {strconv.FormatInt(instansi.ID, 10)},
@@ -187,8 +187,8 @@ func TestDictionaryRBACAndTemplateSuggestionManagement(t *testing.T) {
 	}
 
 	client.ActingAs(&ti).
-		From("/dictionary").
-		Post(fmt.Sprintf("/dictionary/templates/%d/activate", tpl.ID), nil).
+		From("/templates").
+		Post(fmt.Sprintf("/templates/%d/activate", tpl.ID), nil).
 		AssertRedirectBackWithoutErrors()
 
 	client.AssertDatabaseHas("data_dictionary_templates", db.Values{
@@ -197,8 +197,8 @@ func TestDictionaryRBACAndTemplateSuggestionManagement(t *testing.T) {
 	})
 
 	client.ActingAs(&admin).
-		From("/dictionary").
-		Post(fmt.Sprintf("/dictionary/templates/%d/columns", tpl.ID), url.Values{
+		From("/templates").
+		Post(fmt.Sprintf("/templates/%d/columns", tpl.ID), url.Values{
 			"column_key":    {"kode_tenant"},
 			"display_label": {"Kode Tenant"},
 			"data_type":     {models.ColumnTypeString},
@@ -452,7 +452,10 @@ func TestSensitiveDataMaskedForUnauthorizedUsers(t *testing.T) {
 		u.InstansiID = &instansi.ID
 		u.CanViewSensitive = false
 	})
-	tiAllowed := client.Create(factories.User.State(factories.AsTI))
+	picMasterAllowed := client.Create(factories.User.State(factories.AsPicMaster), func(u *models.User) {
+		u.InstansiID = &instansi.ID
+		u.CanViewSensitive = true
+	})
 	picDivisi := client.Create(factories.User, func(u *models.User) {
 		u.InstansiID = &instansi.ID
 		u.DivisiID = &divisi.ID
@@ -545,7 +548,7 @@ func TestSensitiveDataMaskedForUnauthorizedUsers(t *testing.T) {
 		AssertDontSee(oldNPWP).
 		AssertDontSee(newNPWP)
 
-	client.ActingAs(&tiAllowed).
+	client.ActingAs(&picMasterAllowed).
 		Get("/reconciliation").
 		AssertOK().
 		AssertSee(oldNPWP).

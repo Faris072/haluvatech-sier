@@ -75,7 +75,19 @@ func Store(r *web.Request) *web.Response {
 
 	_ = actions.RecordAudit(r, user, "auth.login", "user", &user.ID, nil, nil, nil)
 
-	return auth.RedirectIntendedRoute("dashboard")
+	targetRoute := "dashboard"
+	switch user.Role {
+	case models.RolePicDivisi:
+		if user.DivisiID != nil && user.InstansiID != nil {
+			targetRoute = "submissions.index"
+		}
+	case models.RolePicMaster:
+		if user.InstansiID != nil {
+			targetRoute = "reconciliation.index"
+		}
+	}
+
+	return auth.RedirectIntendedRoute(targetRoute)
 }
 
 func Destroy(r *web.Request) *web.Response {

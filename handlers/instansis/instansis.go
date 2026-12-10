@@ -1,6 +1,8 @@
 package instansis
 
 import (
+	"strings"
+
 	"go.laravel.com/auth"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
@@ -20,6 +22,7 @@ type InstansiFilters struct {
 type StoreInstansi struct {
 	Code     string `json:"code"`
 	Name     string `json:"name"`
+	Category string `json:"category"`
 	IsActive bool   `json:"is_active"`
 }
 
@@ -31,12 +34,14 @@ func (f *StoreInstansi) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Code, rule.Required, rule.Max(32), model.Unique[models.Instansi]()),
 		rule.Field(&f.Name, rule.Required, rule.Max(255)),
+		rule.Field(&f.Category, rule.Max(64)),
 	)
 }
 
 type UpdateInstansi struct {
 	Code     string `json:"code"`
 	Name     string `json:"name"`
+	Category string `json:"category"`
 	IsActive bool   `json:"is_active"`
 
 	instansi models.Instansi
@@ -50,6 +55,7 @@ func (f *UpdateInstansi) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Code, rule.Required, rule.Max(32), model.Unique[models.Instansi]().Ignore(&f.instansi)),
 		rule.Field(&f.Name, rule.Required, rule.Max(255)),
+		rule.Field(&f.Category, rule.Max(64)),
 	)
 }
 
@@ -67,7 +73,9 @@ func Index(r *web.Request) *web.Response {
 	if filters.Search != "" {
 		pattern := "%" + filters.Search + "%"
 		query = query.WhereGroup(func(q *model.Builder[models.Instansi]) *model.Builder[models.Instansi] {
-			return q.WhereLike("code", pattern, false).OrWhereLike("name", pattern, false)
+			return q.WhereLike("code", pattern, false).
+				OrWhereLike("name", pattern, false).
+				OrWhereLike("category", pattern, false)
 		})
 	}
 
@@ -88,9 +96,15 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	category := strings.TrimSpace(form.Category)
+	if category == "" {
+		category = "Kawasan Industri"
+	}
+
 	instansi := models.Instansi{
 		Code:     form.Code,
 		Name:     form.Name,
+		Category: category,
 		IsActive: form.IsActive,
 	}
 	if err := model.Create(r, &instansi); err != nil {
@@ -100,10 +114,11 @@ func Store(r *web.Request) *web.Response {
 	_ = actions.RecordAudit(r, models.CurrentUser(r), "instansi.created", "instansi", &instansi.ID, nil, map[string]any{
 		"code":      instansi.Code,
 		"name":      instansi.Name,
+		"category":  instansi.Category,
 		"is_active": instansi.IsActive,
 	}, nil)
 
-	inertia.Flash(r, "toast", "Instansi berhasil ditambahkan.")
+	inertia.Flash(r, "toast", "Kawasan / Instansi berhasil ditambahkan.")
 
 	return web.Back()
 }
@@ -122,11 +137,21 @@ func Update(r *web.Request) *web.Response {
 	oldValues := map[string]any{
 		"code":      instansi.Code,
 		"name":      instansi.Name,
+		"category":  instansi.Category,
 		"is_active": instansi.IsActive,
+	}
+
+	category := strings.TrimSpace(form.Category)
+	if category == "" {
+		category = instansi.Category
+		if category == "" {
+			category = "Kawasan Industri"
+		}
 	}
 
 	instansi.Code = form.Code
 	instansi.Name = form.Name
+	instansi.Category = category
 	instansi.IsActive = form.IsActive
 	if err := model.Save(r, &instansi); err != nil {
 		return web.Fail(err)
@@ -135,11 +160,12 @@ func Update(r *web.Request) *web.Response {
 	newValues := map[string]any{
 		"code":      instansi.Code,
 		"name":      instansi.Name,
+		"category":  instansi.Category,
 		"is_active": instansi.IsActive,
 	}
 	_ = actions.RecordAudit(r, models.CurrentUser(r), "instansi.updated", "instansi", &instansi.ID, oldValues, newValues, nil)
 
-	inertia.Flash(r, "toast", "Instansi berhasil diperbarui.")
+	inertia.Flash(r, "toast", "Kawasan / Instansi berhasil diperbarui.")
 
 	return web.Back()
 }
@@ -157,6 +183,7 @@ func Destroy(r *web.Request) *web.Response {
 	oldValues := map[string]any{
 		"code":      instansi.Code,
 		"name":      instansi.Name,
+		"category":  instansi.Category,
 		"is_active": instansi.IsActive,
 	}
 
@@ -166,7 +193,7 @@ func Destroy(r *web.Request) *web.Response {
 
 	_ = actions.RecordAudit(r, models.CurrentUser(r), "instansi.deleted", "instansi", &instansi.ID, oldValues, nil, nil)
 
-	inertia.Flash(r, "toast", "Instansi berhasil dihapus.")
+	inertia.Flash(r, "toast", "Kawasan / Instansi berhasil dihapus.")
 
 	return web.Back()
 }

@@ -10,7 +10,7 @@ import (
 
 func ManageDictionary() auth.Ability[models.User] {
 	return func(_ context.Context, user *models.User) error {
-		return auth.Allow(user != nil && user.IsAdminOrTI())
+		return auth.Allow(user != nil && user.IsActive && user.IsAdminOrTI())
 	}
 }
 
@@ -25,9 +25,6 @@ func SubmitData() auth.Ability[models.User] {
 		if user == nil || !user.IsActive {
 			return auth.Allow(false)
 		}
-		if user.IsAdminOrTI() {
-			return nil
-		}
 		if user.HasRole(models.RolePicDivisi) && user.DivisiID != nil && user.InstansiID != nil {
 			return nil
 		}
@@ -39,9 +36,6 @@ func AccessBatch(batch models.ImportBatch) auth.Ability[models.User] {
 	return func(_ context.Context, user *models.User) error {
 		if user == nil || !user.IsActive {
 			return auth.Allow(false)
-		}
-		if user.IsAdminOrTI() {
-			return nil
 		}
 		if user.HasRole(models.RolePicDivisi) && user.DivisiID != nil && *user.DivisiID == batch.DivisiID {
 			return nil
@@ -55,7 +49,7 @@ func AccessBatch(batch models.ImportBatch) auth.Ability[models.User] {
 
 func ReconcileData() auth.Ability[models.User] {
 	return func(_ context.Context, user *models.User) error {
-		return auth.Allow(user != nil && user.IsActive && user.HasRole(models.RolePicMaster, models.RoleAdmin, models.RoleTI))
+		return auth.Allow(user != nil && user.IsActive && user.HasRole(models.RolePicMaster))
 	}
 }
 
@@ -63,9 +57,6 @@ func SubmitEvidence(batch models.ImportBatch) auth.Ability[models.User] {
 	return func(_ context.Context, user *models.User) error {
 		if user == nil || !user.IsActive {
 			return auth.Allow(false)
-		}
-		if user.IsAdminOrTI() {
-			return nil
 		}
 		if user.HasRole(models.RolePicDivisi) && user.DivisiID != nil && *user.DivisiID == batch.DivisiID {
 			return nil

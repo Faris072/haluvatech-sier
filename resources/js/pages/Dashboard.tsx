@@ -64,12 +64,12 @@ export default function Dashboard({
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <Card>
                     <CardHeader className="flex flex-row items-center justify-between pb-2">
-                        <CardDescription>Total Instansi</CardDescription>
+                        <CardDescription>Total Kawasan / Instansi</CardDescription>
                         <Building2 className="size-4 text-muted-foreground" />
                     </CardHeader>
                     <CardContent>
                         <p className="text-2xl font-bold">{stats?.instansi_count ?? '—'}</p>
-                        <p className="mt-1 text-xs text-muted-foreground">Instansi terdaftar</p>
+                        <p className="mt-1 text-xs text-muted-foreground">Kawasan / Instansi terdaftar</p>
                     </CardContent>
                 </Card>
 
@@ -249,7 +249,7 @@ export default function Dashboard({
                             <Badge>{user ? (ROLE_LABELS[user.role] ?? user.role) : '—'}</Badge>
                         </div>
                         <div className="flex items-center justify-between border-b pb-2">
-                            <span className="text-muted-foreground">Instansi</span>
+                            <span className="text-muted-foreground">Kawasan / Instansi</span>
                             <span className="font-medium">
                                 {user?.instansi
                                     ? `${user.instansi.code} — ${user.instansi.name}`

@@ -20,6 +20,7 @@ import (
 	"app/handlers/reconciliation"
 	"app/handlers/sessions"
 	"app/handlers/submissions"
+	"app/handlers/templates"
 	"app/handlers/users"
 	"app/handlers/welcome"
 )
@@ -58,13 +59,16 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 		route.Get("/audit-logs", auditlogs.Index).Name("auditlogs.index")
 
+		route.Get("/templates", templates.Index).Name("templates.index")
+		route.Post("/templates", templates.StoreTemplate)
+		route.Post("/templates/{template}/activate", templates.ActivateTemplate)
+		route.Post("/templates/{template}/columns", templates.StoreColumn)
+		route.Put("/templates/columns/{column}", templates.UpdateColumn)
+		route.Delete("/templates/columns/{column}", templates.DestroyColumn)
+
 		route.Get("/dictionary", dictionary.Index).Name("dictionary.index")
-		route.Post("/dictionary/templates", dictionary.StoreTemplate)
-		route.Post("/dictionary/templates/{template}/activate", dictionary.ActivateTemplate)
-		route.Post("/dictionary/templates/{template}/columns", dictionary.StoreColumn)
-		route.Put("/dictionary/columns/{column}", dictionary.UpdateColumn)
-		route.Delete("/dictionary/columns/{column}", dictionary.DestroyColumn)
 		route.Post("/dictionary/suggestions", dictionary.StoreSuggestion)
+		route.Put("/dictionary/suggestions/{suggestion}", dictionary.UpdateSuggestion)
 		route.Post("/dictionary/suggestions/{suggestion}/approve", dictionary.ApproveSuggestion)
 		route.Delete("/dictionary/suggestions/{suggestion}", dictionary.DestroySuggestion)
 
@@ -84,6 +88,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/reconciliation/rows/{row}/evidence", reconciliation.SubmitEvidence)
 		route.Post("/reconciliation/rows/{row}/approve", reconciliation.Approve)
 		route.Post("/reconciliation/rows/{row}/reject", reconciliation.Reject)
+		route.Post("/reconciliation/rows/{row}/correct", reconciliation.CorrectRow)
 		route.Post("/reconciliation/rows/{row}/publish", reconciliation.PublishRow)
 		route.Post("/reconciliation/batches/{batch}/publish-clean", reconciliation.PublishCleanBatch)
 

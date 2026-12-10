@@ -28,19 +28,15 @@ func database(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, d := range []struct {
-		code string
-		name string
-	}{
-		{"KEU", "Keuangan & Akuntansi"},
-		{"OPR", "Operasional Kawasan"},
-	} {
-		if _, err := seedDivisi(ctx, sier.ID, d.code, d.name); err != nil {
-			return err
-		}
+	keuDivisi, err := seedDivisi(ctx, sier.ID, "KEU", "Keuangan & Akuntansi")
+	if err != nil {
+		return err
+	}
+	if _, err := seedDivisi(ctx, sier.ID, "OPR", "Operasional Kawasan"); err != nil {
+		return err
 	}
 
-	if err := seedTIUser(ctx, sier.ID, tiDivisi.ID); err != nil {
+	if err := seedDemoUsers(ctx, sier.ID, tiDivisi.ID, keuDivisi.ID); err != nil {
 		return err
 	}
 
@@ -56,6 +52,7 @@ func seedInstansi(ctx context.Context, code, name string) (models.Instansi, erro
 	instansi := models.Instansi{
 		Code:     code,
 		Name:     name,
+		Category: "Kawasan Industri",
 		IsActive: true,
 	}
 	err = model.Create(ctx, &instansi)
@@ -81,27 +78,48 @@ func seedDivisi(ctx context.Context, instansiID int64, code, name string) (model
 	return divisi, err
 }
 
-func seedTIUser(ctx context.Context, instansiID, divisiID int64) error {
-	if _, err := model.Query[models.User]().WhereEq("email", "ti@sier.id").First(ctx); err == nil {
-		return nil
+func seedDemoUsers(ctx context.Context, instansiID, tiDivisiID, keuDivisiID int64) error {
+	demos := []struct {
+		email            string
+		name             string
+		role             models.Role
+		instansiID       *int64
+		divisiID         *int64
+		canViewSensitive bool
+	}{
+		{"ti@sier.id", "Superadmin TI", models.RoleTI, &instansiID, &tiDivisiID, true},
+		{"admin@sier.id", "Admin Sistem", models.RoleAdmin, &instansiID, nil, true},
+		{"pic.divisi@sier.id", "PIC Divisi Keuangan", models.RolePicDivisi, &instansiID, &keuDivisiID, false},
+		{"pic.master@sier.id", "PIC Master Data", models.RolePicMaster, &instansiID, nil, true},
 	}
 
-	hashed, err := hash.Make(ctx, "password")
-	if err != nil {
-		return err
+	var hashed string
+	for _, d := range demos {
+		if _, err := model.Query[models.User]().WhereEq("email", d.email).First(ctx); err == nil {
+			continue
+		}
+		if hashed == "" {
+			var err error
+			hashed, err = hash.Make(ctx, "password")
+			if err != nil {
+				return err
+			}
+		}
+		user := models.User{
+			Name:             d.name,
+			Email:            d.email,
+			Password:         hashed,
+			Role:             d.role,
+			InstansiID:       d.instansiID,
+			DivisiID:         d.divisiID,
+			CanViewSensitive: d.canViewSensitive,
+			IsActive:         true,
+		}
+		if err := model.Create(ctx, &user); err != nil {
+			return err
+		}
 	}
-
-	user := models.User{
-		Name:             "Superadmin TI",
-		Email:            "ti@sier.id",
-		Password:         hashed,
-		Role:             models.RoleTI,
-		InstansiID:       &instansiID,
-		DivisiID:         &divisiID,
-		CanViewSensitive: true,
-		IsActive:         true,
-	}
-	return model.Create(ctx, &user)
+	return nil
 }
 
 type seedColumnSpec struct {

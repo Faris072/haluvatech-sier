@@ -201,10 +201,10 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                             }}
                         >
                             <SelectTrigger className="w-44">
-                                <SelectValue placeholder="Semua Instansi" />
+                                <SelectValue placeholder="Semua Kawasan / Instansi" />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="all">Semua Instansi</SelectItem>
+                                <SelectItem value="all">Semua Kawasan / Instansi</SelectItem>
                                 {instansis.map((ins) => (
                                     <SelectItem key={ins.id} value={String(ins.id)}>
                                         {ins.code} — {ins.name}
@@ -241,7 +241,7 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                             <TableRow>
                                 <TableHead>Nama & Email</TableHead>
                                 <TableHead>Peran</TableHead>
-                                <TableHead>Instansi / Divisi</TableHead>
+                                <TableHead>Kawasan / Instansi / Divisi</TableHead>
                                 <TableHead>Data Sensitif</TableHead>
                                 <TableHead>Status</TableHead>
                                 <TableHead className="text-right">Aksi</TableHead>
@@ -394,13 +394,13 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
 
                         <div className="grid gap-4 sm:grid-cols-2">
                             <div className="space-y-2">
-                                <Label>Instansi</Label>
+                                <Label>Kawasan / Instansi</Label>
                                 <Select value={form.data.instansi_id} onValueChange={handleInstansiChange}>
                                     <SelectTrigger className="w-full">
-                                        <SelectValue placeholder="Pilih instansi" />
+                                        <SelectValue placeholder="Pilih kawasan / instansi" />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="none">Tidak terikat instansi</SelectItem>
+                                        <SelectItem value="none">Tidak terikat kawasan / instansi</SelectItem>
                                         {instansis.map((ins) => (
                                             <SelectItem key={ins.id} value={String(ins.id)}>
                                                 {ins.code} — {ins.name}

@@ -1,11 +1,11 @@
 import { Head, router, usePage } from '@inertiajs/react';
-import { Check, Eye, FileQuestion, FileText, Lock, Rocket, Send, X } from 'lucide-react';
+import { AlertTriangle, Check, Eye, FileQuestion, FileText, Lock, Pencil, Rocket, Send, X } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 
 import { Pagination } from '@/components/Pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
     Dialog,
     DialogContent,
@@ -19,8 +19,10 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
+import { cn } from '@/lib/utils';
 import {
-    ENTITY_TYPE_LABELS,
+    type EntityTypeOption,
+    formatEntityTypeLabel,
     type ImportBatch,
     type Paginator,
     type ReconciliationStatus,
@@ -31,10 +33,31 @@ import {
 interface ReconciliationIndexProps {
     rows: Paginator<SubmissionRow>;
     batches?: ImportBatch[];
+    entityTypes?: EntityTypeOption[];
     filters?: {
         status?: string;
         batch_id?: string;
     };
+}
+
+const ANOMALY_BADGE: Record<string, { label: string; variant: 'warning' | 'destructive' }> = {
+    intra_duplicate: { label: 'Duplikat Internal', variant: 'destructive' },
+    inter_duplicate: { label: 'Duplikat Antar-Batch', variant: 'destructive' },
+    master_conflict: { label: 'Konflik Master', variant: 'warning' },
+    master_fuzzy: { label: 'Kemiripan Master', variant: 'warning' },
+    value_anomaly: { label: 'Anomali Nilai', variant: 'destructive' },
+};
+
+function getRowCode(row: SubmissionRow): string {
+    const data = row.normalized_data ?? row.raw_data ?? {};
+    const val = row.master_code ?? data.kode ?? data.master_code ?? data.code ?? data.id_kode;
+    return val != null && String(val).trim() !== '' ? String(val) : '—';
+}
+
+function getRowName(row: SubmissionRow): string {
+    const data = row.normalized_data ?? row.raw_data ?? {};
+    const val = row.display_name ?? data.nama ?? data.name ?? data.nama_tenant ?? data.nama_aset ?? data.nama_lokasi;
+    return val != null && String(val).trim() !== '' ? String(val) : '—';
 }
 
 const STATUS_OPTIONS: { value: ReconciliationStatus; label: string }[] = [
@@ -61,7 +84,7 @@ const STATUS_BADGE: Record<
 
 type ActionType = 'request_evidence' | 'submit_evidence' | 'approve' | 'reject' | 'publish';
 
-export default function Index({ rows, batches = [], filters }: ReconciliationIndexProps) {
+export default function Index({ rows, batches = [], entityTypes, filters }: ReconciliationIndexProps) {
     const { props } = usePage<SharedProps>();
     const canReconcile = Boolean(props.auth?.can?.reconcileData);
     const canSubmit = Boolean(props.auth?.can?.submitData);
@@ -73,6 +96,40 @@ export default function Index({ rows, batches = [], filters }: ReconciliationInd
     const [note, setNote] = useState('');
     const [evidenceFile, setEvidenceFile] = useState<File | null>(null);
     const [processing, setProcessing] = useState(false);
+
+    const [correctRow, setCorrectRow] = useState<SubmissionRow | null>(null);
+    const [correctValues, setCorrectValues] = useState<Record<string, string>>({});
+    const [correctReason, setCorrectReason] = useState('');
+    const [correcting, setCorrecting] = useState(false);
+
+    const openCorrectModal = (row: SubmissionRow) => {
+        const source = row.normalized_data ?? row.raw_data ?? {};
+        const next: Record<string, string> = {};
+        Object.entries(source).forEach(([k, v]) => {
+            next[k] = String(v ?? '');
+        });
+        setCorrectValues(next);
+        setCorrectReason('');
+        setCorrectRow(row);
+    };
+
+    const submitCorrection = (e: FormEvent) => {
+        e.preventDefault();
+        if (!correctRow || !correctReason.trim()) return;
+        setCorrecting(true);
+        router.post(
+            `/reconciliation/rows/${correctRow.id}/correct`,
+            {
+                normalized_data: correctValues,
+                reason: correctReason.trim(),
+            },
+            {
+                preserveScroll: true,
+                onSuccess: () => setCorrectRow(null),
+                onFinish: () => setCorrecting(false),
+            },
+        );
+    };
 
     const applyFilters = (nextStatus: string, nextBatch: string) => {
         router.get(
@@ -162,6 +219,52 @@ export default function Index({ rows, batches = [], filters }: ReconciliationInd
         <AppLayout title="Rekonsiliasi Data">
             <Head title="Rekonsiliasi Data" />
 
+            {batches.length > 0 && (
+                <Card>
+                    <CardHeader className="py-4">
+                        <CardTitle className="text-base">Daftar Laporan Diajukan</CardTitle>
+                        <CardDescription>
+                            Pilih laporan untuk meninjau per batch, atau tampilkan semua untuk review lintas batch.
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent className="pt-0">
+                        <div className="flex flex-wrap gap-2">
+                            <Button
+                                size="sm"
+                                variant={batchFilter === 'all' ? 'default' : 'outline'}
+                                onClick={() => {
+                                    setBatchFilter('all');
+                                    applyFilters(statusFilter, 'all');
+                                }}
+                            >
+                                Semua Laporan ({batches.length})
+                            </Button>
+                            {batches.map((b) => (
+                                <Button
+                                    key={b.id}
+                                    size="sm"
+                                    variant={batchFilter === String(b.id) ? 'default' : 'outline'}
+                                    onClick={() => {
+                                        const next = String(b.id);
+                                        setBatchFilter(next);
+                                        applyFilters(statusFilter, next);
+                                    }}
+                                    className="h-auto py-1.5"
+                                >
+                                    <span className="font-mono">#{b.id}</span>
+                                    <span className="mx-1">•</span>
+                                    <span>{formatEntityTypeLabel(b.entity_type, entityTypes)}</span>
+                                    <span className="mx-1 text-xs opacity-75">({b.period_month})</span>
+                                    <Badge variant="secondary" className="ml-1.5 text-[10px]">
+                                        {b.total_rows} baris
+                                    </Badge>
+                                </Button>
+                            ))}
+                        </div>
+                    </CardContent>
+                </Card>
+            )}
+
             <Card>
                 <CardHeader className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                     <CardTitle>Antrean Rekonsiliasi</CardTitle>
@@ -201,7 +304,8 @@ export default function Index({ rows, batches = [], filters }: ReconciliationInd
                                     <SelectItem value="all">Semua Batch</SelectItem>
                                     {batches.map((b) => (
                                         <SelectItem key={b.id} value={String(b.id)}>
-                                            #{b.id} • {ENTITY_TYPE_LABELS[b.entity_type]} ({b.period_month})
+                                            #{b.id} • {formatEntityTypeLabel(b.entity_type, entityTypes)} (
+                                            {b.period_month})
                                         </SelectItem>
                                     ))}
                                 </SelectContent>
@@ -221,18 +325,20 @@ export default function Index({ rows, batches = [], filters }: ReconciliationInd
                     <Table>
                         <TableHeader>
                             <TableRow>
-                                <TableHead>Batch / Baris</TableHead>
-                                <TableHead>Entitas</TableHead>
-                                <TableHead>Operasi & Kemiripan</TableHead>
-                                <TableHead>Status</TableHead>
+                                <TableHead className="whitespace-nowrap">Batch / Baris</TableHead>
+                                <TableHead className="whitespace-nowrap">Entitas</TableHead>
+                                <TableHead className="whitespace-nowrap">Kode</TableHead>
+                                <TableHead>Nama</TableHead>
+                                <TableHead>Anomali / Operasi</TableHead>
+                                <TableHead className="whitespace-nowrap">Status</TableHead>
                                 <TableHead>Catatan</TableHead>
-                                <TableHead className="text-right">Aksi</TableHead>
+                                <TableHead className="text-right whitespace-nowrap">Aksi</TableHead>
                             </TableRow>
                         </TableHeader>
                         <TableBody>
                             {rows.data.length === 0 ? (
                                 <TableRow>
-                                    <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
+                                    <TableCell colSpan={8} className="py-8 text-center text-muted-foreground">
                                         Tidak ada baris pada antrean rekonsiliasi.
                                     </TableCell>
                                 </TableRow>
@@ -242,36 +348,60 @@ export default function Index({ rows, batches = [], filters }: ReconciliationInd
                                         label: row.reconciliation_status,
                                         variant: 'outline' as const,
                                     };
+                                    const anomaly = row.anomaly_type ? ANOMALY_BADGE[row.anomaly_type] : undefined;
+                                    const isHighlighted = Boolean(anomaly) || row.reconciliation_status === 'conflict';
                                     return (
-                                        <TableRow key={row.id}>
-                                            <TableCell className="text-xs">
+                                        <TableRow
+                                            key={row.id}
+                                            className={cn(
+                                                isHighlighted &&
+                                                    (anomaly?.variant === 'destructive'
+                                                        ? 'bg-destructive/5'
+                                                        : 'bg-amber-50/60 dark:bg-amber-950/20'),
+                                            )}
+                                        >
+                                            <TableCell className="text-xs whitespace-nowrap">
                                                 <div className="font-mono font-medium">
-                                                    Batch #{row.batch_id} • Baris #{row.row_number}
+                                                    Batch #{row.batch_id} • #{row.row_number}
                                                 </div>
                                                 <div className="text-muted-foreground">
                                                     {row.batch?.period_month ?? '—'}
                                                 </div>
                                             </TableCell>
-                                            <TableCell>
+                                            <TableCell className="whitespace-nowrap">
                                                 {row.batch ? (
                                                     <Badge variant="outline">
-                                                        {ENTITY_TYPE_LABELS[row.batch.entity_type]}
+                                                        {formatEntityTypeLabel(row.batch.entity_type, entityTypes)}
                                                     </Badge>
                                                 ) : (
                                                     '—'
                                                 )}
                                             </TableCell>
-                                            <TableCell className="text-xs">
-                                                <Badge variant="secondary">
-                                                    {row.operation_type === 'update' ? 'Pembaruan' : 'Baru'}
-                                                </Badge>
-                                                {row.similarity_score != null && (
-                                                    <span className="ml-2 text-muted-foreground">
-                                                        {Math.round(row.similarity_score * 100)}% mirip
-                                                    </span>
-                                                )}
+                                            <TableCell className="font-mono text-xs whitespace-nowrap">
+                                                {getRowCode(row)}
                                             </TableCell>
-                                            <TableCell>
+                                            <TableCell className="max-w-[200px] truncate text-sm font-medium">
+                                                {getRowName(row)}
+                                            </TableCell>
+                                            <TableCell className="text-xs">
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    <Badge variant="secondary">
+                                                        {row.operation_type === 'update' ? 'Pembaruan' : 'Baru'}
+                                                    </Badge>
+                                                    {anomaly && (
+                                                        <Badge variant={anomaly.variant} className="gap-1">
+                                                            <AlertTriangle className="size-3" />
+                                                            {anomaly.label}
+                                                        </Badge>
+                                                    )}
+                                                    {row.similarity_score != null && (
+                                                        <span className="text-muted-foreground">
+                                                            {Math.round(row.similarity_score * 100)}% mirip
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </TableCell>
+                                            <TableCell className="whitespace-nowrap">
                                                 <Badge variant={badge.variant}>{badge.label}</Badge>
                                             </TableCell>
                                             <TableCell className="max-w-xs text-xs text-muted-foreground">
@@ -279,16 +409,31 @@ export default function Index({ rows, batches = [], filters }: ReconciliationInd
                                                 {row.evidence_note && <p>Bukti: {row.evidence_note}</p>}
                                                 {!row.reviewer_note && !row.evidence_note && '—'}
                                             </TableCell>
-                                            <TableCell className="text-right">
+                                            <TableCell className="text-right whitespace-nowrap">
                                                 <div className="flex justify-end gap-1">
                                                     <Button
                                                         variant="ghost"
                                                         size="icon"
                                                         onClick={() => setDiffRow(row)}
                                                         aria-label="Lihat perbedaan"
+                                                        title="Bandingkan Data"
                                                     >
                                                         <Eye className="size-4" />
                                                     </Button>
+
+                                                    {canReconcile &&
+                                                        row.reconciliation_status !== 'published' &&
+                                                        row.reconciliation_status !== 'rejected' && (
+                                                            <Button
+                                                                variant="ghost"
+                                                                size="icon"
+                                                                onClick={() => openCorrectModal(row)}
+                                                                aria-label="Koreksi nilai"
+                                                                title="Koreksi Nilai"
+                                                            >
+                                                                <Pencil className="size-4 text-blue-600" />
+                                                            </Button>
+                                                        )}
 
                                                     {canSubmit && row.reconciliation_status === 'needs_evidence' && (
                                                         <Button
@@ -358,19 +503,88 @@ export default function Index({ rows, batches = [], filters }: ReconciliationInd
             </Card>
 
             <Dialog open={Boolean(diffRow)} onOpenChange={(open) => !open && setDiffRow(null)}>
-                <DialogContent className="sm:max-w-lg">
+                <DialogContent className="sm:max-w-2xl">
                     <DialogHeader>
-                        <DialogTitle>Perbandingan Data Baris #{diffRow?.row_number}</DialogTitle>
+                        <DialogTitle className="flex items-center gap-2">
+                            <span>Perbandingan Data Baris #{diffRow?.row_number}</span>
+                            {diffRow?.anomaly_type && ANOMALY_BADGE[diffRow.anomaly_type] && (
+                                <Badge variant={ANOMALY_BADGE[diffRow.anomaly_type].variant}>
+                                    {ANOMALY_BADGE[diffRow.anomaly_type].label}
+                                </Badge>
+                            )}
+                        </DialogTitle>
                         <DialogDescription>
                             {diffRow?.conflict_master
                                 ? `Konflik dengan Master: ${diffRow.conflict_master.master_code} (${diffRow.conflict_master.name})`
-                                : 'Rincian nilai terpetakan untuk baris pengajuan ini.'}
+                                : diffRow?.conflict_row
+                                  ? `Konflik dengan Batch #${diffRow.conflict_row.batch_id} Baris #${diffRow.conflict_row.row_number}`
+                                  : 'Rincian nilai terpetakan untuk baris pengajuan ini.'}
                         </DialogDescription>
                     </DialogHeader>
 
                     {diffRow && (
-                        <div className="max-h-80 space-y-3 overflow-y-auto text-sm">
-                            {(diffRow.diff_summary ?? []).length > 0 ? (
+                        <div className="max-h-96 space-y-3 overflow-y-auto text-sm">
+                            {diffRow.conflict_row ? (
+                                <Table>
+                                    <TableHeader>
+                                        <TableRow>
+                                            <TableHead>Kolom</TableHead>
+                                            <TableHead>
+                                                Data Pembanding (Batch #{diffRow.conflict_row.batch_id} #
+                                                {diffRow.conflict_row.row_number})
+                                            </TableHead>
+                                            <TableHead>
+                                                Baris Ini (Batch #{diffRow.batch_id} #{diffRow.row_number})
+                                            </TableHead>
+                                        </TableRow>
+                                    </TableHeader>
+                                    <TableBody>
+                                        {Array.from(
+                                            new Set([
+                                                ...Object.keys(diffRow.normalized_data ?? diffRow.raw_data ?? {}),
+                                                ...Object.keys(
+                                                    diffRow.conflict_row.normalized_data ??
+                                                        diffRow.conflict_row.raw_data ??
+                                                        {},
+                                                ),
+                                            ]),
+                                        ).map((key) => {
+                                            const curVal = String(
+                                                (diffRow.normalized_data ?? diffRow.raw_data ?? {})[key] ?? '—',
+                                            );
+                                            const refVal = String(
+                                                (
+                                                    diffRow.conflict_row?.normalized_data ??
+                                                    diffRow.conflict_row?.raw_data ??
+                                                    {}
+                                                )[key] ?? '—',
+                                            );
+                                            const isDiff = curVal !== refVal;
+                                            return (
+                                                <TableRow
+                                                    key={key}
+                                                    className={cn(isDiff && 'bg-amber-50/70 dark:bg-amber-950/20')}
+                                                >
+                                                    <TableCell className="font-mono text-xs font-medium">
+                                                        {key}
+                                                    </TableCell>
+                                                    <TableCell className="text-xs text-muted-foreground">
+                                                        {refVal}
+                                                    </TableCell>
+                                                    <TableCell
+                                                        className={cn(
+                                                            'text-xs font-medium',
+                                                            isDiff && 'text-destructive',
+                                                        )}
+                                                    >
+                                                        {curVal}
+                                                    </TableCell>
+                                                </TableRow>
+                                            );
+                                        })}
+                                    </TableBody>
+                                </Table>
+                            ) : (diffRow.diff_summary ?? []).length > 0 ? (
                                 <Table>
                                     <TableHeader>
                                         <TableRow>
@@ -496,6 +710,58 @@ export default function Index({ rows, batches = [], filters }: ReconciliationInd
                             </form>
                         </>
                     )}
+                </DialogContent>
+            </Dialog>
+
+            <Dialog open={Boolean(correctRow)} onOpenChange={(open) => !open && setCorrectRow(null)}>
+                <DialogContent className="sm:max-w-lg">
+                    <DialogHeader>
+                        <DialogTitle>Koreksi Nilai Baris #{correctRow?.row_number}</DialogTitle>
+                        <DialogDescription>
+                            Perbaiki nilai sebelum publikasi. Alasan koreksi wajib diisi untuk audit log.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <form onSubmit={submitCorrection} className="space-y-4">
+                        <div className="max-h-64 space-y-3 overflow-y-auto pr-1">
+                            {Object.entries(correctValues).map(([key, val]) => (
+                                <div key={key} className="space-y-1">
+                                    <Label htmlFor={`correct-${key}`} className="font-mono text-xs">
+                                        {key}
+                                    </Label>
+                                    <Input
+                                        id={`correct-${key}`}
+                                        value={val}
+                                        onChange={(e) =>
+                                            setCorrectValues((prev) => ({
+                                                ...prev,
+                                                [key]: e.target.value,
+                                            }))
+                                        }
+                                    />
+                                </div>
+                            ))}
+                        </div>
+                        <div className="space-y-1.5">
+                            <Label htmlFor="correct-reason">
+                                Alasan Koreksi <span className="text-destructive">*</span>
+                            </Label>
+                            <Input
+                                id="correct-reason"
+                                value={correctReason}
+                                onChange={(e) => setCorrectReason(e.target.value)}
+                                placeholder="Jelaskan alasan perubahan nilai..."
+                                required
+                            />
+                        </div>
+                        <DialogFooter>
+                            <Button type="button" variant="outline" onClick={() => setCorrectRow(null)}>
+                                Batal
+                            </Button>
+                            <Button type="submit" disabled={correcting || !correctReason.trim()}>
+                                {correcting ? 'Menyimpan...' : 'Simpan Koreksi'}
+                            </Button>
+                        </DialogFooter>
+                    </form>
                 </DialogContent>
             </Dialog>
         </AppLayout>

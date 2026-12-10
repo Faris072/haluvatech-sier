@@ -1,6 +1,7 @@
 package models
 
 import (
+	"strings"
 	"time"
 
 	"go.laravel.com/db"
@@ -15,6 +16,13 @@ const (
 	EntityUtilitas EntityType = "utilitas"
 )
 
+var DefaultEntityTypes = []EntityType{
+	EntityTenant,
+	EntityAset,
+	EntityLokasi,
+	EntityUtilitas,
+}
+
 type ColumnDataType = string
 
 const (
@@ -28,9 +36,34 @@ const (
 type SuggestionStatus = string
 
 const (
-	SuggestionApproved SuggestionStatus = "approved"
-	SuggestionPending  SuggestionStatus = "pending"
+	SuggestionApproved    SuggestionStatus = "approved"
+	SuggestionAISuggested SuggestionStatus = "ai_suggested"
+	SuggestionAmbiguous   SuggestionStatus = "ambiguous"
+	SuggestionDisabled    SuggestionStatus = "disabled"
+	SuggestionPending     SuggestionStatus = "pending"
 )
+
+var ValidSuggestionStatuses = []SuggestionStatus{
+	SuggestionApproved,
+	SuggestionAISuggested,
+	SuggestionAmbiguous,
+	SuggestionDisabled,
+}
+
+func SuggestionStatusLabel(status SuggestionStatus) string {
+	switch status {
+	case SuggestionApproved:
+		return "Disetujui"
+	case SuggestionAISuggested:
+		return "Disarankan AI"
+	case SuggestionAmbiguous:
+		return "Belum Ditentukan / Ambigu"
+	case SuggestionDisabled:
+		return "Dinonaktifkan"
+	default:
+		return "Menunggu"
+	}
+}
 
 type DataDictionaryTemplate struct {
 	ID          int64      `json:"id"`
@@ -70,15 +103,16 @@ type DataDictionaryColumn struct {
 }
 
 type SuggestionDictionary struct {
-	ID              int64            `json:"id"`
-	EntityType      EntityType       `json:"entity_type"`
-	SourceTerm      string           `json:"source_term"`
-	TargetColumnKey string           `json:"target_column_key"`
-	InstansiID      *int64           `json:"instansi_id"`
-	Status          SuggestionStatus `json:"status" db:",default"`
-	ApprovedBy      *int64           `json:"approved_by"`
-	CreatedAt       time.Time        `json:"created_at"`
-	UpdatedAt       time.Time        `json:"updated_at"`
+	ID              int64              `json:"id"`
+	EntityType      EntityType         `json:"entity_type"`
+	SourceTerm      string             `json:"source_term"`
+	RawTerms        *db.JSON[[]string] `json:"raw_terms"`
+	TargetColumnKey string             `json:"target_column_key"`
+	InstansiID      *int64             `json:"instansi_id"`
+	Status          SuggestionStatus   `json:"status" db:",default"`
+	ApprovedBy      *int64             `json:"approved_by"`
+	CreatedAt       time.Time          `json:"created_at"`
+	UpdatedAt       time.Time          `json:"updated_at"`
 
 	Instansi *Instansi `json:"instansi,omitzero" model:"belongs_to"`
 	Approver *User     `json:"approver,omitzero" model:"belongs_to,foreign_key=approved_by"`
@@ -86,4 +120,29 @@ type SuggestionDictionary struct {
 
 func (SuggestionDictionary) TableName() string {
 	return "suggestion_dictionary"
+}
+
+// EffectiveRawTerms returns all non-empty raw terms plus SourceTerm, deduplicated case-insensitively.
+func (s SuggestionDictionary) EffectiveRawTerms() []string {
+	seen := make(map[string]bool)
+	out := make([]string, 0)
+	add := func(term string) {
+		trimmed := strings.TrimSpace(term)
+		if trimmed == "" {
+			return
+		}
+		key := strings.ToLower(trimmed)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, trimmed)
+	}
+	if s.RawTerms != nil {
+		for _, t := range s.RawTerms.V {
+			add(t)
+		}
+	}
+	add(s.SourceTerm)
+	return out
 }

@@ -112,10 +112,10 @@ export default function Index({ summary, instansis, filters }: RecapIndexProps) 
                                 }}
                             >
                                 <SelectTrigger className="w-48">
-                                    <SelectValue placeholder="Semua Instansi" />
+                                    <SelectValue placeholder="Semua Kawasan / Instansi" />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="all">Semua Instansi</SelectItem>
+                                    <SelectItem value="all">Semua Kawasan / Instansi</SelectItem>
                                     {instansis.map((ins) => (
                                         <SelectItem key={ins.id} value={String(ins.id)}>
                                             {ins.code} — {ins.name}

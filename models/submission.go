@@ -35,6 +35,12 @@ const (
 	ReconcilePublished     ReconciliationStatus = "published"
 )
 
+const (
+	AnomalyIntraDuplicate = "intra_duplicate"
+	AnomalyInterDuplicate = "inter_duplicate"
+	AnomalyValueAnomaly   = "value_anomaly"
+)
+
 type ImportBatch struct {
 	ID            int64                       `json:"id"`
 	InstansiID    int64                       `json:"instansi_id"`
@@ -93,14 +99,19 @@ type SubmissionRow struct {
 	OCRExtractedText     *string                  `json:"ocr_extracted_text"`
 	AIConfidence         *float64                 `json:"ai_confidence"`
 	AIReason             *string                  `json:"ai_reason"`
+	MasterCode           *string                  `json:"master_code"`
+	DisplayName          *string                  `json:"display_name"`
+	ConflictRowID        *int64                   `json:"conflict_row_id"`
+	AnomalyType          *string                  `json:"anomaly_type"`
 	PublishedMasterID    *int64                   `json:"published_master_id"`
 	PublishedAt          *time.Time               `json:"published_at"`
 	HasSensitive         bool                     `json:"has_sensitive" db:"-"`
 	CreatedAt            time.Time                `json:"created_at"`
 	UpdatedAt            time.Time                `json:"updated_at"`
 
-	Batch           *ImportBatch  `json:"batch,omitzero" model:"belongs_to,foreign_key=batch_id"`
-	MatchedMaster   *MasterRecord `json:"matched_master,omitzero" model:"belongs_to,foreign_key=matched_master_id"`
-	ConflictMaster  *MasterRecord `json:"conflict_master,omitzero" model:"belongs_to,foreign_key=conflict_master_id"`
-	PublishedMaster *MasterRecord `json:"published_master,omitzero" model:"belongs_to,foreign_key=published_master_id"`
+	Batch           *ImportBatch   `json:"batch,omitzero" model:"belongs_to,foreign_key=batch_id"`
+	MatchedMaster   *MasterRecord  `json:"matched_master,omitzero" model:"belongs_to,foreign_key=matched_master_id"`
+	ConflictMaster  *MasterRecord  `json:"conflict_master,omitzero" model:"belongs_to,foreign_key=conflict_master_id"`
+	ConflictRow     *SubmissionRow `json:"conflict_row,omitzero" model:"belongs_to,foreign_key=conflict_row_id"`
+	PublishedMaster *MasterRecord  `json:"published_master,omitzero" model:"belongs_to,foreign_key=published_master_id"`
 }

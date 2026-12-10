@@ -75,6 +75,21 @@ func (f *EvidenceNoteForm) Rules() validation.Rules {
 	)
 }
 
+type CorrectRowForm struct {
+	Values map[string]any `json:"values"`
+	Reason string         `json:"reason"`
+}
+
+func (CorrectRowForm) Authorize(r *web.Request) error {
+	return auth.Authorize(r, policies.ReconcileData())
+}
+
+func (f *CorrectRowForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Reason, rule.Required, rule.Max(2000)),
+	)
+}
+
 func Index(r *web.Request) *web.Response {
 	if err := auth.Authorize(r, policies.ReconcileData()); err != nil {
 		if err2 := auth.Authorize(r, policies.SubmitData()); err2 != nil {
@@ -99,7 +114,7 @@ func Index(r *web.Request) *web.Response {
 	targetBatchIDs := filterBatchIDs(batches, filters.EntityType, filters.BatchID)
 
 	rowQuery := model.Query[models.SubmissionRow]().
-		With("batch", "conflict_master")
+		With("batch", "conflict_master", "conflict_row")
 	if len(targetBatchIDs) == 0 {
 		rowQuery = rowQuery.WhereEq("batch_id", -1)
 	} else {
@@ -123,12 +138,23 @@ func Index(r *web.Request) *web.Response {
 		if items[i].ConflictMaster != nil {
 			actions.MaskMasterForUser(items[i].ConflictMaster, user)
 		}
+		if items[i].ConflictRow != nil {
+			actions.MaskSubmissionRowForUser(items[i].ConflictRow, user)
+		}
+	}
+
+	pendingBatches := make([]models.ImportBatch, 0, len(batches))
+	for _, b := range batches {
+		if b.Status == models.BatchSubmitted || b.Status == models.BatchPartiallyPublished {
+			pendingBatches = append(pendingBatches, b)
+		}
 	}
 
 	return inertia.Render("Reconciliation/Index", inertia.Props{
-		"rows":    rows,
-		"batches": batches,
-		"filters": filters,
+		"rows":            rows,
+		"batches":         batches,
+		"pending_batches": pendingBatches,
+		"filters":         filters,
 	})
 }
 
@@ -334,6 +360,31 @@ func Reject(r *web.Request) *web.Response {
 	return web.Back()
 }
 
+func CorrectRow(r *web.Request) *web.Response {
+	row, batch, err := loadRowAndBatch(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.Authorize(r, policies.AccessBatch(batch)); err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[CorrectRowForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	if len(form.Values) == 0 {
+		return web.Invalid("values", "Minimal satu nilai kolom harus diisi untuk koreksi.")
+	}
+
+	if _, err := actions.CorrectRowValues(r, models.CurrentUser(r), row.ID, form.Values, form.Reason); err != nil {
+		return web.Invalid("reason", err.Error())
+	}
+
+	inertia.Flash(r, "toast", "Nilai baris berhasil dikoreksi.")
+	return web.Back()
+}
+
 func PublishRow(r *web.Request) *web.Response {
 	if err := auth.Authorize(r, policies.ReconcileData()); err != nil {
 		return web.Fail(err)
@@ -395,23 +446,23 @@ func loadRowAndBatch(r *web.Request) (models.SubmissionRow, models.ImportBatch, 
 }
 
 func accessibleBatches(r *web.Request, user *models.User) ([]models.ImportBatch, error) {
-	query := model.Query[models.ImportBatch]()
+	query := model.Query[models.ImportBatch]().With("divisi", "instansi")
 	if user == nil {
 		query = query.WhereEq("id", -1)
-	} else if !user.IsAdminOrTI() {
-		if user.HasRole(models.RolePicMaster) {
-			if user.InstansiID != nil {
-				query = query.WhereEq("instansi_id", *user.InstansiID)
-			} else {
-				query = query.WhereEq("id", -1)
-			}
-		} else if user.HasRole(models.RolePicDivisi) {
-			if user.DivisiID != nil {
-				query = query.WhereEq("divisi_id", *user.DivisiID)
-			} else {
-				query = query.WhereEq("id", -1)
-			}
+	} else if user.HasRole(models.RolePicMaster) {
+		if user.InstansiID != nil {
+			query = query.WhereEq("instansi_id", *user.InstansiID)
+		} else {
+			query = query.WhereEq("id", -1)
 		}
+	} else if user.HasRole(models.RolePicDivisi) {
+		if user.DivisiID != nil {
+			query = query.WhereEq("divisi_id", *user.DivisiID)
+		} else {
+			query = query.WhereEq("id", -1)
+		}
+	} else {
+		query = query.WhereEq("id", -1)
 	}
 
 	return query.OrderByDesc("id").Get(r)

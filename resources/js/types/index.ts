@@ -11,6 +11,7 @@ export interface Instansi {
     id: number;
     code: string;
     name: string;
+    category?: string;
     is_active: boolean;
     created_at: string;
     updated_at: string;
@@ -86,23 +87,45 @@ export interface AuthCapabilities {
     manageUsers: boolean;
     viewAuditLogs: boolean;
     manageDictionary: boolean;
+    manageTemplates?: boolean;
+    manageOrgs?: boolean;
     viewMasterData: boolean;
     submitData: boolean;
     reconcileData: boolean;
     viewRecap: boolean;
 }
 
-export type EntityType = 'tenant' | 'aset' | 'lokasi' | 'utilitas';
+export type EntityType = string;
 
-export const ENTITY_TYPE_LABELS: Record<EntityType, string> = {
+export interface EntityTypeOption {
+    value: string;
+    label: string;
+}
+
+export const ENTITY_TYPE_LABELS: Record<string, string> = {
     tenant: 'Tenant',
     aset: 'Aset',
     lokasi: 'Lokasi',
     utilitas: 'Utilitas',
 };
 
+export function formatEntityTypeLabel(type: string, options?: EntityTypeOption[]): string {
+    const match = options?.find((opt) => opt.value === type);
+    if (match) {
+        return match.label;
+    }
+    if (ENTITY_TYPE_LABELS[type]) {
+        return ENTITY_TYPE_LABELS[type];
+    }
+    return type
+        .split(/[_-]+/)
+        .filter(Boolean)
+        .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+        .join(' ');
+}
+
 export type ColumnDataType = 'string' | 'number' | 'date' | 'boolean' | 'enum';
-export type SuggestionStatus = 'approved' | 'pending';
+export type SuggestionStatus = 'approved' | 'pending' | 'ai_suggested' | 'ambiguous' | 'disabled';
 export type MasterStatus = 'published' | 'archived';
 export type BatchStatus = 'draft' | 'submitted' | 'partially_published' | 'published' | 'rejected';
 export type RowValidationStatus = 'valid' | 'flagged';
@@ -158,6 +181,7 @@ export interface SuggestionDictionary {
     id: number;
     entity_type: EntityType;
     source_term: string;
+    raw_terms?: string[];
     target_column_key: string;
     instansi_id?: number | null;
     status: SuggestionStatus;
@@ -237,6 +261,8 @@ export interface SubmissionRow {
     id: number;
     batch_id: number;
     row_number: number;
+    master_code?: string | null;
+    display_name?: string | null;
     raw_data: Record<string, unknown>;
     normalized_data?: Record<string, unknown> | null;
     sensitive_data?: Record<string, unknown> | null;
@@ -247,6 +273,8 @@ export interface SubmissionRow {
     validation_errors?: string[] | Record<string, string> | null;
     reconciliation_status: ReconciliationStatus;
     conflict_master_id?: number | null;
+    conflict_row_id?: number | null;
+    anomaly_type?: string | null;
     similarity_score?: number | null;
     diff_summary?: FieldDiff[] | null;
     reviewer_note?: string | null;
@@ -261,6 +289,7 @@ export interface SubmissionRow {
     updated_at: string;
     batch?: ImportBatch | null;
     conflict_master?: MasterRecord | null;
+    conflict_row?: SubmissionRow | null;
     matched_master?: MasterRecord | null;
 }
 

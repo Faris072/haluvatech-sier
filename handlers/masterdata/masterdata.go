@@ -13,13 +13,6 @@ import (
 	"app/policies"
 )
 
-var validEntityTypes = []string{
-	models.EntityTenant,
-	models.EntityAset,
-	models.EntityLokasi,
-	models.EntityUtilitas,
-}
-
 type MasterDataFilters struct {
 	EntityType string `json:"entity_type"`
 	Search     string `json:"search"`
@@ -36,8 +29,17 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if !slices.Contains(validEntityTypes, filters.EntityType) {
-		filters.EntityType = models.EntityTenant
+	entityTypes, err := actions.LoadEntityTypes(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if !slices.Contains(entityTypes, filters.EntityType) {
+		if len(entityTypes) > 0 {
+			filters.EntityType = entityTypes[0]
+		} else {
+			filters.EntityType = models.EntityTenant
+		}
 	}
 
 	user := models.CurrentUser(r)
@@ -70,7 +72,8 @@ func Index(r *web.Request) *web.Response {
 	})
 
 	return inertia.Render("MasterData/Index", inertia.Props{
-		"records": masked,
-		"filters": filters,
+		"records":     masked,
+		"entityTypes": entityTypes,
+		"filters":     filters,
 	})
 }

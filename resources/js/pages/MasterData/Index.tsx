@@ -17,23 +17,37 @@ import {
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
-import { ENTITY_TYPE_LABELS, type EntityType, type MasterRecord, type Paginator, type SharedProps } from '@/types';
+import {
+    type EntityType,
+    type EntityTypeOption,
+    formatEntityTypeLabel,
+    type MasterRecord,
+    type Paginator,
+    type SharedProps,
+} from '@/types';
 
 interface MasterDataIndexProps {
     records: Paginator<MasterRecord>;
+    entityTypes?: EntityTypeOption[];
     filters?: {
         entity_type?: EntityType;
         search?: string;
     };
 }
 
-const ENTITY_TYPES: EntityType[] = ['tenant', 'aset', 'lokasi', 'utilitas'];
+const DEFAULT_ENTITY_TYPES: EntityTypeOption[] = [
+    { value: 'tenant', label: 'Tenant' },
+    { value: 'aset', label: 'Aset' },
+    { value: 'lokasi', label: 'Lokasi' },
+    { value: 'utilitas', label: 'Utilitas' },
+];
 
-export default function Index({ records, filters }: MasterDataIndexProps) {
+export default function Index({ records, entityTypes, filters }: MasterDataIndexProps) {
     const { props } = usePage<SharedProps>();
     const canViewSensitive = Boolean(props.auth?.user?.can_view_sensitive);
+    const entityOptions = entityTypes && entityTypes.length > 0 ? entityTypes : DEFAULT_ENTITY_TYPES;
 
-    const [entityType, setEntityType] = useState<string>(filters?.entity_type ?? 'tenant');
+    const [entityType, setEntityType] = useState<string>(filters?.entity_type ?? entityOptions[0]?.value ?? 'tenant');
     const [search, setSearch] = useState(filters?.search ?? '');
     const [selected, setSelected] = useState<MasterRecord | null>(null);
 
@@ -62,17 +76,17 @@ export default function Index({ records, filters }: MasterDataIndexProps) {
                     <div className="space-y-2">
                         <CardTitle>Daftar Master Data</CardTitle>
                         <div className="flex flex-wrap gap-2">
-                            {ENTITY_TYPES.map((type) => (
+                            {entityOptions.map((opt) => (
                                 <Button
-                                    key={type}
-                                    variant={entityType === type ? 'default' : 'outline'}
+                                    key={opt.value}
+                                    variant={entityType === opt.value ? 'default' : 'outline'}
                                     size="sm"
                                     onClick={() => {
-                                        setEntityType(type);
-                                        applyFilter(type, search);
+                                        setEntityType(opt.value);
+                                        applyFilter(opt.value, search);
                                     }}
                                 >
-                                    {ENTITY_TYPE_LABELS[type]}
+                                    {opt.label}
                                 </Button>
                             ))}
                         </div>
@@ -98,12 +112,12 @@ export default function Index({ records, filters }: MasterDataIndexProps) {
                     <Table>
                         <TableHeader>
                             <TableRow>
-                                <TableHead>Kode Master</TableHead>
+                                <TableHead className="whitespace-nowrap">Kode Master</TableHead>
                                 <TableHead>Nama</TableHead>
                                 <TableHead>Divisi Pemilik</TableHead>
-                                <TableHead>Status</TableHead>
-                                <TableHead>Atribut Sensitif</TableHead>
-                                <TableHead className="text-right">Detail</TableHead>
+                                <TableHead className="whitespace-nowrap">Status</TableHead>
+                                <TableHead className="whitespace-nowrap">Atribut Sensitif</TableHead>
+                                <TableHead className="w-24 text-right whitespace-nowrap">Detail</TableHead>
                             </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -116,19 +130,21 @@ export default function Index({ records, filters }: MasterDataIndexProps) {
                             ) : (
                                 records.data.map((rec) => (
                                     <TableRow key={rec.id}>
-                                        <TableCell className="font-mono text-xs">{rec.master_code}</TableCell>
-                                        <TableCell className="font-medium">{rec.name}</TableCell>
-                                        <TableCell className="text-sm text-muted-foreground">
+                                        <TableCell className="font-mono text-xs whitespace-nowrap">
+                                            {rec.master_code}
+                                        </TableCell>
+                                        <TableCell className="max-w-xs truncate font-medium">{rec.name}</TableCell>
+                                        <TableCell className="max-w-xs truncate text-sm text-muted-foreground">
                                             {rec.owner_divisi
                                                 ? `${rec.owner_divisi.code} — ${rec.owner_divisi.name}`
                                                 : '—'}
                                         </TableCell>
-                                        <TableCell>
+                                        <TableCell className="whitespace-nowrap">
                                             <Badge variant={rec.status === 'published' ? 'success' : 'secondary'}>
                                                 {rec.status === 'published' ? 'Terpublikasi' : 'Diarsipkan'}
                                             </Badge>
                                         </TableCell>
-                                        <TableCell>
+                                        <TableCell className="whitespace-nowrap">
                                             {rec.has_sensitive || rec.sensitive_attributes ? (
                                                 canViewSensitive ? (
                                                     <Badge variant="warning">Terbuka</Badge>
@@ -142,14 +158,16 @@ export default function Index({ records, filters }: MasterDataIndexProps) {
                                                 <span className="text-xs text-muted-foreground">—</span>
                                             )}
                                         </TableCell>
-                                        <TableCell className="text-right">
+                                        <TableCell className="text-right whitespace-nowrap">
                                             <Button
-                                                variant="ghost"
-                                                size="icon"
+                                                variant="outline"
+                                                size="sm"
+                                                className="shrink-0 whitespace-nowrap"
                                                 onClick={() => setSelected(rec)}
                                                 aria-label={`Lihat detail ${rec.name}`}
                                             >
-                                                <Eye className="size-4" />
+                                                <Eye className="size-3.5" />
+                                                <span>Detail</span>
                                             </Button>
                                         </TableCell>
                                     </TableRow>
@@ -168,7 +186,7 @@ export default function Index({ records, filters }: MasterDataIndexProps) {
                         <DialogTitle>{selected?.name}</DialogTitle>
                         <DialogDescription>
                             Kode: <span className="font-mono">{selected?.master_code}</span> • Entitas:{' '}
-                            {selected ? ENTITY_TYPE_LABELS[selected.entity_type] : ''}
+                            {selected ? formatEntityTypeLabel(selected.entity_type, entityOptions) : ''}
                         </DialogDescription>
                     </DialogHeader>
 

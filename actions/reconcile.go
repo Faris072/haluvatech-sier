@@ -65,8 +65,10 @@ func normalizeForDistance(s string) string {
 	return strings.ToLower(strings.Join(strings.Fields(s), " "))
 }
 
-// ReconcileBatch compares valid rows in batch against published master_records
-// using exact master_code matching and >= 0.80 fuzzy name matching.
+// ReconcileBatch compares valid rows in batch against published master_records,
+// earlier rows in the same batch (intra-batch), and pending rows in other
+// submitted batches (inter-pending-batch), populating master_code, display_name,
+// conflict_row_id, and anomaly_type.
 func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 	cols, err := model.Query[models.DataDictionaryColumn]().
 		WhereEq("template_id", batch.TemplateID).
@@ -91,6 +93,18 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 		byCode[strings.ToLower(m.MasterCode)] = m
 	}
 
+	otherPendingRows, err := loadOtherPendingRows(ctx, batch, cols)
+	if err != nil {
+		return err
+	}
+	pendingByCode := make(map[string]*pendingRowEntry, len(otherPendingRows))
+	for i := range otherPendingRows {
+		k := strings.ToLower(otherPendingRows[i].code)
+		if _, exists := pendingByCode[k]; !exists {
+			pendingByCode[k] = &otherPendingRows[i]
+		}
+	}
+
 	rows, err := model.Query[models.SubmissionRow]().
 		WhereEq("batch_id", batch.ID).
 		WhereEq("validation_status", models.RowValid).
@@ -100,20 +114,31 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 		return err
 	}
 
+	type seenEntry struct {
+		row  *models.SubmissionRow
+		code string
+		name string
+	}
+	seenByCode := make(map[string]seenEntry, len(rows))
+	seenList := make([]seenEntry, 0, len(rows))
+
 	for i := range rows {
 		row := &rows[i]
 		masterCode, name := extractCodeAndName(batch.ID, row, cols)
+		codeKey := strings.ToLower(masterCode)
 
 		var (
-			opType     = "new"
-			matchedID  *int64
-			conflictID *int64
-			recStatus  = models.ReconcileClean
-			simScore   float64
-			diffs      []models.FieldDiff
+			opType        = "new"
+			matchedID     *int64
+			conflictID    *int64
+			conflictRowID *int64
+			anomalyType   *string
+			recStatus     = models.ReconcileClean
+			simScore      float64
+			diffs         []models.FieldDiff
 		)
 
-		if existing, ok := byCode[strings.ToLower(masterCode)]; ok {
+		if existing, ok := byCode[codeKey]; ok {
 			opType = "update"
 			matchedID = &existing.ID
 			simScore = 1.0
@@ -121,6 +146,8 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 			if len(diffs) > 0 {
 				recStatus = models.ReconcileConflict
 				conflictID = &existing.ID
+				at := models.AnomalyValueAnomaly
+				anomalyType = &at
 			}
 		} else {
 			var bestMaster *models.MasterRecord
@@ -138,6 +165,84 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 			}
 		}
 
+		// Intra-batch duplicate / value anomaly check against earlier rows.
+		if prev, ok := seenByCode[codeKey]; ok {
+			rowDiffs := buildRowFieldDiffs(cols, *prev.row, *row)
+			recStatus = models.ReconcileConflict
+			conflictRowID = &prev.row.ID
+			simScore = 1.0
+			if len(diffs) == 0 {
+				diffs = rowDiffs
+			}
+			at := models.AnomalyIntraDuplicate
+			if len(rowDiffs) > 0 {
+				at = models.AnomalyValueAnomaly
+			}
+			anomalyType = &at
+		} else {
+			var bestPrev *models.SubmissionRow
+			var bestScore float64
+			for _, prev := range seenList {
+				score := NormalizedLevenshtein(name, prev.name)
+				if score > bestScore {
+					bestScore = score
+					bestPrev = prev.row
+				}
+			}
+			if bestPrev != nil && bestScore >= fuzzyConflictThreshold {
+				recStatus = models.ReconcileConflict
+				conflictRowID = &bestPrev.ID
+				if bestScore > simScore {
+					simScore = bestScore
+				}
+				if len(diffs) == 0 {
+					diffs = buildRowFieldDiffs(cols, *bestPrev, *row)
+				}
+				at := models.AnomalyIntraDuplicate
+				anomalyType = &at
+			}
+		}
+
+		// Inter-pending-batch duplicate / value anomaly check.
+		if conflictRowID == nil {
+			if other, ok := pendingByCode[codeKey]; ok {
+				rowDiffs := buildRowFieldDiffs(cols, other.row, *row)
+				recStatus = models.ReconcileConflict
+				conflictRowID = &other.row.ID
+				simScore = 1.0
+				if len(diffs) == 0 {
+					diffs = rowDiffs
+				}
+				at := models.AnomalyInterDuplicate
+				if len(rowDiffs) > 0 {
+					at = models.AnomalyValueAnomaly
+				}
+				anomalyType = &at
+			} else {
+				var bestOther *models.SubmissionRow
+				var bestScore float64
+				for j := range otherPendingRows {
+					score := NormalizedLevenshtein(name, otherPendingRows[j].name)
+					if score > bestScore {
+						bestScore = score
+						bestOther = &otherPendingRows[j].row
+					}
+				}
+				if bestOther != nil && bestScore >= fuzzyConflictThreshold {
+					recStatus = models.ReconcileConflict
+					conflictRowID = &bestOther.ID
+					if bestScore > simScore {
+						simScore = bestScore
+					}
+					if len(diffs) == 0 {
+						diffs = buildRowFieldDiffs(cols, *bestOther, *row)
+					}
+					at := models.AnomalyInterDuplicate
+					anomalyType = &at
+				}
+			}
+		}
+
 		var diffJSON *db.JSON[[]models.FieldDiff]
 		if len(diffs) > 0 {
 			wrapped := db.NewJSON(diffs)
@@ -149,14 +254,191 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 			"matched_master_id":     matchedID,
 			"reconciliation_status": recStatus,
 			"conflict_master_id":    conflictID,
+			"conflict_row_id":       conflictRowID,
+			"anomaly_type":          anomalyType,
+			"master_code":           &masterCode,
+			"display_name":          &name,
 			"similarity_score":      &simScore,
 			"diff_summary":          diffJSON,
 		}); err != nil {
 			return err
 		}
+
+		entry := seenEntry{row: row, code: masterCode, name: name}
+		if _, exists := seenByCode[codeKey]; !exists {
+			seenByCode[codeKey] = entry
+		}
+		seenList = append(seenList, entry)
 	}
 
 	return nil
+}
+
+type pendingRowEntry struct {
+	row  models.SubmissionRow
+	code string
+	name string
+}
+
+func loadOtherPendingRows(ctx context.Context, batch *models.ImportBatch, cols []models.DataDictionaryColumn) ([]pendingRowEntry, error) {
+	otherBatches, err := model.Query[models.ImportBatch]().
+		WhereEq("instansi_id", batch.InstansiID).
+		WhereEq("entity_type", batch.EntityType).
+		Where("id", "!=", batch.ID).
+		WhereIn("status", []string{models.BatchSubmitted, models.BatchPartiallyPublished}).
+		Get(ctx)
+	if err != nil || len(otherBatches) == 0 {
+		return nil, err
+	}
+
+	batchIDs := make([]int64, len(otherBatches))
+	for i, b := range otherBatches {
+		batchIDs[i] = b.ID
+	}
+
+	otherRows, err := model.Query[models.SubmissionRow]().
+		WhereIn("batch_id", batchIDs).
+		WhereEq("validation_status", models.RowValid).
+		WhereIn("reconciliation_status", []string{
+			models.ReconcilePending,
+			models.ReconcileClean,
+			models.ReconcileConflict,
+			models.ReconcileNeedsEvidence,
+			models.ReconcileApproved,
+		}).
+		OrderBy("id").
+		Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	entries := make([]pendingRowEntry, 0, len(otherRows))
+	for i := range otherRows {
+		code, name := extractCodeAndName(otherRows[i].BatchID, &otherRows[i], cols)
+		entries = append(entries, pendingRowEntry{row: otherRows[i], code: code, name: name})
+	}
+	return entries, nil
+}
+
+// CorrectRowValues updates normalized/sensitive values of a submission row with a
+// mandatory reason and records a before/after audit log entry.
+func CorrectRowValues(
+	ctx context.Context,
+	actor *models.User,
+	rowID int64,
+	updates map[string]any,
+	reason string,
+) (models.SubmissionRow, error) {
+	trimmedReason := strings.TrimSpace(reason)
+	if trimmedReason == "" {
+		return models.SubmissionRow{}, errors.New("alasan koreksi wajib diisi")
+	}
+
+	var updated models.SubmissionRow
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		row, err := model.Find[models.SubmissionRow](ctx, rowID)
+		if err != nil {
+			return err
+		}
+		batch, err := model.Find[models.ImportBatch](ctx, row.BatchID)
+		if err != nil {
+			return err
+		}
+		cols, err := model.Query[models.DataDictionaryColumn]().
+			WhereEq("template_id", batch.TemplateID).
+			OrderBy("sort_order").
+			OrderBy("id").
+			Get(ctx)
+		if err != nil {
+			return err
+		}
+
+		normData := map[string]any{}
+		if row.NormalizedData != nil {
+			normData = maps.Clone(row.NormalizedData.V)
+		}
+		sensData := map[string]any{}
+		if row.SensitiveData != nil {
+			sensData = maps.Clone(row.SensitiveData.V)
+		}
+
+		beforeAudit := map[string]any{
+			"normalized_data": maps.Clone(normData),
+			"sensitive_data":  maps.Clone(sensData),
+			"master_code":     row.MasterCode,
+			"display_name":    row.DisplayName,
+		}
+
+		colsByKey := make(map[string]models.DataDictionaryColumn, len(cols))
+		for _, c := range cols {
+			colsByKey[c.ColumnKey] = c
+		}
+		for k, v := range updates {
+			col, ok := colsByKey[k]
+			if !ok {
+				continue
+			}
+			if col.IsSensitive {
+				sensData[k] = v
+			} else {
+				normData[k] = v
+			}
+		}
+
+		normJSON := db.NewJSON(normData)
+		row.NormalizedData = &normJSON
+		var sensJSON *db.JSON[map[string]any]
+		if len(sensData) > 0 {
+			wrapped := db.NewJSON(sensData)
+			sensJSON = &wrapped
+			row.SensitiveData = sensJSON
+		} else {
+			row.SensitiveData = nil
+		}
+
+		masterCode, displayName := extractCodeAndName(batch.ID, &row, cols)
+
+		var diffs []models.FieldDiff
+		if row.ConflictMasterID != nil {
+			if m, mErr := model.Find[models.MasterRecord](ctx, *row.ConflictMasterID); mErr == nil {
+				diffs = buildFieldDiffs(cols, m, row)
+			}
+		} else if row.ConflictRowID != nil {
+			if cr, crErr := model.Find[models.SubmissionRow](ctx, *row.ConflictRowID); crErr == nil {
+				diffs = buildRowFieldDiffs(cols, cr, row)
+			}
+		}
+		var diffJSON *db.JSON[[]models.FieldDiff]
+		if len(diffs) > 0 {
+			wrapped := db.NewJSON(diffs)
+			diffJSON = &wrapped
+		}
+
+		if err := model.Update(ctx, &row, db.Values{
+			"normalized_data": normJSON,
+			"sensitive_data":  sensJSON,
+			"master_code":     &masterCode,
+			"display_name":    &displayName,
+			"diff_summary":    diffJSON,
+		}); err != nil {
+			return err
+		}
+
+		afterAudit := map[string]any{
+			"normalized_data": normData,
+			"sensitive_data":  sensData,
+			"master_code":     masterCode,
+			"display_name":    displayName,
+		}
+		if err := RecordAudit(ctx, actor, "submission_row.corrected", "submission_row", &row.ID, beforeAudit, afterAudit, &trimmedReason); err != nil {
+			return err
+		}
+
+		updated = row
+		return nil
+	})
+
+	return updated, err
 }
 
 // MaskSubmissionRowForUser hides sensitive fields and diff values unless user.CanViewSensitive is true.
@@ -520,30 +802,47 @@ func extractCodeAndName(batchID int64, row *models.SubmissionRow, cols []models.
 }
 
 func buildFieldDiffs(cols []models.DataDictionaryColumn, existing models.MasterRecord, row models.SubmissionRow) []models.FieldDiff {
-	var normData, sensData map[string]any
+	var oldSens map[string]any
+	if existing.SensitiveAttributes != nil {
+		oldSens = existing.SensitiveAttributes.V
+	}
+	var newNorm, newSens map[string]any
 	if row.NormalizedData != nil {
-		normData = row.NormalizedData.V
+		newNorm = row.NormalizedData.V
 	}
 	if row.SensitiveData != nil {
-		sensData = row.SensitiveData.V
+		newSens = row.SensitiveData.V
 	}
+	return buildDiffsFromMaps(cols, existing.Attributes.V, oldSens, newNorm, newSens)
+}
 
+func buildRowFieldDiffs(cols []models.DataDictionaryColumn, prevRow, newRow models.SubmissionRow) []models.FieldDiff {
+	var oldNorm, oldSens, newNorm, newSens map[string]any
+	if prevRow.NormalizedData != nil {
+		oldNorm = prevRow.NormalizedData.V
+	}
+	if prevRow.SensitiveData != nil {
+		oldSens = prevRow.SensitiveData.V
+	}
+	if newRow.NormalizedData != nil {
+		newNorm = newRow.NormalizedData.V
+	}
+	if newRow.SensitiveData != nil {
+		newSens = newRow.SensitiveData.V
+	}
+	return buildDiffsFromMaps(cols, oldNorm, oldSens, newNorm, newSens)
+}
+
+func buildDiffsFromMaps(cols []models.DataDictionaryColumn, oldNorm, oldSens, newNorm, newSens map[string]any) []models.FieldDiff {
 	var diffs []models.FieldDiff
 	for _, col := range cols {
-		var oldVal any
+		var oldVal, newVal any
 		if col.IsSensitive {
-			if existing.SensitiveAttributes != nil {
-				oldVal = existing.SensitiveAttributes.V[col.ColumnKey]
-			}
-		} else if existing.Attributes.V != nil {
-			oldVal = existing.Attributes.V[col.ColumnKey]
-		}
-
-		var newVal any
-		if col.IsSensitive {
-			newVal = sensData[col.ColumnKey]
+			oldVal = oldSens[col.ColumnKey]
+			newVal = newSens[col.ColumnKey]
 		} else {
-			newVal = normData[col.ColumnKey]
+			oldVal = oldNorm[col.ColumnKey]
+			newVal = newNorm[col.ColumnKey]
 		}
 
 		if fmt.Sprint(oldVal) == fmt.Sprint(newVal) {

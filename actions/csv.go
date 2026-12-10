@@ -137,6 +137,10 @@ func SuggestColumnMapping(
 			mapping[trimmed] = target
 			continue
 		}
+		if target, ok := bySuggestion[strings.ToLower(trimmed)]; ok {
+			mapping[trimmed] = target
+			continue
+		}
 		if target, ok := bySuggestion[norm]; ok {
 			mapping[trimmed] = target
 		}
@@ -169,17 +173,60 @@ func loadApprovedSuggestions(
 	}
 
 	bySuggestion := make(map[string]string, len(suggestions))
+	indexSuggestion := func(s models.SuggestionDictionary) {
+		if !validCols[s.TargetColumnKey] {
+			return
+		}
+		for _, term := range s.EffectiveRawTerms() {
+			lower := strings.ToLower(strings.TrimSpace(term))
+			if lower != "" {
+				bySuggestion[lower] = s.TargetColumnKey
+			}
+			norm := normalizeHeader(term)
+			if norm != "" {
+				bySuggestion[norm] = s.TargetColumnKey
+			}
+		}
+	}
+
 	// Global suggestions first so instansi-specific entries override them.
 	for _, s := range suggestions {
-		if s.InstansiID == nil && validCols[s.TargetColumnKey] {
-			bySuggestion[normalizeHeader(s.SourceTerm)] = s.TargetColumnKey
+		if s.InstansiID == nil {
+			indexSuggestion(s)
 		}
 	}
 	for _, s := range suggestions {
-		if s.InstansiID != nil && validCols[s.TargetColumnKey] {
-			bySuggestion[normalizeHeader(s.SourceTerm)] = s.TargetColumnKey
+		if s.InstansiID != nil {
+			indexSuggestion(s)
 		}
 	}
 
 	return bySuggestion
+}
+
+// LoadEntityTypes returns all distinct entity_type values from templates merged with defaults.
+func LoadEntityTypes(ctx context.Context) ([]string, error) {
+	seen := make(map[string]bool, len(models.DefaultEntityTypes))
+	out := make([]string, 0, len(models.DefaultEntityTypes))
+	for _, et := range models.DefaultEntityTypes {
+		if !seen[et] {
+			seen[et] = true
+			out = append(out, et)
+		}
+	}
+
+	templates, err := model.Query[models.DataDictionaryTemplate]().
+		OrderBy("entity_type").
+		Get(ctx)
+	if err != nil {
+		return out, err
+	}
+	for _, tpl := range templates {
+		et := strings.TrimSpace(tpl.EntityType)
+		if et != "" && !seen[et] {
+			seen[et] = true
+			out = append(out, et)
+		}
+	}
+	return out, nil
 }

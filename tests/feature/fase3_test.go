@@ -101,7 +101,10 @@ func TestMockOCREvidenceUploadAndSensitiveMasking(t *testing.T) {
 		u.InstansiID = &instansi.ID
 		u.CanViewSensitive = false
 	})
-	tiAllowed := client.Create(factories.User.State(factories.AsTI))
+	picMasterAllowed := client.Create(factories.User.State(factories.AsPicMaster), func(u *models.User) {
+		u.InstansiID = &instansi.ID
+		u.CanViewSensitive = true
+	})
 
 	tpl := seedTenantTemplate(t, client, &instansi.ID)
 
@@ -206,7 +209,7 @@ func TestMockOCREvidenceUploadAndSensitiveMasking(t *testing.T) {
 		AssertSee("[Sensitif - perlu pemeriksaan]").
 		AssertDontSee(ocrSecretLine)
 
-	client.ActingAs(&tiAllowed).
+	client.ActingAs(&picMasterAllowed).
 		Get("/reconciliation").
 		AssertOK().
 		AssertInertia("Reconciliation/Index").
