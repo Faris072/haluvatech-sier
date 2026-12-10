@@ -1,6 +1,6 @@
 import { Head, router, useForm } from '@inertiajs/react';
-import { BookOpen, Check, Layers, Pencil, Plus, Trash2, X } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
+import { BookOpen, Check, FolderPlus, Layers, Lock, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { type FormEvent, useMemo, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -15,31 +15,28 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { SearchableSelect } from '@/components/ui/searchable-select';
+import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
-import { type DataDictionaryTemplate, ENTITY_TYPE_LABELS, type Instansi, type SuggestionDictionary } from '@/types';
-
-type SuggestionStatusValue = 'approved' | 'ai_suggested' | 'ambiguous' | 'disabled' | 'pending';
-
-type SuggestionItem = Omit<SuggestionDictionary, 'status' | 'entity_type'> & {
-    entity_type: string;
-    raw_terms?: string[] | null;
-    status: SuggestionStatusValue;
-};
+import {
+    type DataDictionaryTemplate,
+    type DictionaryCategory,
+    type Instansi,
+    type SuggestionDictionary,
+    type SuggestionStatus,
+} from '@/types';
 
 interface DictionaryIndexProps {
     templates: DataDictionaryTemplate[];
-    suggestions: SuggestionItem[];
+    suggestions: SuggestionDictionary[];
     instansis: Instansi[];
-    entityTypes?: string[];
+    categories?: DictionaryCategory[];
+    activeColumnKeys?: string[];
     filters?: {
-        entity_type?: string;
+        column_key?: string;
         status?: string;
     };
 }
-
-const DEFAULT_ENTITY_TYPES = ['tenant', 'aset', 'lokasi', 'utilitas'];
 
 const STATUS_OPTIONS: {
     value: 'approved' | 'ai_suggested' | 'ambiguous' | 'disabled';
@@ -52,11 +49,10 @@ const STATUS_OPTIONS: {
     { value: 'disabled', label: 'Dinonaktifkan', variant: 'outline' },
 ];
 
-function formatEntityLabel(type: string): string {
-    const known = (ENTITY_TYPE_LABELS as Record<string, string>)[type];
-    if (known) return known;
-    return type.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-}
+const STATUS_SELECT_OPTIONS: SearchableSelectOption[] = STATUS_OPTIONS.map((opt) => ({
+    value: opt.value,
+    label: opt.label,
+}));
 
 function getStatusMeta(status: string) {
     return (
@@ -68,7 +64,7 @@ function getStatusMeta(status: string) {
     );
 }
 
-function getEffectiveRawTerms(item: SuggestionItem): string[] {
+function getEffectiveRawTerms(item: SuggestionDictionary): string[] {
     const seen = new Set<string>();
     const out: string[] = [];
     for (const t of [...(item.raw_terms ?? []), item.source_term]) {
@@ -98,64 +94,152 @@ function parseRawTermsInput(input: string, existing: string[]): string[] {
     return out;
 }
 
-export default function Index({ templates, suggestions, instansis, entityTypes, filters }: DictionaryIndexProps) {
-    const availableEntities = entityTypes && entityTypes.length > 0 ? entityTypes : DEFAULT_ENTITY_TYPES;
+function formatColumnLabel(key: string): string {
+    return key.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
 
-    const [entityFilter, setEntityFilter] = useState<string>(filters?.entity_type ?? 'all');
+export default function Index({
+    templates,
+    suggestions,
+    instansis,
+    categories,
+    activeColumnKeys,
+    filters,
+}: DictionaryIndexProps) {
+    const activeKeySet = useMemo(() => {
+        const set = new Set<string>(activeColumnKeys ?? []);
+        for (const tpl of templates) {
+            if (tpl.is_active) {
+                for (const col of tpl.columns ?? []) {
+                    set.add(col.column_key);
+                }
+            }
+        }
+        return set;
+    }, [activeColumnKeys, templates]);
+
+    const mergedCategories = useMemo<DictionaryCategory[]>(() => {
+        const byKey = new Map<string, DictionaryCategory>();
+        for (const cat of categories ?? []) {
+            byKey.set(cat.column_key, {
+                ...cat,
+                in_active_template: cat.in_active_template ?? activeKeySet.has(cat.column_key),
+            });
+        }
+        for (const tpl of templates) {
+            for (const col of tpl.columns ?? []) {
+                if (!byKey.has(col.column_key)) {
+                    byKey.set(col.column_key, {
+                        column_key: col.column_key,
+                        display_label: col.display_label,
+                        in_active_template: activeKeySet.has(col.column_key),
+                    });
+                }
+            }
+        }
+        for (const sug of suggestions) {
+            if (sug.target_column_key && !byKey.has(sug.target_column_key)) {
+                byKey.set(sug.target_column_key, {
+                    column_key: sug.target_column_key,
+                    display_label: formatColumnLabel(sug.target_column_key),
+                    in_active_template: activeKeySet.has(sug.target_column_key),
+                });
+            }
+        }
+        return Array.from(byKey.values()).sort((a, b) => a.column_key.localeCompare(b.column_key));
+    }, [categories, templates, suggestions, activeKeySet]);
+
+    const [columnFilter, setColumnFilter] = useState<string>(filters?.column_key ?? 'all');
     const [statusFilter, setStatusFilter] = useState<string>(filters?.status ?? 'all');
+
+    const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
     const [suggestionDialogOpen, setSuggestionDialogOpen] = useState(false);
-    const [editingSuggestion, setEditingSuggestion] = useState<SuggestionItem | null>(null);
+    const [editingSuggestion, setEditingSuggestion] = useState<SuggestionDictionary | null>(null);
     const [rawTermInput, setRawTermInput] = useState('');
 
+    const categoryForm = useForm({
+        column_key: '',
+        display_label: '',
+    });
+
     const suggestionForm = useForm({
-        entity_type: availableEntities[0] ?? 'tenant',
         raw_terms: [] as string[],
-        target_column_key: '',
+        target_column_key: mergedCategories[0]?.column_key ?? '',
         instansi_id: 'none',
         status: 'approved' as 'approved' | 'ai_suggested' | 'ambiguous' | 'disabled',
     });
 
+    const categoryOptions = useMemo<SearchableSelectOption[]>(
+        () =>
+            mergedCategories.map((cat) => ({
+                value: cat.column_key,
+                label: `${cat.display_label} (${cat.column_key})`,
+            })),
+        [mergedCategories],
+    );
+
+    const instansiOptions = useMemo<SearchableSelectOption[]>(
+        () => instansis.map((ins) => ({ value: String(ins.id), label: `${ins.code} — ${ins.name}` })),
+        [instansis],
+    );
+
     const filteredSuggestions = suggestions.filter((s) => {
-        if (entityFilter !== 'all' && s.entity_type !== entityFilter) return false;
+        if (columnFilter !== 'all' && s.target_column_key !== columnFilter) return false;
         if (statusFilter !== 'all' && s.status !== statusFilter) return false;
         return true;
     });
 
-    const groupedEntities = (entityFilter === 'all' ? availableEntities : [entityFilter]).filter((et) =>
-        filteredSuggestions.some((s) => s.entity_type === et),
-    );
-
-    const activeColumnsForForm = templates
-        .filter((t) => t.entity_type === suggestionForm.data.entity_type)
-        .flatMap((t) => t.columns ?? []);
-
-    const columnLabelByEntityAndKey = new Map<string, string>();
-    for (const tpl of templates) {
-        for (const col of tpl.columns ?? []) {
-            columnLabelByEntityAndKey.set(`${tpl.entity_type}:${col.column_key}`, col.display_label);
+    const groupedCategories = useMemo(() => {
+        if (columnFilter !== 'all') {
+            return mergedCategories.filter((c) => c.column_key === columnFilter);
         }
-    }
+        return mergedCategories;
+    }, [mergedCategories, columnFilter]);
 
-    const applyFilters = (nextEntity: string, nextStatus: string) => {
-        setEntityFilter(nextEntity);
+    const applyFilters = (nextColumn: string, nextStatus: string) => {
+        setColumnFilter(nextColumn);
         setStatusFilter(nextStatus);
         router.get(
             '/dictionary',
             {
-                entity_type: nextEntity !== 'all' ? nextEntity : undefined,
+                column_key: nextColumn !== 'all' ? nextColumn : undefined,
                 status: nextStatus !== 'all' ? nextStatus : undefined,
             },
             { preserveState: true, replace: true },
         );
     };
 
-    const openCreateSuggestion = () => {
+    const submitCategory = (e: FormEvent) => {
+        e.preventDefault();
+        router.post(
+            '/dictionary/categories',
+            {
+                column_key: categoryForm.data.column_key.trim(),
+                display_label: categoryForm.data.display_label.trim(),
+            },
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setCategoryDialogOpen(false);
+                    categoryForm.reset();
+                },
+                onError: (errs) => categoryForm.setError(errs as Record<string, string>),
+            },
+        );
+    };
+
+    const deleteCategory = (cat: DictionaryCategory) => {
+        if (!cat.id || cat.in_active_template || activeKeySet.has(cat.column_key)) return;
+        router.delete(`/dictionary/categories/${cat.id}`, { preserveScroll: true });
+    };
+
+    const openCreateSuggestion = (defaultColumnKey?: string) => {
         setEditingSuggestion(null);
         setRawTermInput('');
         suggestionForm.setData({
-            entity_type: entityFilter !== 'all' ? entityFilter : (availableEntities[0] ?? 'tenant'),
             raw_terms: [],
-            target_column_key: '',
+            target_column_key:
+                defaultColumnKey ?? (columnFilter !== 'all' ? columnFilter : (mergedCategories[0]?.column_key ?? '')),
             instansi_id: 'none',
             status: 'approved',
         });
@@ -163,19 +247,15 @@ export default function Index({ templates, suggestions, instansis, entityTypes, 
         setSuggestionDialogOpen(true);
     };
 
-    const openEditSuggestion = (item: SuggestionItem) => {
+    const openEditSuggestion = (item: SuggestionDictionary) => {
         setEditingSuggestion(item);
         setRawTermInput('');
-        const normalizedStatus =
-            item.status === 'pending'
-                ? 'ambiguous'
-                : (item.status as 'approved' | 'ai_suggested' | 'ambiguous' | 'disabled');
+        const normalizedStatus: SuggestionStatus = item.status === 'pending' ? 'ambiguous' : item.status;
         suggestionForm.setData({
-            entity_type: item.entity_type,
             raw_terms: getEffectiveRawTerms(item),
             target_column_key: item.target_column_key,
             instansi_id: item.instansi_id ? String(item.instansi_id) : 'none',
-            status: normalizedStatus,
+            status: normalizedStatus as 'approved' | 'ai_suggested' | 'ambiguous' | 'disabled',
         });
         suggestionForm.clearErrors();
         setSuggestionDialogOpen(true);
@@ -200,7 +280,7 @@ export default function Index({ templates, suggestions, instansis, entityTypes, 
         const terms = parseRawTermsInput(rawTermInput, suggestionForm.data.raw_terms);
 
         const payload = {
-            entity_type: suggestionForm.data.entity_type,
+            entity_type: editingSuggestion?.entity_type ?? 'tenant',
             source_term: terms[0] ?? '',
             raw_terms: terms,
             target_column_key: suggestionForm.data.target_column_key,
@@ -232,7 +312,7 @@ export default function Index({ templates, suggestions, instansis, entityTypes, 
         });
     };
 
-    const updateSuggestionStatus = (item: SuggestionItem, status: string) => {
+    const updateSuggestionStatus = (item: SuggestionDictionary, status: string) => {
         router.post(`/dictionary/suggestions/${item.id}/approve`, { status }, { preserveScroll: true });
     };
 
@@ -248,32 +328,46 @@ export default function Index({ templates, suggestions, instansis, entityTypes, 
                             Kamus Data &amp; Kamus Saran
                         </CardTitle>
                         <CardDescription>
-                            Pemetaan beberapa istilah header sumber (raw terms) ke istilah kolom standar Master Data
-                            secara case-insensitive.
+                            Kelola kategori kolom standar dan pemetaan istilah header sumber (raw terms) ke kolom
+                            template secara case-insensitive.
                         </CardDescription>
                     </div>
-                    <Button size="sm" onClick={openCreateSuggestion}>
-                        <Plus className="size-4" />
-                        Tambah Kamus Saran
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                                categoryForm.reset();
+                                categoryForm.clearErrors();
+                                setCategoryDialogOpen(true);
+                            }}
+                        >
+                            <FolderPlus className="size-4" />
+                            Tambah Kategori Kolom
+                        </Button>
+                        <Button size="sm" onClick={() => openCreateSuggestion()}>
+                            <Plus className="size-4" />
+                            Tambah Kamus Saran
+                        </Button>
+                    </div>
                 </CardHeader>
                 <CardContent className="space-y-3">
                     <div className="flex flex-wrap items-center gap-2">
                         <Button
-                            variant={entityFilter === 'all' ? 'default' : 'outline'}
+                            variant={columnFilter === 'all' ? 'default' : 'outline'}
                             size="sm"
                             onClick={() => applyFilters('all', statusFilter)}
                         >
-                            Semua Entitas
+                            Semua Kolom
                         </Button>
-                        {availableEntities.map((type) => (
+                        {mergedCategories.map((cat) => (
                             <Button
-                                key={type}
-                                variant={entityFilter === type ? 'default' : 'outline'}
+                                key={cat.column_key}
+                                variant={columnFilter === cat.column_key ? 'default' : 'outline'}
                                 size="sm"
-                                onClick={() => applyFilters(type, statusFilter)}
+                                onClick={() => applyFilters(cat.column_key, statusFilter)}
                             >
-                                {formatEntityLabel(type)}
+                                {cat.display_label}
                             </Button>
                         ))}
                     </div>
@@ -282,7 +376,7 @@ export default function Index({ templates, suggestions, instansis, entityTypes, 
                         <Button
                             variant={statusFilter === 'all' ? 'secondary' : 'ghost'}
                             size="sm"
-                            onClick={() => applyFilters(entityFilter, 'all')}
+                            onClick={() => applyFilters(columnFilter, 'all')}
                         >
                             Semua Status
                         </Button>
@@ -291,7 +385,7 @@ export default function Index({ templates, suggestions, instansis, entityTypes, 
                                 key={opt.value}
                                 variant={statusFilter === opt.value ? 'secondary' : 'ghost'}
                                 size="sm"
-                                onClick={() => applyFilters(entityFilter, opt.value)}
+                                onClick={() => applyFilters(columnFilter, opt.value)}
                             >
                                 {opt.label}
                             </Button>
@@ -300,23 +394,67 @@ export default function Index({ templates, suggestions, instansis, entityTypes, 
                 </CardContent>
             </Card>
 
-            {filteredSuggestions.length === 0 ? (
+            {groupedCategories.length === 0 ? (
                 <Card>
                     <CardContent className="py-10 text-center text-muted-foreground">
-                        Belum ada data kamus saran untuk filter ini.
+                        Belum ada kategori kolom atau kamus saran untuk filter ini.
                     </CardContent>
                 </Card>
             ) : (
                 <div className="space-y-6">
-                    {groupedEntities.map((entity) => {
-                        const groupItems = filteredSuggestions.filter((s) => s.entity_type === entity);
+                    {groupedCategories.map((cat) => {
+                        const groupItems = filteredSuggestions.filter((s) => s.target_column_key === cat.column_key);
+                        const inActive = Boolean(cat.in_active_template || activeKeySet.has(cat.column_key));
+                        const canDeleteCategory = Boolean(cat.id) && !inActive;
+
                         return (
-                            <Card key={entity}>
-                                <CardHeader className="pb-3">
-                                    <div className="flex items-center gap-2">
+                            <Card key={cat.column_key}>
+                                <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-center sm:justify-between">
+                                    <div className="flex flex-wrap items-center gap-2">
                                         <Layers className="size-4 text-primary" />
-                                        <CardTitle className="text-base">{formatEntityLabel(entity)}</CardTitle>
-                                        <Badge variant="secondary">{groupItems.length} entri</Badge>
+                                        <CardTitle className="text-base">{cat.display_label}</CardTitle>
+                                        <Badge variant="outline" className="font-mono text-xs">
+                                            {cat.column_key}
+                                        </Badge>
+                                        <Badge variant="secondary">{groupItems.length} pemetaan</Badge>
+                                        {inActive && (
+                                            <Badge variant="success" className="gap-1">
+                                                <Lock className="size-3" />
+                                                Dipakai Template Aktif
+                                            </Badge>
+                                        )}
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => openCreateSuggestion(cat.column_key)}
+                                        >
+                                            <Plus className="size-4" />
+                                            Tambah Saran
+                                        </Button>
+                                        {cat.id && (
+                                            <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                disabled={!canDeleteCategory}
+                                                onClick={() => deleteCategory(cat)}
+                                                title={
+                                                    inActive
+                                                        ? 'Kategori dipakai oleh template aktif dan tidak dapat dihapus'
+                                                        : `Hapus kategori ${cat.display_label}`
+                                                }
+                                                aria-label={`Hapus kategori ${cat.display_label}`}
+                                            >
+                                                <Trash2
+                                                    className={
+                                                        canDeleteCategory
+                                                            ? 'size-4 text-destructive'
+                                                            : 'size-4 text-muted-foreground opacity-40'
+                                                    }
+                                                />
+                                            </Button>
+                                        )}
                                     </div>
                                 </CardHeader>
                                 <CardContent>
@@ -324,93 +462,90 @@ export default function Index({ templates, suggestions, instansis, entityTypes, 
                                         <TableHeader>
                                             <TableRow>
                                                 <TableHead>Istilah Sumber (Raw Terms)</TableHead>
-                                                <TableHead>Istilah Standar (Target)</TableHead>
-                                                <TableHead>Kawasan / Instansi</TableHead>
+                                                <TableHead>Instansi</TableHead>
                                                 <TableHead>Status</TableHead>
                                                 <TableHead className="text-right">Aksi</TableHead>
                                             </TableRow>
                                         </TableHeader>
                                         <TableBody>
-                                            {groupItems.map((item) => {
-                                                const terms = getEffectiveRawTerms(item);
-                                                const statusMeta = getStatusMeta(item.status);
-                                                const targetLabel = columnLabelByEntityAndKey.get(
-                                                    `${item.entity_type}:${item.target_column_key}`,
-                                                );
+                                            {groupItems.length === 0 ? (
+                                                <TableRow>
+                                                    <TableCell
+                                                        colSpan={4}
+                                                        className="py-6 text-center text-muted-foreground"
+                                                    >
+                                                        Belum ada istilah sumber yang dipetakan ke kolom ini.
+                                                    </TableCell>
+                                                </TableRow>
+                                            ) : (
+                                                groupItems.map((item) => {
+                                                    const terms = getEffectiveRawTerms(item);
+                                                    const statusMeta = getStatusMeta(item.status);
 
-                                                return (
-                                                    <TableRow key={item.id}>
-                                                        <TableCell>
-                                                            <div className="flex flex-wrap gap-1.5">
-                                                                {terms.map((term) => (
-                                                                    <Badge
-                                                                        key={term}
-                                                                        variant="outline"
-                                                                        className="font-mono text-xs"
-                                                                    >
-                                                                        {term}
-                                                                    </Badge>
-                                                                ))}
-                                                            </div>
-                                                        </TableCell>
-                                                        <TableCell>
-                                                            <div className="font-mono text-xs font-medium">
-                                                                {item.target_column_key}
-                                                            </div>
-                                                            {targetLabel && (
-                                                                <div className="text-xs text-muted-foreground">
-                                                                    {targetLabel}
+                                                    return (
+                                                        <TableRow key={item.id}>
+                                                            <TableCell>
+                                                                <div className="flex flex-wrap gap-1.5">
+                                                                    {terms.map((term) => (
+                                                                        <Badge
+                                                                            key={term}
+                                                                            variant="outline"
+                                                                            className="font-mono text-xs"
+                                                                        >
+                                                                            {term}
+                                                                        </Badge>
+                                                                    ))}
                                                                 </div>
-                                                            )}
-                                                        </TableCell>
-                                                        <TableCell className="text-xs text-muted-foreground">
-                                                            {item.instansi ? item.instansi.code : 'Global'}
-                                                        </TableCell>
-                                                        <TableCell>
-                                                            <Badge variant={statusMeta.variant}>
-                                                                {statusMeta.label}
-                                                            </Badge>
-                                                        </TableCell>
-                                                        <TableCell className="text-right">
-                                                            <div className="flex justify-end gap-1">
-                                                                {item.status !== 'approved' && (
+                                                            </TableCell>
+                                                            <TableCell className="text-xs text-muted-foreground">
+                                                                {item.instansi ? item.instansi.code : 'Global'}
+                                                            </TableCell>
+                                                            <TableCell>
+                                                                <Badge variant={statusMeta.variant}>
+                                                                    {statusMeta.label}
+                                                                </Badge>
+                                                            </TableCell>
+                                                            <TableCell className="text-right">
+                                                                <div className="flex justify-end gap-1">
+                                                                    {item.status !== 'approved' && (
+                                                                        <Button
+                                                                            variant="ghost"
+                                                                            size="icon"
+                                                                            onClick={() =>
+                                                                                updateSuggestionStatus(item, 'approved')
+                                                                            }
+                                                                            aria-label={`Setujui ${terms[0] ?? item.source_term}`}
+                                                                        >
+                                                                            <Check className="size-4 text-emerald-600" />
+                                                                        </Button>
+                                                                    )}
+                                                                    <Button
+                                                                        variant="ghost"
+                                                                        size="icon"
+                                                                        onClick={() => openEditSuggestion(item)}
+                                                                        aria-label={`Edit ${terms[0] ?? item.source_term}`}
+                                                                    >
+                                                                        <Pencil className="size-4" />
+                                                                    </Button>
                                                                     <Button
                                                                         variant="ghost"
                                                                         size="icon"
                                                                         onClick={() =>
-                                                                            updateSuggestionStatus(item, 'approved')
+                                                                            router.delete(
+                                                                                `/dictionary/suggestions/${item.id}`,
+                                                                                { preserveScroll: true },
+                                                                            )
                                                                         }
-                                                                        aria-label={`Setujui ${terms[0] ?? item.source_term}`}
+                                                                        aria-label={`Hapus ${terms[0] ?? item.source_term}`}
                                                                     >
-                                                                        <Check className="size-4 text-emerald-600" />
+                                                                        <Trash2 className="size-4 text-destructive" />
                                                                     </Button>
-                                                                )}
-                                                                <Button
-                                                                    variant="ghost"
-                                                                    size="icon"
-                                                                    onClick={() => openEditSuggestion(item)}
-                                                                    aria-label={`Edit ${terms[0] ?? item.source_term}`}
-                                                                >
-                                                                    <Pencil className="size-4" />
-                                                                </Button>
-                                                                <Button
-                                                                    variant="ghost"
-                                                                    size="icon"
-                                                                    onClick={() =>
-                                                                        router.delete(
-                                                                            `/dictionary/suggestions/${item.id}`,
-                                                                            { preserveScroll: true },
-                                                                        )
-                                                                    }
-                                                                    aria-label={`Hapus ${terms[0] ?? item.source_term}`}
-                                                                >
-                                                                    <Trash2 className="size-4 text-destructive" />
-                                                                </Button>
-                                                            </div>
-                                                        </TableCell>
-                                                    </TableRow>
-                                                );
-                                            })}
+                                                                </div>
+                                                            </TableCell>
+                                                        </TableRow>
+                                                    );
+                                                })
+                                            )}
                                         </TableBody>
                                     </Table>
                                 </CardContent>
@@ -420,28 +555,77 @@ export default function Index({ templates, suggestions, instansis, entityTypes, 
                 </div>
             )}
 
+            <Dialog open={categoryDialogOpen} onOpenChange={setCategoryDialogOpen}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Tambah Kategori Kolom Kamus</DialogTitle>
+                        <DialogDescription>
+                            Buat kategori kolom standar baru untuk mengelompokkan istilah kamus saran.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <form onSubmit={submitCategory} className="space-y-4">
+                        <div className="space-y-2">
+                            <Label htmlFor="cat-key">Key Kolom Standar</Label>
+                            <Input
+                                id="cat-key"
+                                value={categoryForm.data.column_key}
+                                onChange={(e) => categoryForm.setData('column_key', e.target.value)}
+                                placeholder="contoh: kode_tenant"
+                                required
+                            />
+                            {categoryForm.errors.column_key && (
+                                <p className="text-xs text-destructive">{categoryForm.errors.column_key}</p>
+                            )}
+                        </div>
+                        <div className="space-y-2">
+                            <Label htmlFor="cat-label">Label Tampil</Label>
+                            <Input
+                                id="cat-label"
+                                value={categoryForm.data.display_label}
+                                onChange={(e) => categoryForm.setData('display_label', e.target.value)}
+                                placeholder="contoh: Kode Tenant"
+                                required
+                            />
+                            {categoryForm.errors.display_label && (
+                                <p className="text-xs text-destructive">{categoryForm.errors.display_label}</p>
+                            )}
+                        </div>
+                        <DialogFooter>
+                            <Button type="button" variant="outline" onClick={() => setCategoryDialogOpen(false)}>
+                                Batal
+                            </Button>
+                            <Button type="submit">Simpan Kategori</Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
             <Dialog open={suggestionDialogOpen} onOpenChange={setSuggestionDialogOpen}>
                 <DialogContent className="sm:max-w-lg">
                     <DialogHeader>
                         <DialogTitle>{editingSuggestion ? 'Edit Kamus Saran' : 'Tambah Kamus Saran'}</DialogTitle>
                         <DialogDescription>
-                            Petakan satu atau beberapa istilah header sumber ke satu key kolom standar (pencocokan
-                            case-insensitive).
+                            Petakan satu atau beberapa istilah header sumber ke kategori kolom template standar
+                            (pencocokan case-insensitive).
                         </DialogDescription>
                     </DialogHeader>
                     <form onSubmit={submitSuggestion} className="space-y-4">
                         <div className="grid gap-4 sm:grid-cols-2">
                             <div className="space-y-2">
-                                <Label>Entitas</Label>
+                                <Label>Kolom Template Standar</Label>
                                 <SearchableSelect
-                                    value={suggestionForm.data.entity_type}
-                                    onValueChange={(v) => suggestionForm.setData('entity_type', v)}
-                                    options={availableEntities.map((type) => ({
-                                        value: type,
-                                        label: formatEntityLabel(type),
-                                    }))}
-                                    placeholder="Pilih entitas"
+                                    value={suggestionForm.data.target_column_key}
+                                    onValueChange={(v) => suggestionForm.setData('target_column_key', v)}
+                                    options={categoryOptions}
+                                    placeholder="Pilih kolom target..."
+                                    searchPlaceholder="Cari kolom..."
+                                    aria-invalid={Boolean(suggestionForm.errors.target_column_key)}
                                 />
+                                {suggestionForm.errors.target_column_key && (
+                                    <p className="text-xs text-destructive">
+                                        {suggestionForm.errors.target_column_key}
+                                    </p>
+                                )}
                             </div>
                             <div className="space-y-2">
                                 <Label>Status</Label>
@@ -453,8 +637,9 @@ export default function Index({ templates, suggestions, instansis, entityTypes, 
                                             v as 'approved' | 'ai_suggested' | 'ambiguous' | 'disabled',
                                         )
                                     }
-                                    options={STATUS_OPTIONS}
-                                    placeholder="Pilih status"
+                                    options={STATUS_SELECT_OPTIONS}
+                                    placeholder="Pilih status..."
+                                    searchPlaceholder="Cari status..."
                                 />
                             </div>
                         </div>
@@ -500,39 +685,14 @@ export default function Index({ templates, suggestions, instansis, entityTypes, 
                         </div>
 
                         <div className="space-y-2">
-                            <Label htmlFor="sug-target">Key Kolom Standar Target</Label>
-                            <Input
-                                id="sug-target"
-                                value={suggestionForm.data.target_column_key}
-                                onChange={(e) => suggestionForm.setData('target_column_key', e.target.value)}
-                                placeholder="nama_tenant"
-                                list="target-column-options"
-                                required
-                            />
-                            <datalist id="target-column-options">
-                                {activeColumnsForForm.map((col) => (
-                                    <option key={col.id} value={col.column_key}>
-                                        {col.display_label}
-                                    </option>
-                                ))}
-                            </datalist>
-                            {suggestionForm.errors.target_column_key && (
-                                <p className="text-xs text-destructive">{suggestionForm.errors.target_column_key}</p>
-                            )}
-                        </div>
-
-                        <div className="space-y-2">
-                            <Label>Kawasan / Instansi (Opsional)</Label>
+                            <Label>Instansi (Opsional)</Label>
                             <SearchableSelect
                                 value={suggestionForm.data.instansi_id}
                                 onValueChange={(v) => suggestionForm.setData('instansi_id', v)}
-                                pinnedOptions={[{ value: 'none', label: 'Berlaku Global (Semua Kawasan / Instansi)' }]}
-                                options={instansis.map((ins) => ({
-                                    value: String(ins.id),
-                                    label: `${ins.code} — ${ins.name}`,
-                                }))}
-                                searchEndpoint="/lookups/instansis"
-                                placeholder="Pilih kawasan / instansi"
+                                pinnedOptions={[{ value: 'none', label: 'Berlaku Global (Semua Instansi)' }]}
+                                options={instansiOptions}
+                                placeholder="Pilih instansi..."
+                                searchPlaceholder="Cari instansi..."
                             />
                         </div>
 

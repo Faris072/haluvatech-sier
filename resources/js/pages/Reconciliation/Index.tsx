@@ -267,7 +267,12 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
 
             <Card>
                 <CardHeader className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                    <CardTitle>Antrean Rekonsiliasi</CardTitle>
+                    <div>
+                        <CardTitle>Antrean Rekonsiliasi</CardTitle>
+                        <CardDescription>
+                            Periksa duplikasi, anomali nilai, dan publikasikan baris yang telah disetujui ke Master Data.
+                        </CardDescription>
+                    </div>
                     <div className="flex flex-wrap items-center gap-2">
                         <SearchableSelect
                             value={statusFilter}
@@ -313,7 +318,7 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                         <TableHeader>
                             <TableRow>
                                 <TableHead className="whitespace-nowrap">Batch / Baris</TableHead>
-                                <TableHead className="whitespace-nowrap">Entitas</TableHead>
+                                <TableHead className="whitespace-nowrap">Kategori</TableHead>
                                 <TableHead className="whitespace-nowrap">Kode</TableHead>
                                 <TableHead>Nama</TableHead>
                                 <TableHead>Anomali / Operasi</TableHead>

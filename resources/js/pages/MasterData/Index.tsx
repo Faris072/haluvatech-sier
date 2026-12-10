@@ -5,7 +5,7 @@ import { type FormEvent, useState } from 'react';
 import { Pagination } from '@/components/Pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
     Dialog,
     DialogContent,
@@ -79,7 +79,12 @@ export default function Index({ records, entityTypes, filters }: MasterDataIndex
             <Card>
                 <CardHeader className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                     <div className="space-y-2">
-                        <CardTitle>Daftar Master Data</CardTitle>
+                        <div>
+                            <CardTitle>Daftar Master Data</CardTitle>
+                            <CardDescription>
+                                Telusuri data master kanonikal yang telah terpublikasi dan terverifikasi lintas divisi.
+                            </CardDescription>
+                        </div>
                         <div className="flex flex-wrap gap-2">
                             {entityOptions.map((opt) => (
                                 <Button
@@ -190,7 +195,7 @@ export default function Index({ records, entityTypes, filters }: MasterDataIndex
                     <DialogHeader>
                         <DialogTitle>{selected?.name}</DialogTitle>
                         <DialogDescription>
-                            Kode: <span className="font-mono">{selected?.master_code}</span> • Entitas:{' '}
+                            Kode: <span className="font-mono">{selected?.master_code}</span> • Kategori:{' '}
                             {selected ? formatEntityTypeLabel(selected.entity_type, entityOptions) : ''}
                         </DialogDescription>
                     </DialogHeader>

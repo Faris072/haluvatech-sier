@@ -138,7 +138,7 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
 
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <Button variant="outline" size="sm" asChild>
-                    <Link href="/submissions">
+                    <Link href="/submissions/status">
                         <ArrowLeft className="size-4" />
                         Kembali ke Daftar
                     </Link>
@@ -164,7 +164,7 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
                         <div>
                             <CardTitle className="text-base">{batch.file_name || 'Input Form Standar'}</CardTitle>
                             <CardDescription>
-                                Entitas: {formatEntityTypeLabel(batch.entity_type, entityTypes)} • Periode:{' '}
+                                Template: {batch.template?.name ?? formatEntityTypeLabel(batch.entity_type, entityTypes)} • Periode:{' '}
                                 {batch.period_month}
                             </CardDescription>
                         </div>

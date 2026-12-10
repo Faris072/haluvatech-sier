@@ -5,7 +5,7 @@ import { type FormEvent, useState } from 'react';
 import { Pagination } from '@/components/Pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
     Dialog,
@@ -120,7 +120,12 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
 
             <Card>
                 <CardHeader className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                    <CardTitle>Daftar Divisi</CardTitle>
+                    <div>
+                        <CardTitle>Daftar Divisi</CardTitle>
+                        <CardDescription>
+                            Kelola unit divisi di bawah masing-masing kawasan atau instansi.
+                        </CardDescription>
+                    </div>
                     <div className="flex flex-wrap items-center gap-2">
                         <SearchableSelect
                             value={instansiFilter}

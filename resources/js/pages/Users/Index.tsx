@@ -5,7 +5,7 @@ import { type FormEvent, useState } from 'react';
 import { Pagination } from '@/components/Pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
     Dialog,
@@ -172,7 +172,12 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
 
             <Card>
                 <CardHeader className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-                    <CardTitle>Daftar Pengguna</CardTitle>
+                    <div>
+                        <CardTitle>Daftar Pengguna</CardTitle>
+                        <CardDescription>
+                            Kelola akun pengguna, peran RBAC, akses data sensitif, dan unit organisasi.
+                        </CardDescription>
+                    </div>
                     <div className="flex flex-wrap items-center gap-2">
                         <SearchableSelect
                             value={roleFilter}

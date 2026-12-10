@@ -67,12 +67,16 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 		route.Get("/templates", templates.Index).Name("templates.index")
 		route.Post("/templates", templates.StoreTemplate)
+		route.Put("/templates/{template}", templates.UpdateTemplate)
+		route.Delete("/templates/{template}", templates.DestroyTemplate)
 		route.Post("/templates/{template}/activate", templates.ActivateTemplate)
 		route.Post("/templates/{template}/columns", templates.StoreColumn)
 		route.Put("/templates/columns/{column}", templates.UpdateColumn)
 		route.Delete("/templates/columns/{column}", templates.DestroyColumn)
 
 		route.Get("/dictionary", dictionary.Index).Name("dictionary.index")
+		route.Post("/dictionary/categories", dictionary.StoreCategory)
+		route.Delete("/dictionary/categories/{category}", dictionary.DestroyCategory)
 		route.Post("/dictionary/suggestions", dictionary.StoreSuggestion)
 		route.Put("/dictionary/suggestions/{suggestion}", dictionary.UpdateSuggestion)
 		route.Post("/dictionary/suggestions/{suggestion}/approve", dictionary.ApproveSuggestion)
@@ -81,8 +85,11 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Get("/master-data", masterdata.Index).Name("masterdata.index")
 
 		route.Get("/submissions", submissions.Index).Name("submissions.index")
+		route.Get("/submissions/status", submissions.Status).Name("submissions.status")
+		route.Get("/submissions/templates/{template}/download", submissions.DownloadTemplate)
 		route.Post("/submissions/import", submissions.ImportCSV)
 		route.Post("/submissions/form", submissions.StoreForm)
+		route.Post("/submissions/manual", submissions.StoreForm)
 		route.Get("/submissions/{batch}", submissions.Show).Name("submissions.show")
 		route.Put("/submissions/{batch}/mapping", submissions.UpdateMapping)
 		route.Put("/submissions/{batch}/rows/{row}", submissions.UpdateRow)

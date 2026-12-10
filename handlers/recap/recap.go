@@ -134,7 +134,7 @@ func Export(r *web.Request) *web.Response {
 		{"Lokasi Resmi", strconv.Itoa(summary.Counts[models.EntityLokasi])},
 		{"Utilitas Resmi", strconv.Itoa(summary.Counts[models.EntityUtilitas])},
 	}
-	tableHeaders := []string{"ID", "Instansi", "Divisi Pemilik", "Tipe Entitas", "Kode Master", "Nama", "Status", "Dipublikasikan Pada"}
+	tableHeaders := []string{"ID", "Instansi", "Divisi Pemilik", "Template Format", "Kode Master", "Nama", "Status", "Dipublikasikan Pada"}
 	tableRows := make([][]string, 0, len(records))
 	for _, rec := range records {
 		instName := ""

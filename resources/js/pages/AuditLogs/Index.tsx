@@ -5,7 +5,7 @@ import { type FormEvent, useState } from 'react';
 import { Pagination } from '@/components/Pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { SearchableSelect } from '@/components/ui/searchable-select';
@@ -51,7 +51,12 @@ export default function Index({ audit_logs, filters }: AuditLogsIndexProps) {
 
             <Card>
                 <CardHeader className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                    <CardTitle>Riwayat Audit Sistem</CardTitle>
+                    <div>
+                        <CardTitle>Riwayat Audit Sistem</CardTitle>
+                        <CardDescription>
+                            Telusuri jejak perubahan data, persetujuan, dan aktivitas pengguna pada sistem.
+                        </CardDescription>
+                    </div>
                     <div className="flex flex-wrap items-center gap-2">
                         <SearchableSelect
                             value={targetType}

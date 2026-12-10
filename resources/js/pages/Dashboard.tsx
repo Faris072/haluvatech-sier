@@ -61,6 +61,13 @@ export default function Dashboard({
         <AppLayout title="Dashboard">
             <Head title="Dashboard" />
 
+            <div className="space-y-1">
+                <h2 className="text-lg font-semibold tracking-tight">Ringkasan Platform Data</h2>
+                <p className="text-sm text-muted-foreground">
+                    Pantau statistik kawasan/instansi, kelengkapan master data, dan antrean rekonsiliasi terkini.
+                </p>
+            </div>
+
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <Card>
                     <CardHeader className="flex flex-row items-center justify-between pb-2">

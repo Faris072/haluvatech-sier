@@ -5,7 +5,7 @@ import { type FormEvent, useState } from 'react';
 import { Pagination } from '@/components/Pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
     Dialog,
@@ -97,7 +97,12 @@ export default function Index({ instansis, filters }: InstansiIndexProps) {
 
             <Card>
                 <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                    <CardTitle>Daftar Kawasan / Instansi</CardTitle>
+                    <div>
+                        <CardTitle>Daftar Kawasan / Instansi</CardTitle>
+                        <CardDescription>
+                            Kelola daftar kawasan industri, instansi, atau unit pengelola yang terdaftar.
+                        </CardDescription>
+                    </div>
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                         <form onSubmit={handleSearch} className="flex items-center gap-2">
                             <div className="relative">

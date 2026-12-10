@@ -1,6 +1,6 @@
 import { Head, router, useForm } from '@inertiajs/react';
-import { Layers, Pencil, Plus, Power, Trash2 } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
+import { ChevronDown, ChevronRight, Layers, Pencil, Plus, Power, Trash2 } from 'lucide-react';
+import { type FormEvent, useMemo, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -16,7 +16,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { SearchableSelect } from '@/components/ui/searchable-select';
+import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
 import {
@@ -24,7 +24,6 @@ import {
     type DataDictionaryColumn,
     type DataDictionaryTemplate,
     type Divisi,
-    ENTITY_TYPE_LABELS,
     type Instansi,
 } from '@/types';
 
@@ -38,27 +37,48 @@ interface TemplatesIndexProps {
     };
 }
 
-const DEFAULT_ENTITY_TYPES = ['tenant', 'aset', 'lokasi', 'utilitas'];
-const DATA_TYPES: ColumnDataType[] = ['string', 'number', 'date', 'boolean', 'enum'];
+const DATA_TYPE_OPTIONS: SearchableSelectOption[] = [
+    { value: 'string', label: 'string (Teks)' },
+    { value: 'number', label: 'number (Angka)' },
+    { value: 'date', label: 'date (Tanggal)' },
+    { value: 'boolean', label: 'boolean (Ya/Tidak)' },
+    { value: 'enum', label: 'enum (Pilihan)' },
+];
 
-function formatEntityLabel(type: string): string {
-    const known = (ENTITY_TYPE_LABELS as Record<string, string>)[type];
-    if (known) return known;
-    return type.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+function formatFormatLabel(code: string): string {
+    return code.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 export default function Index({ templates, instansis, divisis, entityTypes, filters }: TemplatesIndexProps) {
-    const availableEntities = entityTypes && entityTypes.length > 0 ? entityTypes : DEFAULT_ENTITY_TYPES;
+    const availableFormats = useMemo(() => {
+        const seen = new Set<string>();
+        const out: string[] = [];
+        for (const item of [...(entityTypes ?? []), ...templates.map((t) => t.entity_type)]) {
+            const trimmed = item.trim();
+            if (trimmed && !seen.has(trimmed)) {
+                seen.add(trimmed);
+                out.push(trimmed);
+            }
+        }
+        return out;
+    }, [entityTypes, templates]);
 
-    const [entityFilter, setEntityFilter] = useState<string>(filters?.entity_type ?? 'all');
+    const [formatFilter, setFormatFilter] = useState<string>(filters?.entity_type ?? 'all');
+    const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(() => {
+        const active = templates.find((t) => t.is_active);
+        return active?.id ?? templates[0]?.id ?? null;
+    });
+
     const [templateDialogOpen, setTemplateDialogOpen] = useState(false);
+    const [editingTemplate, setEditingTemplate] = useState<DataDictionaryTemplate | null>(null);
+    const [deletingTemplate, setDeletingTemplate] = useState<DataDictionaryTemplate | null>(null);
+
     const [columnDialogOpen, setColumnDialogOpen] = useState(false);
     const [activeTemplate, setActiveTemplate] = useState<DataDictionaryTemplate | null>(null);
     const [editingColumn, setEditingColumn] = useState<DataDictionaryColumn | null>(null);
 
     const templateForm = useForm({
-        entity_type: availableEntities[0] ?? 'tenant',
-        custom_entity_type: '',
+        entity_type: availableFormats[0] ?? 'standar_master',
         name: '',
         description: '',
         instansi_id: 'none',
@@ -77,15 +97,30 @@ export default function Index({ templates, instansis, divisis, entityTypes, filt
         sort_order: '0',
     });
 
-    const filteredTemplates =
-        entityFilter === 'all' ? templates : templates.filter((t) => t.entity_type === entityFilter);
-
-    const groupedEntities = (entityFilter === 'all' ? availableEntities : [entityFilter]).filter((et) =>
-        filteredTemplates.some((t) => t.entity_type === et),
+    const instansiOptions = useMemo<SearchableSelectOption[]>(
+        () => instansis.map((ins) => ({ value: String(ins.id), label: `${ins.code} — ${ins.name}` })),
+        [instansis],
     );
 
-    const handleEntityFilterChange = (value: string) => {
-        setEntityFilter(value);
+    const divisiOptions = useMemo<SearchableSelectOption[]>(
+        () => divisis.map((d) => ({ value: String(d.id), label: `${d.code} — ${d.name}` })),
+        [divisis],
+    );
+
+    const relationOptions = useMemo<SearchableSelectOption[]>(
+        () => availableFormats.map((code) => ({ value: code, label: formatFormatLabel(code) })),
+        [availableFormats],
+    );
+
+    const filteredTemplates =
+        formatFilter === 'all' ? templates : templates.filter((t) => t.entity_type === formatFilter);
+
+    const groupedFormats = (formatFilter === 'all' ? availableFormats : [formatFilter]).filter((code) =>
+        filteredTemplates.some((t) => t.entity_type === code),
+    );
+
+    const handleFormatFilterChange = (value: string) => {
+        setFormatFilter(value);
         router.get(
             '/templates',
             { entity_type: value !== 'all' ? value : undefined },
@@ -93,30 +128,72 @@ export default function Index({ templates, instansis, divisis, entityTypes, filt
         );
     };
 
+    const openCreateTemplate = () => {
+        setEditingTemplate(null);
+        templateForm.setData({
+            entity_type: formatFilter !== 'all' ? formatFilter : (availableFormats[0] ?? ''),
+            name: '',
+            description: '',
+            instansi_id: 'none',
+        });
+        templateForm.clearErrors();
+        setTemplateDialogOpen(true);
+    };
+
+    const openEditTemplate = (tpl: DataDictionaryTemplate) => {
+        setEditingTemplate(tpl);
+        templateForm.setData({
+            entity_type: tpl.entity_type,
+            name: tpl.name,
+            description: tpl.description ?? '',
+            instansi_id: tpl.instansi_id ? String(tpl.instansi_id) : 'none',
+        });
+        templateForm.clearErrors();
+        setTemplateDialogOpen(true);
+    };
+
     const submitTemplate = (e: FormEvent) => {
         e.preventDefault();
-        const chosenEntity =
-            templateForm.data.entity_type === '__custom__'
-                ? templateForm.data.custom_entity_type.trim()
-                : templateForm.data.entity_type;
+        const payload = {
+            entity_type: templateForm.data.entity_type.trim(),
+            name: templateForm.data.name,
+            description: templateForm.data.description || null,
+            instansi_id: templateForm.data.instansi_id === 'none' ? null : Number(templateForm.data.instansi_id),
+        };
 
-        router.post(
-            '/templates',
-            {
-                entity_type: chosenEntity,
-                name: templateForm.data.name,
-                description: templateForm.data.description || null,
-                instansi_id: templateForm.data.instansi_id === 'none' ? null : Number(templateForm.data.instansi_id),
-            },
-            {
+        if (editingTemplate) {
+            router.put(`/templates/${editingTemplate.id}`, payload, {
                 preserveScroll: true,
                 onSuccess: () => {
                     setTemplateDialogOpen(false);
-                    templateForm.reset();
+                    setEditingTemplate(null);
                 },
                 onError: (errs) => templateForm.setError(errs as Record<string, string>),
+            });
+            return;
+        }
+
+        router.post('/templates', payload, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setTemplateDialogOpen(false);
+                templateForm.reset();
             },
-        );
+            onError: (errs) => templateForm.setError(errs as Record<string, string>),
+        });
+    };
+
+    const confirmDeleteTemplate = () => {
+        if (!deletingTemplate) return;
+        router.delete(`/templates/${deletingTemplate.id}`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                if (selectedTemplateId === deletingTemplate.id) {
+                    setSelectedTemplateId(null);
+                }
+                setDeletingTemplate(null);
+            },
+        });
     };
 
     const activateTemplate = (template: DataDictionaryTemplate) => {
@@ -208,194 +285,253 @@ export default function Index({ templates, instansis, divisis, entityTypes, filt
     };
 
     return (
-        <AppLayout title="Template & Versi Master Data">
-            <Head title="Template & Versi Master Data" />
+        <AppLayout title="Template Format Standar">
+            <Head title="Template Format Standar" />
 
             <Card>
                 <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                     <div>
-                        <CardTitle>Template &amp; Versi Master Data</CardTitle>
+                        <CardTitle>Template Format Standar Master Data</CardTitle>
                         <CardDescription>
-                            Versioning format standar Master Data untuk setiap kategori entitas dan instansi.
+                            Kelola versioning format standar Master Data, definisi kolom wajib, aturan validasi, dan
+                            aktivasi versi template per instansi.
                         </CardDescription>
                     </div>
-                    <Button
-                        size="sm"
-                        onClick={() => {
-                            templateForm.clearErrors();
-                            setTemplateDialogOpen(true);
-                        }}
-                    >
+                    <Button size="sm" onClick={openCreateTemplate}>
                         <Plus className="size-4" />
                         Buat Versi Template
                     </Button>
                 </CardHeader>
-                <CardContent>
-                    <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                            variant={entityFilter === 'all' ? 'default' : 'outline'}
-                            size="sm"
-                            onClick={() => handleEntityFilterChange('all')}
-                        >
-                            Semua Entitas
-                        </Button>
-                        {availableEntities.map((type) => (
+                {availableFormats.length > 0 && (
+                    <CardContent>
+                        <div className="flex flex-wrap items-center gap-2">
                             <Button
-                                key={type}
-                                variant={entityFilter === type ? 'default' : 'outline'}
+                                variant={formatFilter === 'all' ? 'default' : 'outline'}
                                 size="sm"
-                                onClick={() => handleEntityFilterChange(type)}
+                                onClick={() => handleFormatFilterChange('all')}
                             >
-                                {formatEntityLabel(type)}
+                                Semua Format
                             </Button>
-                        ))}
-                    </div>
-                </CardContent>
+                            {availableFormats.map((code) => (
+                                <Button
+                                    key={code}
+                                    variant={formatFilter === code ? 'default' : 'outline'}
+                                    size="sm"
+                                    onClick={() => handleFormatFilterChange(code)}
+                                >
+                                    {formatFormatLabel(code)}
+                                </Button>
+                            ))}
+                        </div>
+                    </CardContent>
+                )}
             </Card>
 
             {filteredTemplates.length === 0 ? (
                 <Card>
                     <CardContent className="py-10 text-center text-muted-foreground">
-                        Belum ada versi template Master Data untuk entitas ini.
+                        Belum ada versi template format standar untuk filter ini.
                     </CardContent>
                 </Card>
             ) : (
                 <div className="space-y-6">
-                    {groupedEntities.map((entity) => {
-                        const groupTemplates = filteredTemplates.filter((t) => t.entity_type === entity);
+                    {groupedFormats.map((formatCode) => {
+                        const groupTemplates = filteredTemplates.filter((t) => t.entity_type === formatCode);
                         return (
-                            <div key={entity} className="space-y-3">
+                            <div key={formatCode} className="space-y-3">
                                 <div className="flex items-center gap-2">
                                     <Layers className="size-4 text-primary" />
                                     <h2 className="text-sm font-semibold tracking-wide text-muted-foreground uppercase">
-                                        {formatEntityLabel(entity)}
+                                        {formatFormatLabel(formatCode)}
                                     </h2>
                                     <Badge variant="secondary">{groupTemplates.length} versi</Badge>
                                 </div>
 
                                 <div className="space-y-4">
-                                    {groupTemplates.map((tpl) => (
-                                        <Card key={tpl.id}>
-                                            <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                                                <div>
-                                                    <div className="flex flex-wrap items-center gap-2">
-                                                        <CardTitle className="text-base">{tpl.name}</CardTitle>
-                                                        <Badge variant="outline">
-                                                            {formatEntityLabel(tpl.entity_type)}
-                                                        </Badge>
-                                                        <Badge variant="secondary">v{tpl.version}</Badge>
-                                                        <Badge variant={tpl.is_active ? 'success' : 'secondary'}>
-                                                            {tpl.is_active ? 'Aktif' : 'Arsip'}
-                                                        </Badge>
-                                                        {tpl.instansi && (
-                                                            <Badge variant="outline">{tpl.instansi.code}</Badge>
+                                    {groupTemplates.map((tpl) => {
+                                        const isExpanded = selectedTemplateId === tpl.id;
+                                        return (
+                                            <Card key={tpl.id}>
+                                                <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            setSelectedTemplateId(isExpanded ? null : tpl.id)
+                                                        }
+                                                        className="flex flex-1 items-start gap-2 text-left"
+                                                    >
+                                                        {isExpanded ? (
+                                                            <ChevronDown className="mt-1 size-4 shrink-0 text-muted-foreground" />
+                                                        ) : (
+                                                            <ChevronRight className="mt-1 size-4 shrink-0 text-muted-foreground" />
                                                         )}
-                                                    </div>
-                                                    {tpl.description && (
-                                                        <CardDescription className="mt-1">
-                                                            {tpl.description}
-                                                        </CardDescription>
-                                                    )}
-                                                </div>
-                                                <div className="flex flex-wrap items-center gap-2">
-                                                    {!tpl.is_active && (
+                                                        <div>
+                                                            <div className="flex flex-wrap items-center gap-2">
+                                                                <CardTitle className="text-base">{tpl.name}</CardTitle>
+                                                                <Badge variant="outline" className="font-mono text-xs">
+                                                                    {tpl.entity_type}
+                                                                </Badge>
+                                                                <Badge variant="secondary">v{tpl.version}</Badge>
+                                                                <Badge
+                                                                    variant={tpl.is_active ? 'success' : 'secondary'}
+                                                                >
+                                                                    {tpl.is_active ? 'Aktif' : 'Arsip'}
+                                                                </Badge>
+                                                                {tpl.instansi ? (
+                                                                    <Badge variant="outline">{tpl.instansi.code}</Badge>
+                                                                ) : (
+                                                                    <Badge variant="outline">Global</Badge>
+                                                                )}
+                                                                <Badge variant="outline">
+                                                                    {tpl.columns?.length ?? 0} kolom
+                                                                </Badge>
+                                                            </div>
+                                                            <CardDescription className="mt-1">
+                                                                {tpl.description?.trim()
+                                                                    ? tpl.description
+                                                                    : 'Tidak ada keterangan tambahan.'}
+                                                            </CardDescription>
+                                                        </div>
+                                                    </button>
+
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        {!tpl.is_active && (
+                                                            <Button
+                                                                variant="outline"
+                                                                size="sm"
+                                                                onClick={() => activateTemplate(tpl)}
+                                                            >
+                                                                <Power className="size-4" />
+                                                                Aktifkan
+                                                            </Button>
+                                                        )}
                                                         <Button
                                                             variant="outline"
                                                             size="sm"
-                                                            onClick={() => activateTemplate(tpl)}
+                                                            onClick={() => {
+                                                                setSelectedTemplateId(tpl.id);
+                                                                openAddColumn(tpl);
+                                                            }}
                                                         >
-                                                            <Power className="size-4" />
-                                                            Aktifkan
+                                                            <Plus className="size-4" />
+                                                            Tambah Kolom
                                                         </Button>
-                                                    )}
-                                                    <Button size="sm" onClick={() => openAddColumn(tpl)}>
-                                                        <Plus className="size-4" />
-                                                        Tambah Kolom
-                                                    </Button>
-                                                </div>
-                                            </CardHeader>
-                                            <CardContent>
-                                                <Table>
-                                                    <TableHeader>
-                                                        <TableRow>
-                                                            <TableHead>Key Kolom</TableHead>
-                                                            <TableHead>Label Tampil</TableHead>
-                                                            <TableHead>Tipe</TableHead>
-                                                            <TableHead>Aturan</TableHead>
-                                                            <TableHead>Relasi</TableHead>
-                                                            <TableHead className="text-right">Aksi</TableHead>
-                                                        </TableRow>
-                                                    </TableHeader>
-                                                    <TableBody>
-                                                        {(tpl.columns ?? []).length === 0 ? (
-                                                            <TableRow>
-                                                                <TableCell
-                                                                    colSpan={6}
-                                                                    className="py-6 text-center text-muted-foreground"
-                                                                >
-                                                                    Belum ada kolom pada versi template ini.
-                                                                </TableCell>
-                                                            </TableRow>
-                                                        ) : (
-                                                            (tpl.columns ?? []).map((col) => (
-                                                                <TableRow key={col.id}>
-                                                                    <TableCell className="font-mono text-xs">
-                                                                        {col.column_key}
-                                                                    </TableCell>
-                                                                    <TableCell className="font-medium">
-                                                                        {col.display_label}
-                                                                    </TableCell>
-                                                                    <TableCell>
-                                                                        <Badge variant="outline">{col.data_type}</Badge>
-                                                                    </TableCell>
-                                                                    <TableCell>
-                                                                        <div className="flex flex-wrap gap-1">
-                                                                            {col.is_required && (
-                                                                                <Badge variant="secondary">Wajib</Badge>
-                                                                            )}
-                                                                            {col.is_unique_key && (
-                                                                                <Badge variant="default">Unik</Badge>
-                                                                            )}
-                                                                            {col.is_sensitive && (
-                                                                                <Badge variant="warning">
-                                                                                    Sensitif
-                                                                                </Badge>
-                                                                            )}
-                                                                        </div>
-                                                                    </TableCell>
-                                                                    <TableCell className="text-xs text-muted-foreground">
-                                                                        {col.relation_target
-                                                                            ? formatEntityLabel(col.relation_target)
-                                                                            : '—'}
-                                                                    </TableCell>
-                                                                    <TableCell className="text-right">
-                                                                        <div className="flex justify-end gap-1">
-                                                                            <Button
-                                                                                variant="ghost"
-                                                                                size="icon"
-                                                                                onClick={() => openEditColumn(tpl, col)}
-                                                                                aria-label={`Edit kolom ${col.column_key}`}
-                                                                            >
-                                                                                <Pencil className="size-4" />
-                                                                            </Button>
-                                                                            <Button
-                                                                                variant="ghost"
-                                                                                size="icon"
-                                                                                onClick={() => deleteColumn(col)}
-                                                                                aria-label={`Hapus kolom ${col.column_key}`}
-                                                                            >
-                                                                                <Trash2 className="size-4 text-destructive" />
-                                                                            </Button>
-                                                                        </div>
-                                                                    </TableCell>
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon"
+                                                            onClick={() => openEditTemplate(tpl)}
+                                                            aria-label={`Edit template ${tpl.name}`}
+                                                        >
+                                                            <Pencil className="size-4" />
+                                                        </Button>
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon"
+                                                            onClick={() => setDeletingTemplate(tpl)}
+                                                            aria-label={`Hapus template ${tpl.name}`}
+                                                        >
+                                                            <Trash2 className="size-4 text-destructive" />
+                                                        </Button>
+                                                    </div>
+                                                </CardHeader>
+
+                                                {isExpanded && (
+                                                    <CardContent>
+                                                        <Table>
+                                                            <TableHeader>
+                                                                <TableRow>
+                                                                    <TableHead>Key Kolom</TableHead>
+                                                                    <TableHead>Label Tampil</TableHead>
+                                                                    <TableHead>Tipe</TableHead>
+                                                                    <TableHead>Aturan</TableHead>
+                                                                    <TableHead>Relasi</TableHead>
+                                                                    <TableHead className="text-right">Aksi</TableHead>
                                                                 </TableRow>
-                                                            ))
-                                                        )}
-                                                    </TableBody>
-                                                </Table>
-                                            </CardContent>
-                                        </Card>
-                                    ))}
+                                                            </TableHeader>
+                                                            <TableBody>
+                                                                {(tpl.columns ?? []).length === 0 ? (
+                                                                    <TableRow>
+                                                                        <TableCell
+                                                                            colSpan={6}
+                                                                            className="py-6 text-center text-muted-foreground"
+                                                                        >
+                                                                            Belum ada kolom pada versi template ini.
+                                                                        </TableCell>
+                                                                    </TableRow>
+                                                                ) : (
+                                                                    (tpl.columns ?? []).map((col) => (
+                                                                        <TableRow key={col.id}>
+                                                                            <TableCell className="font-mono text-xs">
+                                                                                {col.column_key}
+                                                                            </TableCell>
+                                                                            <TableCell className="font-medium">
+                                                                                {col.display_label}
+                                                                            </TableCell>
+                                                                            <TableCell>
+                                                                                <Badge variant="outline">
+                                                                                    {col.data_type}
+                                                                                </Badge>
+                                                                            </TableCell>
+                                                                            <TableCell>
+                                                                                <div className="flex flex-wrap gap-1">
+                                                                                    {col.is_required && (
+                                                                                        <Badge variant="secondary">
+                                                                                            Wajib
+                                                                                        </Badge>
+                                                                                    )}
+                                                                                    {col.is_unique_key && (
+                                                                                        <Badge variant="default">
+                                                                                            Unik
+                                                                                        </Badge>
+                                                                                    )}
+                                                                                    {col.is_sensitive && (
+                                                                                        <Badge variant="warning">
+                                                                                            Sensitif
+                                                                                        </Badge>
+                                                                                    )}
+                                                                                </div>
+                                                                            </TableCell>
+                                                                            <TableCell className="text-xs text-muted-foreground">
+                                                                                {col.relation_target
+                                                                                    ? formatFormatLabel(
+                                                                                          col.relation_target,
+                                                                                      )
+                                                                                    : '—'}
+                                                                            </TableCell>
+                                                                            <TableCell className="text-right">
+                                                                                <div className="flex justify-end gap-1">
+                                                                                    <Button
+                                                                                        variant="ghost"
+                                                                                        size="icon"
+                                                                                        onClick={() =>
+                                                                                            openEditColumn(tpl, col)
+                                                                                        }
+                                                                                        aria-label={`Edit kolom ${col.column_key}`}
+                                                                                    >
+                                                                                        <Pencil className="size-4" />
+                                                                                    </Button>
+                                                                                    <Button
+                                                                                        variant="ghost"
+                                                                                        size="icon"
+                                                                                        onClick={() =>
+                                                                                            deleteColumn(col)
+                                                                                        }
+                                                                                        aria-label={`Hapus kolom ${col.column_key}`}
+                                                                                    >
+                                                                                        <Trash2 className="size-4 text-destructive" />
+                                                                                    </Button>
+                                                                                </div>
+                                                                            </TableCell>
+                                                                        </TableRow>
+                                                                    ))
+                                                                )}
+                                                            </TableBody>
+                                                        </Table>
+                                                    </CardContent>
+                                                )}
+                                            </Card>
+                                        );
+                                    })}
                                 </div>
                             </div>
                         );
@@ -406,32 +542,33 @@ export default function Index({ templates, instansis, divisis, entityTypes, filt
             <Dialog open={templateDialogOpen} onOpenChange={setTemplateDialogOpen}>
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>Buat Versi Template Baru</DialogTitle>
+                        <DialogTitle>
+                            {editingTemplate ? 'Edit Template Format Standar' : 'Buat Versi Template Baru'}
+                        </DialogTitle>
                         <DialogDescription>
-                            Tambahkan versi format standar Master Data untuk suatu kategori entitas.
+                            {editingTemplate
+                                ? 'Perbarui informasi template format standar Master Data.'
+                                : 'Tambahkan versi template format standar Master Data baru.'}
                         </DialogDescription>
                     </DialogHeader>
                     <form onSubmit={submitTemplate} className="space-y-4">
                         <div className="space-y-2">
-                            <Label>Entitas</Label>
-                            <SearchableSelect
+                            <Label htmlFor="tpl-format">Kode Format Standar</Label>
+                            <Input
+                                id="tpl-format"
                                 value={templateForm.data.entity_type}
-                                onValueChange={(v) => templateForm.setData('entity_type', v)}
-                                options={availableEntities.map((type) => ({
-                                    value: type,
-                                    label: formatEntityLabel(type),
-                                }))}
-                                pinnedOptions={[{ value: '__custom__', label: '+ Entitas Baru...' }]}
-                                placeholder="Pilih entitas"
+                                onChange={(e) => templateForm.setData('entity_type', e.target.value)}
+                                placeholder="Contoh: tenant, aset, kontrak"
+                                list="format-code-options"
+                                required
                             />
-                            {templateForm.data.entity_type === '__custom__' && (
-                                <Input
-                                    value={templateForm.data.custom_entity_type}
-                                    onChange={(e) => templateForm.setData('custom_entity_type', e.target.value)}
-                                    placeholder="contoh: kontrak"
-                                    required
-                                />
-                            )}
+                            <datalist id="format-code-options">
+                                {availableFormats.map((code) => (
+                                    <option key={code} value={code}>
+                                        {formatFormatLabel(code)}
+                                    </option>
+                                ))}
+                            </datalist>
                             {templateForm.errors.entity_type && (
                                 <p className="text-xs text-destructive">{templateForm.errors.entity_type}</p>
                             )}
@@ -442,7 +579,7 @@ export default function Index({ templates, instansis, divisis, entityTypes, filt
                                 id="tpl-name"
                                 value={templateForm.data.name}
                                 onChange={(e) => templateForm.setData('name', e.target.value)}
-                                placeholder="Contoh: Standar Tenant SIER v2"
+                                placeholder="Contoh: Format Standar Tenant SIER v2"
                                 required
                             />
                             {templateForm.errors.name && (
@@ -450,34 +587,53 @@ export default function Index({ templates, instansis, divisis, entityTypes, filt
                             )}
                         </div>
                         <div className="space-y-2">
-                            <Label htmlFor="tpl-desc">Deskripsi (Opsional)</Label>
+                            <Label htmlFor="tpl-desc">Keterangan / Deskripsi (Opsional)</Label>
                             <Input
                                 id="tpl-desc"
                                 value={templateForm.data.description}
                                 onChange={(e) => templateForm.setData('description', e.target.value)}
+                                placeholder="Ringkasan perubahan atau cakupan format template"
                             />
                         </div>
                         <div className="space-y-2">
-                            <Label>Kawasan / Instansi (Opsional)</Label>
+                            <Label>Instansi (Opsional)</Label>
                             <SearchableSelect
                                 value={templateForm.data.instansi_id}
                                 onValueChange={(v) => templateForm.setData('instansi_id', v)}
-                                pinnedOptions={[{ value: 'none', label: 'Berlaku Global (Semua Kawasan / Instansi)' }]}
-                                options={instansis.map((ins) => ({
-                                    value: String(ins.id),
-                                    label: `${ins.code} — ${ins.name}`,
-                                }))}
-                                searchEndpoint="/lookups/instansis"
-                                placeholder="Pilih kawasan / instansi"
+                                pinnedOptions={[{ value: 'none', label: 'Berlaku Global (Semua Instansi)' }]}
+                                options={instansiOptions}
+                                placeholder="Pilih instansi..."
+                                searchPlaceholder="Cari instansi..."
                             />
                         </div>
                         <DialogFooter>
                             <Button type="button" variant="outline" onClick={() => setTemplateDialogOpen(false)}>
                                 Batal
                             </Button>
-                            <Button type="submit">Simpan</Button>
+                            <Button type="submit">{editingTemplate ? 'Simpan Perubahan' : 'Simpan'}</Button>
                         </DialogFooter>
                     </form>
+                </DialogContent>
+            </Dialog>
+
+            <Dialog open={Boolean(deletingTemplate)} onOpenChange={(open) => !open && setDeletingTemplate(null)}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Hapus Versi Template</DialogTitle>
+                        <DialogDescription>
+                            Yakin ingin menghapus template{' '}
+                            <span className="font-semibold">{deletingTemplate?.name}</span> (v
+                            {deletingTemplate?.version})? Semua definisi kolom pada versi ini akan ikut terhapus.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={() => setDeletingTemplate(null)}>
+                            Batal
+                        </Button>
+                        <Button type="button" variant="destructive" onClick={confirmDeleteTemplate}>
+                            Hapus Template
+                        </Button>
+                    </DialogFooter>
                 </DialogContent>
             </Dialog>
 
@@ -520,21 +676,20 @@ export default function Index({ templates, instansis, divisis, entityTypes, filt
                                 <SearchableSelect
                                     value={columnForm.data.data_type}
                                     onValueChange={(v) => columnForm.setData('data_type', v as ColumnDataType)}
-                                    options={DATA_TYPES.map((dt) => ({ value: dt, label: dt }))}
-                                    placeholder="Pilih tipe data"
+                                    options={DATA_TYPE_OPTIONS}
+                                    placeholder="Pilih tipe data..."
+                                    searchPlaceholder="Cari tipe data..."
                                 />
                             </div>
                             <div className="space-y-2">
-                                <Label>Relasi Entitas Induk</Label>
+                                <Label>Relasi Format Induk</Label>
                                 <SearchableSelect
                                     value={columnForm.data.relation_target}
                                     onValueChange={(v) => columnForm.setData('relation_target', v)}
                                     pinnedOptions={[{ value: 'none', label: 'Tidak ada relasi' }]}
-                                    options={availableEntities.map((et) => ({
-                                        value: et,
-                                        label: formatEntityLabel(et),
-                                    }))}
-                                    placeholder="Pilih relasi"
+                                    options={relationOptions}
+                                    placeholder="Pilih format induk..."
+                                    searchPlaceholder="Cari format..."
                                 />
                             </div>
                         </div>
@@ -558,12 +713,9 @@ export default function Index({ templates, instansis, divisis, entityTypes, filt
                                     value={columnForm.data.owner_divisi_id}
                                     onValueChange={(v) => columnForm.setData('owner_divisi_id', v)}
                                     pinnedOptions={[{ value: 'none', label: 'Umum' }]}
-                                    options={divisis.map((d) => ({
-                                        value: String(d.id),
-                                        label: `${d.code} — ${d.name}`,
-                                    }))}
-                                    searchEndpoint="/lookups/divisis"
-                                    placeholder="Pilih divisi pemilik"
+                                    options={divisiOptions}
+                                    placeholder="Pilih divisi..."
+                                    searchPlaceholder="Cari divisi..."
                                 />
                             </div>
                             <div className="space-y-2">

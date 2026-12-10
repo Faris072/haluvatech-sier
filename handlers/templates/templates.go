@@ -223,6 +223,84 @@ func ActivateTemplate(r *web.Request) *web.Response {
 	return web.Back()
 }
 
+func UpdateTemplate(r *web.Request) *web.Response {
+	tpl, err := model.FromRoute[models.DataDictionaryTemplate](r, "template")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[StoreTemplateForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	oldValues := map[string]any{
+		"entity_type": tpl.EntityType,
+		"name":        tpl.Name,
+		"description": tpl.Description,
+		"instansi_id": tpl.InstansiID,
+	}
+
+	tpl.EntityType = normalizeKey(form.EntityType)
+	tpl.Name = strings.TrimSpace(form.Name)
+	tpl.Description = form.Description
+	tpl.InstansiID = form.InstansiID
+	if err := model.Save(r, &tpl); err != nil {
+		return web.Fail(err)
+	}
+
+	_ = actions.RecordAudit(r, models.CurrentUser(r), "dictionary_template.updated", "data_dictionary_template", &tpl.ID, oldValues, map[string]any{
+		"entity_type": tpl.EntityType,
+		"name":        tpl.Name,
+		"description": tpl.Description,
+		"instansi_id": tpl.InstansiID,
+	}, nil)
+
+	inertia.Flash(r, "toast", "Template Format berhasil diperbarui.")
+
+	return web.Back()
+}
+
+func DestroyTemplate(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, policies.ManageDictionary()); err != nil {
+		return web.Fail(err)
+	}
+
+	tpl, err := model.FromRoute[models.DataDictionaryTemplate](r, "template")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if tpl.IsActive {
+		return web.Invalid("template", "Template Format yang sedang aktif tidak dapat dihapus.")
+	}
+
+	usedByBatch, err := model.Query[models.ImportBatch]().WhereEq("template_id", tpl.ID).Exists(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if usedByBatch {
+		return web.Invalid("template", "Template Format tidak dapat dihapus karena sudah digunakan pada batch pengajuan.")
+	}
+
+	oldValues := map[string]any{
+		"entity_type": tpl.EntityType,
+		"version":     tpl.Version,
+		"name":        tpl.Name,
+		"instansi_id": tpl.InstansiID,
+	}
+
+	if err := model.Delete(r, &tpl); err != nil {
+		return web.Fail(err)
+	}
+
+	_ = actions.RecordAudit(r, models.CurrentUser(r), "dictionary_template.deleted", "data_dictionary_template", &tpl.ID, oldValues, nil, nil)
+
+	inertia.Flash(r, "toast", "Template Format berhasil dihapus.")
+
+	return web.Back()
+}
+
 func StoreColumn(r *web.Request) *web.Response {
 	tpl, err := model.FromRoute[models.DataDictionaryTemplate](r, "template")
 	if err != nil {

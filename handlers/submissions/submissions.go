@@ -1,8 +1,11 @@
 package submissions
 
 import (
+	"bytes"
 	"context"
+	"encoding/csv"
 	"fmt"
+	"io"
 	"maps"
 	"math"
 	"net/http"
@@ -53,11 +56,12 @@ func (f *ImportCSVForm) Rules() validation.Rules {
 }
 
 type StoreStandardForm struct {
-	EntityType  string         `json:"entity_type"`
-	PeriodMonth string         `json:"period_month"`
-	InstansiID  *int64         `json:"instansi_id"`
-	DivisiID    *int64         `json:"divisi_id"`
-	Data        map[string]any `json:"data"`
+	EntityType  string           `json:"entity_type"`
+	PeriodMonth string           `json:"period_month"`
+	InstansiID  *int64           `json:"instansi_id"`
+	DivisiID    *int64           `json:"divisi_id"`
+	Data        map[string]any   `json:"data"`
+	Rows        []map[string]any `json:"rows"`
 }
 
 func (StoreStandardForm) Authorize(r *web.Request) error {
@@ -70,7 +74,6 @@ func (f *StoreStandardForm) Rules() validation.Rules {
 		rule.Field(&f.PeriodMonth, rule.Required, rule.Regex(periodMonthPattern)),
 		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
 		rule.Field(&f.DivisiID, model.Exists[models.Divisi]()),
-		rule.Field(&f.Data, rule.Required),
 	)
 }
 
@@ -114,6 +117,14 @@ func (f *UpdateRowForm) Rules() validation.Rules {
 }
 
 func Index(r *web.Request) *web.Response {
+	return renderIndex(r, "upload")
+}
+
+func Status(r *web.Request) *web.Response {
+	return renderIndex(r, "status")
+}
+
+func renderIndex(r *web.Request, view string) *web.Response {
 	if err := auth.Authorize(r, policies.SubmitData()); err != nil {
 		return web.Fail(err)
 	}
@@ -148,6 +159,56 @@ func Index(r *web.Request) *web.Response {
 		"batches":     batches,
 		"templates":   templates,
 		"entityTypes": buildEntityTypeOptions(templates),
+		"view":        view,
+	})
+}
+
+func DownloadTemplate(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, policies.SubmitData()); err != nil {
+		return web.Fail(err)
+	}
+
+	tpl, err := model.FromRoute[models.DataDictionaryTemplate](r, "template")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	cols, err := loadTemplateColumns(r, tpl.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	headers := make([]string, len(cols))
+	for i, c := range cols {
+		headers[i] = c.ColumnKey
+	}
+
+	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	if format == "csv" {
+		var buf bytes.Buffer
+		buf.Write([]byte{0xEF, 0xBB, 0xBF})
+		w := csv.NewWriter(&buf)
+		if err := w.Write(headers); err != nil {
+			return web.Fail(err)
+		}
+		w.Flush()
+		if err := w.Error(); err != nil {
+			return web.Fail(err)
+		}
+		payload := buf.Bytes()
+		return web.StreamDownload(fmt.Sprintf("template-%s.csv", tpl.EntityType), func(out io.Writer) error {
+			_, err := out.Write(payload)
+			return err
+		})
+	}
+
+	payload, err := actions.WriteTemplateXLSX(tpl.EntityType, headers)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.StreamDownload(fmt.Sprintf("template-%s.xlsx", tpl.EntityType), func(out io.Writer) error {
+		_, err := out.Write(payload)
+		return err
 	})
 }
 
@@ -165,7 +226,7 @@ func ImportCSV(r *web.Request) *web.Response {
 
 	tmpl, cols, err := findActiveTemplate(r, form.EntityType, instansiID)
 	if err != nil {
-		return web.Invalid("entity_type", "Template aktif untuk entitas ini belum tersedia.")
+		return web.Invalid("entity_type", "Template Format aktif untuk pilihan ini belum tersedia.")
 	}
 
 	file, err := form.File.Open()
@@ -252,9 +313,17 @@ func StoreForm(r *web.Request) *web.Response {
 		return web.Invalid("divisi_id", err.Error())
 	}
 
+	rowInputs := form.Rows
+	if len(rowInputs) == 0 && len(form.Data) > 0 {
+		rowInputs = []map[string]any{form.Data}
+	}
+	if len(rowInputs) == 0 {
+		return web.Invalid("rows", "Minimal satu baris data harus diisi.")
+	}
+
 	tmpl, cols, err := findActiveTemplate(r, form.EntityType, instansiID)
 	if err != nil {
-		return web.Invalid("entity_type", "Template aktif untuk entitas ini belum tersedia.")
+		return web.Invalid("entity_type", "Template Format aktif untuk pilihan ini belum tersedia.")
 	}
 
 	colMapping := make(map[string]string, len(cols))
@@ -280,15 +349,20 @@ func StoreForm(r *web.Request) *web.Response {
 			return err
 		}
 
-		row := models.SubmissionRow{
-			BatchID:              batch.ID,
-			RowNumber:            1,
-			RawData:              db.NewJSON(maps.Clone(form.Data)),
-			OperationType:        "new",
-			ValidationStatus:     models.RowValid,
-			ReconciliationStatus: models.ReconcilePending,
+		for idx, rawRow := range rowInputs {
+			row := models.SubmissionRow{
+				BatchID:              batch.ID,
+				RowNumber:            idx + 1,
+				RawData:              db.NewJSON(maps.Clone(rawRow)),
+				OperationType:        "new",
+				ValidationStatus:     models.RowValid,
+				ReconciliationStatus: models.ReconcilePending,
+			}
+			if err := model.Create(ctx, &row); err != nil {
+				return err
+			}
 		}
-		return model.Create(ctx, &row)
+		return nil
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -682,12 +756,6 @@ func buildEntityTypeOptions(templates []models.DataDictionaryTemplate) []EntityT
 			Value: t.EntityType,
 			Label: label,
 		})
-	}
-
-	if len(options) == 0 {
-		for _, val := range []string{models.EntityTenant, models.EntityAset, models.EntityLokasi, models.EntityUtilitas} {
-			options = append(options, EntityTypeOption{Value: val, Label: knownLabels[val]})
-		}
 	}
 
 	return options

@@ -144,6 +144,13 @@ export interface ValidationRules {
     max?: number | null;
 }
 
+export interface DictionaryCategory {
+    id?: number;
+    column_key: string;
+    display_label: string;
+    in_active_template?: boolean;
+}
+
 export interface DataDictionaryColumn {
     id: number;
     template_id: number;

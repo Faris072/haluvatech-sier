@@ -1,5 +1,5 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { Eye, FileSpreadsheet, FileText, Upload } from 'lucide-react';
+import { Copy, Download, Eye, FileSpreadsheet, FileText, Info, Plus, Trash2, Upload } from 'lucide-react';
 import { type DragEvent, type FormEvent, useMemo, useRef, useState } from 'react';
 
 import { Pagination } from '@/components/Pagination';
@@ -23,7 +23,6 @@ import { cn } from '@/lib/utils';
 import {
     type BatchStatus,
     type DataDictionaryTemplate,
-    type EntityType,
     type EntityTypeOption,
     formatEntityTypeLabel,
     type ImportBatch,
@@ -34,14 +33,8 @@ interface SubmissionsIndexProps {
     batches: Paginator<ImportBatch>;
     templates: DataDictionaryTemplate[];
     entityTypes?: EntityTypeOption[];
+    view?: 'upload' | 'status' | string;
 }
-
-const DEFAULT_ENTITY_TYPES: EntityTypeOption[] = [
-    { value: 'tenant', label: 'Tenant' },
-    { value: 'aset', label: 'Aset' },
-    { value: 'lokasi', label: 'Lokasi' },
-    { value: 'utilitas', label: 'Utilitas' },
-];
 
 const BATCH_STATUS_MAP: Record<
     BatchStatus,
@@ -59,39 +52,74 @@ function currentMonth(): string {
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
-export default function Index({ batches, templates, entityTypes }: SubmissionsIndexProps) {
-    const entityOptions = entityTypes && entityTypes.length > 0 ? entityTypes : DEFAULT_ENTITY_TYPES;
-    const defaultEntity = entityOptions[0]?.value ?? 'tenant';
+export default function Index({ batches, templates, entityTypes, view }: SubmissionsIndexProps) {
+    const isStatusView = view === 'status';
+    const activeTemplates = useMemo(() => {
+        const active = templates.filter((t) => t.is_active);
+        return active.length > 0 ? active : templates;
+    }, [templates]);
+
+    const templateOptions = useMemo(
+        () =>
+            activeTemplates.map((t) => ({
+                value: String(t.id),
+                label: `${t.name} (${formatEntityTypeLabel(t.entity_type, entityTypes)} • v${t.version})`,
+            })),
+        [activeTemplates, entityTypes],
+    );
+
+    const defaultTemplate = activeTemplates[0];
 
     const fileInputRef = useRef<HTMLInputElement | null>(null);
     const [dragActive, setDragActive] = useState(false);
     const [formOpen, setFormOpen] = useState(false);
 
+    const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
+        defaultTemplate ? String(defaultTemplate.id) : '',
+    );
+
+    const selectedTemplate = useMemo(
+        () => activeTemplates.find((t) => String(t.id) === selectedTemplateId) ?? defaultTemplate,
+        [activeTemplates, selectedTemplateId, defaultTemplate],
+    );
+
     const importForm = useForm<{
-        entity_type: EntityType;
+        template_id: string;
+        entity_type: string;
         period_month: string;
         file: File | null;
     }>({
-        entity_type: defaultEntity,
+        template_id: defaultTemplate ? String(defaultTemplate.id) : '',
+        entity_type: defaultTemplate?.entity_type ?? '',
         period_month: currentMonth(),
         file: null,
     });
 
-    const [formEntity, setFormEntity] = useState<EntityType>(defaultEntity);
+    const [formTemplateId, setFormTemplateId] = useState<string>(defaultTemplate ? String(defaultTemplate.id) : '');
     const [formPeriod, setFormPeriod] = useState(currentMonth());
-    const [formValues, setFormValues] = useState<Record<string, string>>({});
+    const [formRows, setFormRows] = useState<Record<string, string>[]>([{}]);
     const [formSubmitting, setFormSubmitting] = useState(false);
 
-    const activeTemplate = useMemo(
-        () =>
-            templates.find((t) => t.entity_type === formEntity && t.is_active) ??
-            templates.find((t) => t.entity_type === formEntity),
-        [templates, formEntity],
+    const formTemplate = useMemo(
+        () => activeTemplates.find((t) => String(t.id) === formTemplateId) ?? defaultTemplate,
+        [activeTemplates, formTemplateId, defaultTemplate],
     );
+
+    const formColumns = formTemplate?.columns ?? [];
+
+    const handleUploadTemplateChange = (tplId: string) => {
+        setSelectedTemplateId(tplId);
+        const tpl = activeTemplates.find((t) => String(t.id) === tplId);
+        importForm.setData((prev) => ({
+            ...prev,
+            template_id: tplId,
+            entity_type: tpl?.entity_type ?? prev.entity_type,
+        }));
+    };
 
     const submitImport = (e: FormEvent) => {
         e.preventDefault();
-        if (!importForm.data.file) return;
+        if (!importForm.data.file || !selectedTemplate) return;
         importForm.post('/submissions/import', {
             forceFormData: true,
             preserveScroll: true,
@@ -113,249 +141,338 @@ export default function Index({ batches, templates, entityTypes }: SubmissionsIn
         }
     };
 
+    const openStandardForm = () => {
+        setFormTemplateId(selectedTemplate ? String(selectedTemplate.id) : defaultTemplate ? String(defaultTemplate.id) : '');
+        setFormRows([{}]);
+        setFormOpen(true);
+    };
+
+    const updateCell = (rowIndex: number, columnKey: string, value: string) => {
+        setFormRows((prev) =>
+            prev.map((row, idx) => (idx === rowIndex ? { ...row, [columnKey]: value } : row)),
+        );
+    };
+
+    const addRow = () => {
+        setFormRows((prev) => [...prev, {}]);
+    };
+
+    const duplicateRow = (rowIndex: number) => {
+        setFormRows((prev) => {
+            const target = { ...(prev[rowIndex] ?? {}) };
+            const next = [...prev];
+            next.splice(rowIndex + 1, 0, target);
+            return next;
+        });
+    };
+
+    const removeRow = (rowIndex: number) => {
+        setFormRows((prev) => (prev.length <= 1 ? prev : prev.filter((_, idx) => idx !== rowIndex)));
+    };
+
     const submitStandardForm = (e: FormEvent) => {
         e.preventDefault();
+        if (!formTemplate) return;
         setFormSubmitting(true);
         router.post(
-            '/submissions/form',
+            '/submissions/manual',
             {
-                entity_type: formEntity,
+                template_id: formTemplate.id,
+                entity_type: formTemplate.entity_type,
                 period_month: formPeriod,
-                data: formValues,
+                rows: formRows,
             },
             {
                 preserveScroll: true,
                 onSuccess: () => {
                     setFormOpen(false);
-                    setFormValues({});
+                    setFormRows([{}]);
                 },
                 onFinish: () => setFormSubmitting(false),
             },
         );
     };
 
+    const pageTitle = isStatusView ? 'Status Pengajuan Laporan' : 'Upload Laporan Baru';
+
     return (
-        <AppLayout title="Pengajuan Laporan">
-            <Head title="Pengajuan Laporan" />
+        <AppLayout title={pageTitle}>
+            <Head title={pageTitle} />
 
-            <Card id="upload">
-                <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                        <CardTitle>Upload Laporan Baru (CSV / XLSX)</CardTitle>
-                        <CardDescription>
-                            Pilih kategori data dan periode, lalu seret atau pilih file untuk dipetakan dan divalidasi.
-                        </CardDescription>
-                    </div>
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                            setFormValues({});
-                            setFormOpen(true);
-                        }}
-                    >
-                        <FileText className="size-4" />
-                        Input Form Standar
-                    </Button>
-                </CardHeader>
-
-                <CardContent>
-                    <form onSubmit={submitImport} className="space-y-4">
-                        <div className="grid gap-4 sm:grid-cols-2">
-                            <div className="space-y-1.5">
-                                <Label>Entitas</Label>
-                                <SearchableSelect
-                                    value={importForm.data.entity_type}
-                                    onValueChange={(v) => importForm.setData('entity_type', v as EntityType)}
-                                    options={entityOptions}
-                                    placeholder="Pilih entitas"
-                                />
-                                {importForm.errors.entity_type && (
-                                    <p className="text-xs text-destructive">{importForm.errors.entity_type}</p>
-                                )}
-                            </div>
-
-                            <div className="space-y-1.5">
-                                <Label htmlFor="import-period">Periode Bulan (YYYY-MM)</Label>
-                                <Input
-                                    id="import-period"
-                                    type="month"
-                                    value={importForm.data.period_month}
-                                    onChange={(e) => importForm.setData('period_month', e.target.value)}
-                                    required
-                                />
-                                {importForm.errors.period_month && (
-                                    <p className="text-xs text-destructive">{importForm.errors.period_month}</p>
-                                )}
-                            </div>
+            {!isStatusView ? (
+                <Card id="upload">
+                    <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                            <CardTitle>Upload Laporan Baru (CSV / XLSX)</CardTitle>
+                            <CardDescription>
+                                Pilih Template Format Standar dan periode pelaporan, unduh template bila perlu, lalu
+                                unggah file atau isi langsung lewat Form Standar.
+                            </CardDescription>
                         </div>
+                        <Button variant="outline" size="sm" onClick={openStandardForm} disabled={!defaultTemplate}>
+                            <FileText className="size-4" />
+                            Input Form Standar
+                        </Button>
+                    </CardHeader>
 
-                        <div
-                            role="button"
-                            tabIndex={0}
-                            onClick={() => fileInputRef.current?.click()}
-                            onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
+                    <CardContent>
+                        <form onSubmit={submitImport} className="space-y-4">
+                            <div className="grid gap-4 sm:grid-cols-2">
+                                <div className="space-y-1.5">
+                                    <Label>Template Format Standar</Label>
+                                    <SearchableSelect
+                                        value={selectedTemplate ? String(selectedTemplate.id) : ''}
+                                        onValueChange={handleUploadTemplateChange}
+                                        options={templateOptions}
+                                        placeholder="Pilih template format standar..."
+                                    />
+                                    {importForm.errors.entity_type && (
+                                        <p className="text-xs text-destructive">{importForm.errors.entity_type}</p>
+                                    )}
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="import-period">Periode Bulan (YYYY-MM)</Label>
+                                    <Input
+                                        id="import-period"
+                                        type="month"
+                                        value={importForm.data.period_month}
+                                        onChange={(e) => importForm.setData('period_month', e.target.value)}
+                                        required
+                                    />
+                                    {importForm.errors.period_month && (
+                                        <p className="text-xs text-destructive">{importForm.errors.period_month}</p>
+                                    )}
+                                </div>
+                            </div>
+
+                            {selectedTemplate && (
+                                <div className="flex flex-col gap-3 rounded-lg border bg-muted/30 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+                                    <div className="flex items-start gap-2.5 text-xs">
+                                        <Info className="mt-0.5 size-4 shrink-0 text-primary" />
+                                        <div className="space-y-0.5">
+                                            <p className="font-medium text-foreground">
+                                                Keterangan Template: {selectedTemplate.name}
+                                            </p>
+                                            <p className="text-muted-foreground">
+                                                {selectedTemplate.description ||
+                                                    `Template standar untuk ${formatEntityTypeLabel(selectedTemplate.entity_type, entityTypes)} (${selectedTemplate.columns?.length ?? 0} kolom).`}
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                                        <Button variant="outline" size="sm" asChild>
+                                            <a
+                                                href={`/submissions/templates/${selectedTemplate.id}/download?format=xlsx`}
+                                            >
+                                                <Download className="size-3.5" />
+                                                Download .XLSX
+                                            </a>
+                                        </Button>
+                                        <Button variant="outline" size="sm" asChild>
+                                            <a
+                                                href={`/submissions/templates/${selectedTemplate.id}/download?format=csv`}
+                                            >
+                                                <Download className="size-3.5" />
+                                                Download .CSV
+                                            </a>
+                                        </Button>
+                                    </div>
+                                </div>
+                            )}
+
+                            <div
+                                role="button"
+                                tabIndex={0}
+                                onClick={() => fileInputRef.current?.click()}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        fileInputRef.current?.click();
+                                    }
+                                }}
+                                onDragOver={(e) => {
                                     e.preventDefault();
-                                    fileInputRef.current?.click();
-                                }
-                            }}
-                            onDragOver={(e) => {
-                                e.preventDefault();
-                                setDragActive(true);
-                            }}
-                            onDragLeave={() => setDragActive(false)}
-                            onDrop={handleDrop}
-                            className={cn(
-                                'flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-6 py-8 text-center transition-colors',
-                                dragActive
-                                    ? 'border-primary bg-primary/5'
-                                    : 'border-muted-foreground/25 hover:border-primary/60 hover:bg-muted/30',
-                            )}
-                        >
-                            <div className="flex size-11 items-center justify-center rounded-full bg-primary/10 text-primary">
-                                <Upload className="size-5" />
+                                    setDragActive(true);
+                                }}
+                                onDragLeave={() => setDragActive(false)}
+                                onDrop={handleDrop}
+                                className={cn(
+                                    'flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-6 py-8 text-center transition-colors',
+                                    dragActive
+                                        ? 'border-primary bg-primary/5'
+                                        : 'border-muted-foreground/25 hover:border-primary/60 hover:bg-muted/30',
+                                )}
+                            >
+                                <div className="flex size-11 items-center justify-center rounded-full bg-primary/10 text-primary">
+                                    <Upload className="size-5" />
+                                </div>
+                                {importForm.data.file ? (
+                                    <div className="space-y-0.5">
+                                        <p className="text-sm font-medium text-foreground">
+                                            {importForm.data.file.name}
+                                        </p>
+                                        <p className="text-xs text-muted-foreground">
+                                            {(importForm.data.file.size / 1024).toFixed(1)} KB • Klik untuk mengganti file
+                                        </p>
+                                    </div>
+                                ) : (
+                                    <div className="space-y-0.5">
+                                        <p className="text-sm font-medium text-foreground">
+                                            Seret & lepas file CSV atau XLSX di sini, atau klik untuk memilih
+                                        </p>
+                                        <p className="text-xs text-muted-foreground">
+                                            Mendukung .csv (koma / titik koma) dan .xlsx
+                                        </p>
+                                    </div>
+                                )}
+                                <input
+                                    ref={fileInputRef}
+                                    id="import-file"
+                                    type="file"
+                                    accept=".csv,.xlsx"
+                                    className="hidden"
+                                    onChange={(e) => importForm.setData('file', e.target.files?.[0] ?? null)}
+                                />
                             </div>
-                            {importForm.data.file ? (
-                                <div className="space-y-0.5">
-                                    <p className="text-sm font-medium text-foreground">{importForm.data.file.name}</p>
-                                    <p className="text-xs text-muted-foreground">
-                                        {(importForm.data.file.size / 1024).toFixed(1)} KB • Klik untuk mengganti file
-                                    </p>
-                                </div>
-                            ) : (
-                                <div className="space-y-0.5">
-                                    <p className="text-sm font-medium text-foreground">
-                                        Seret & lepas file CSV atau XLSX di sini, atau klik untuk memilih
-                                    </p>
-                                    <p className="text-xs text-muted-foreground">
-                                        Mendukung .csv (koma / titik koma) dan .xlsx
-                                    </p>
-                                </div>
+                            {importForm.errors.file && (
+                                <p className="text-xs text-destructive">{importForm.errors.file}</p>
                             )}
-                            <input
-                                ref={fileInputRef}
-                                id="import-file"
-                                type="file"
-                                accept=".csv,.xlsx"
-                                className="hidden"
-                                onChange={(e) => importForm.setData('file', e.target.files?.[0] ?? null)}
-                            />
-                        </div>
-                        {importForm.errors.file && <p className="text-xs text-destructive">{importForm.errors.file}</p>}
 
-                        <div className="flex justify-end">
-                            <Button type="submit" disabled={importForm.processing || !importForm.data.file}>
+                            <div className="flex justify-end">
+                                <Button
+                                    type="submit"
+                                    disabled={importForm.processing || !importForm.data.file || !selectedTemplate}
+                                >
+                                    <Upload className="size-4" />
+                                    {importForm.processing ? 'Mengunggah...' : 'Unggah & Periksa'}
+                                </Button>
+                            </div>
+                        </form>
+                    </CardContent>
+                </Card>
+            ) : (
+                <Card>
+                    <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                            <CardTitle>Status Pengajuan Laporan</CardTitle>
+                            <CardDescription>
+                                Pantau status validasi, rekonsiliasi, dan publikasi setiap laporan yang telah diunggah.
+                            </CardDescription>
+                        </div>
+                        <Button size="sm" asChild>
+                            <Link href="/submissions">
                                 <Upload className="size-4" />
-                                {importForm.processing ? 'Mengunggah...' : 'Unggah & Periksa'}
-                            </Button>
-                        </div>
-                    </form>
-                </CardContent>
-            </Card>
+                                Upload Baru
+                            </Link>
+                        </Button>
+                    </CardHeader>
 
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-base">Status Pengajuan Laporan</CardTitle>
-                </CardHeader>
-
-                <CardContent>
-                    <Table>
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead>Periode</TableHead>
-                                <TableHead>Entitas</TableHead>
-                                <TableHead>Sumber / Berkas</TableHead>
-                                <TableHead>Ringkasan Baris</TableHead>
-                                <TableHead>Status</TableHead>
-                                <TableHead className="text-right whitespace-nowrap">Aksi</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {batches.data.length === 0 ? (
+                    <CardContent>
+                        <Table>
+                            <TableHeader>
                                 <TableRow>
-                                    <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
-                                        Belum ada pengajuan laporan. Unggah file CSV / XLSX di atas untuk memulai.
-                                    </TableCell>
+                                    <TableHead>Periode</TableHead>
+                                    <TableHead>Kategori / Template</TableHead>
+                                    <TableHead>Sumber / Berkas</TableHead>
+                                    <TableHead>Ringkasan Baris</TableHead>
+                                    <TableHead>Status</TableHead>
+                                    <TableHead className="text-right whitespace-nowrap">Aksi</TableHead>
                                 </TableRow>
-                            ) : (
-                                batches.data.map((batch) => {
-                                    const badge = BATCH_STATUS_MAP[batch.status] ?? {
-                                        label: batch.status,
-                                        variant: 'secondary' as const,
-                                    };
-                                    return (
-                                        <TableRow key={batch.id}>
-                                            <TableCell className="font-mono text-xs whitespace-nowrap">
-                                                {batch.period_month}
-                                            </TableCell>
-                                            <TableCell className="whitespace-nowrap">
-                                                <Badge variant="outline">
-                                                    {formatEntityTypeLabel(batch.entity_type, entityOptions)}
-                                                </Badge>
-                                            </TableCell>
-                                            <TableCell className="text-sm">
-                                                <div className="flex items-center gap-1.5 font-medium">
-                                                    <FileSpreadsheet className="size-3.5 shrink-0 text-muted-foreground" />
-                                                    <span className="truncate">
-                                                        {batch.file_name || 'Input Form Standar'}
-                                                    </span>
-                                                </div>
-                                                <div className="text-xs text-muted-foreground">
-                                                    {batch.divisi ? `${batch.divisi.code} — ${batch.divisi.name}` : '—'}
-                                                </div>
-                                            </TableCell>
-                                            <TableCell className="text-xs whitespace-nowrap">
-                                                <span className="font-medium">{batch.total_rows}</span> total •{' '}
-                                                <span className="text-emerald-700">{batch.valid_rows} valid</span> •{' '}
-                                                <span className="text-amber-700">{batch.flagged_rows} ditandai</span> •{' '}
-                                                <span className="text-primary">{batch.published_rows} terbit</span>
-                                            </TableCell>
-                                            <TableCell className="whitespace-nowrap">
-                                                <Badge variant={badge.variant}>{badge.label}</Badge>
-                                            </TableCell>
-                                            <TableCell className="text-right whitespace-nowrap">
-                                                <Button variant="ghost" size="sm" asChild>
-                                                    <Link href={`/submissions/${batch.id}`}>
-                                                        <Eye className="size-4" />
-                                                        Periksa
-                                                    </Link>
-                                                </Button>
-                                            </TableCell>
-                                        </TableRow>
-                                    );
-                                })
-                            )}
-                        </TableBody>
-                    </Table>
+                            </TableHeader>
+                            <TableBody>
+                                {batches.data.length === 0 ? (
+                                    <TableRow>
+                                        <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
+                                            Belum ada pengajuan laporan. Unggah file CSV / XLSX melalui menu Upload
+                                            Baru.
+                                        </TableCell>
+                                    </TableRow>
+                                ) : (
+                                    batches.data.map((batch) => {
+                                        const badge = BATCH_STATUS_MAP[batch.status] ?? {
+                                            label: batch.status,
+                                            variant: 'secondary' as const,
+                                        };
+                                        return (
+                                            <TableRow key={batch.id}>
+                                                <TableCell className="font-mono text-xs whitespace-nowrap">
+                                                    {batch.period_month}
+                                                </TableCell>
+                                                <TableCell className="whitespace-nowrap">
+                                                    <Badge variant="outline">
+                                                        {batch.template?.name ??
+                                                            formatEntityTypeLabel(batch.entity_type, entityTypes)}
+                                                    </Badge>
+                                                </TableCell>
+                                                <TableCell className="text-sm">
+                                                    <div className="flex items-center gap-1.5 font-medium">
+                                                        <FileSpreadsheet className="size-3.5 shrink-0 text-muted-foreground" />
+                                                        <span className="truncate">
+                                                            {batch.file_name || 'Input Form Standar'}
+                                                        </span>
+                                                    </div>
+                                                    <div className="text-xs text-muted-foreground">
+                                                        {batch.divisi
+                                                            ? `${batch.divisi.code} — ${batch.divisi.name}`
+                                                            : '—'}
+                                                    </div>
+                                                </TableCell>
+                                                <TableCell className="text-xs whitespace-nowrap">
+                                                    <span className="font-medium">{batch.total_rows}</span> total •{' '}
+                                                    <span className="text-emerald-700">{batch.valid_rows} valid</span> •{' '}
+                                                    <span className="text-amber-700">
+                                                        {batch.flagged_rows} ditandai
+                                                    </span>{' '}
+                                                    • <span className="text-primary">{batch.published_rows} terbit</span>
+                                                </TableCell>
+                                                <TableCell className="whitespace-nowrap">
+                                                    <Badge variant={badge.variant}>{badge.label}</Badge>
+                                                </TableCell>
+                                                <TableCell className="text-right whitespace-nowrap">
+                                                    <Button variant="ghost" size="sm" asChild>
+                                                        <Link href={`/submissions/${batch.id}`}>
+                                                            <Eye className="size-4" />
+                                                            Periksa
+                                                        </Link>
+                                                    </Button>
+                                                </TableCell>
+                                            </TableRow>
+                                        );
+                                    })
+                                )}
+                            </TableBody>
+                        </Table>
 
-                    <Pagination paginator={batches} />
-                </CardContent>
-            </Card>
+                        <Pagination paginator={batches} />
+                    </CardContent>
+                </Card>
+            )}
 
             <Dialog open={formOpen} onOpenChange={setFormOpen}>
-                <DialogContent className="sm:max-w-lg">
+                <DialogContent className="sm:max-w-5xl">
                     <DialogHeader>
-                        <DialogTitle>Input Form Standar</DialogTitle>
+                        <DialogTitle>Input Form Standar (Tabel Multi-Baris)</DialogTitle>
                         <DialogDescription>
-                            Masukkan satu baris data sesuai kolom aktif pada kamus data.
+                            Isi beberapa baris data sekaligus sesuai kolom Template Format Standar sebelum disimpan ke
+                            draf.
                         </DialogDescription>
                     </DialogHeader>
                     <form onSubmit={submitStandardForm} className="space-y-4">
                         <div className="grid gap-4 sm:grid-cols-2">
-                            <div className="space-y-2">
-                                <Label>Entitas</Label>
+                            <div className="space-y-1.5">
+                                <Label>Template Format Standar</Label>
                                 <SearchableSelect
-                                    value={formEntity}
+                                    value={formTemplate ? String(formTemplate.id) : ''}
                                     onValueChange={(v) => {
-                                        setFormEntity(v as EntityType);
-                                        setFormValues({});
+                                        setFormTemplateId(v);
+                                        setFormRows([{}]);
                                     }}
-                                    options={entityOptions}
-                                    placeholder="Pilih entitas"
+                                    options={templateOptions}
+                                    placeholder="Pilih template format standar..."
                                 />
                             </div>
-                            <div className="space-y-2">
+                            <div className="space-y-1.5">
                                 <Label htmlFor="form-period">Periode Bulan</Label>
                                 <Input
                                     id="form-period"
@@ -367,47 +484,110 @@ export default function Index({ batches, templates, entityTypes }: SubmissionsIn
                             </div>
                         </div>
 
-                        <div className="max-h-72 space-y-3 overflow-y-auto pr-1">
-                            {(activeTemplate?.columns ?? []).length === 0 ? (
-                                <p className="text-sm text-muted-foreground">
-                                    Template aktif untuk entitas ini belum memiliki kolom.
-                                </p>
-                            ) : (
-                                (activeTemplate?.columns ?? []).map((col) => (
-                                    <div key={col.id} className="space-y-1.5">
-                                        <Label htmlFor={`field-${col.column_key}`}>
-                                            {col.display_label}
-                                            {col.is_required && <span className="ml-1 text-destructive">*</span>}
-                                        </Label>
-                                        <Input
-                                            id={`field-${col.column_key}`}
-                                            type={
-                                                col.data_type === 'date'
-                                                    ? 'date'
-                                                    : col.data_type === 'number'
-                                                      ? 'number'
-                                                      : 'text'
-                                            }
-                                            value={formValues[col.column_key] ?? ''}
-                                            onChange={(e) =>
-                                                setFormValues((prev) => ({
-                                                    ...prev,
-                                                    [col.column_key]: e.target.value,
-                                                }))
-                                            }
-                                            required={col.is_required}
-                                        />
-                                    </div>
-                                ))
-                            )}
+                        {formTemplate?.description && (
+                            <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                                <span className="font-medium text-foreground">Keterangan: </span>
+                                {formTemplate.description}
+                            </div>
+                        )}
+
+                        <div className="flex items-center justify-between">
+                            <span className="text-xs text-muted-foreground">
+                                {formRows.length} baris siap disimpan
+                            </span>
+                            <Button type="button" variant="outline" size="sm" onClick={addRow}>
+                                <Plus className="size-3.5" />
+                                Tambah Baris
+                            </Button>
                         </div>
+
+                        {formColumns.length === 0 ? (
+                            <p className="py-6 text-center text-sm text-muted-foreground">
+                                Template aktif ini belum memiliki kolom.
+                            </p>
+                        ) : (
+                            <div className="max-h-80 overflow-auto rounded-md border">
+                                <Table>
+                                    <TableHeader>
+                                        <TableRow>
+                                            <TableHead className="w-12 text-center">#</TableHead>
+                                            {formColumns.map((col) => (
+                                                <TableHead key={col.id} className="min-w-40 whitespace-nowrap">
+                                                    {col.display_label}
+                                                    {col.is_required && <span className="ml-1 text-destructive">*</span>}
+                                                </TableHead>
+                                            ))}
+                                            <TableHead className="w-24 text-right whitespace-nowrap">Aksi</TableHead>
+                                        </TableRow>
+                                    </TableHeader>
+                                    <TableBody>
+                                        {formRows.map((row, rowIndex) => (
+                                            <TableRow key={rowIndex}>
+                                                <TableCell className="text-center font-mono text-xs text-muted-foreground">
+                                                    {rowIndex + 1}
+                                                </TableCell>
+                                                {formColumns.map((col) => (
+                                                    <TableCell key={col.id} className="p-1.5">
+                                                        <Input
+                                                            className="h-8 text-xs"
+                                                            type={
+                                                                col.data_type === 'date'
+                                                                    ? 'date'
+                                                                    : col.data_type === 'number'
+                                                                      ? 'number'
+                                                                      : 'text'
+                                                            }
+                                                            value={row[col.column_key] ?? ''}
+                                                            onChange={(e) =>
+                                                                updateCell(rowIndex, col.column_key, e.target.value)
+                                                            }
+                                                            required={col.is_required}
+                                                        />
+                                                    </TableCell>
+                                                ))}
+                                                <TableCell className="p-1.5 text-right whitespace-nowrap">
+                                                    <div className="flex justify-end gap-1">
+                                                        <Button
+                                                            type="button"
+                                                            variant="ghost"
+                                                            size="icon"
+                                                            className="size-7"
+                                                            onClick={() => duplicateRow(rowIndex)}
+                                                            title="Duplikat Baris"
+                                                            aria-label={`Duplikat baris ${rowIndex + 1}`}
+                                                        >
+                                                            <Copy className="size-3.5" />
+                                                        </Button>
+                                                        <Button
+                                                            type="button"
+                                                            variant="ghost"
+                                                            size="icon"
+                                                            className="size-7 text-destructive"
+                                                            disabled={formRows.length <= 1}
+                                                            onClick={() => removeRow(rowIndex)}
+                                                            title="Hapus Baris"
+                                                            aria-label={`Hapus baris ${rowIndex + 1}`}
+                                                        >
+                                                            <Trash2 className="size-3.5" />
+                                                        </Button>
+                                                    </div>
+                                                </TableCell>
+                                            </TableRow>
+                                        ))}
+                                    </TableBody>
+                                </Table>
+                            </div>
+                        )}
 
                         <DialogFooter>
                             <Button type="button" variant="outline" onClick={() => setFormOpen(false)}>
                                 Batal
                             </Button>
-                            <Button type="submit" disabled={formSubmitting}>
-                                {formSubmitting ? 'Menyimpan...' : 'Simpan Draf'}
+                            <Button
+                                type="submit"
+                                disabled={formSubmitting || !formTemplate || formColumns.length === 0}
+                            >
+                                {formSubmitting ? 'Menyimpan...' : 'Simpan Semua'}
                             </Button>
                         </DialogFooter>
                     </form>

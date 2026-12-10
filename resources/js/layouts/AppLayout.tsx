@@ -77,15 +77,15 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
     const topbarItems: NavItem[] = isPicDivisi
         ? [
               {
-                  label: 'Status Pengajuan Laporan',
+                  label: 'Upload Baru',
                   href: '/submissions',
-                  icon: FileSpreadsheet,
+                  icon: Upload,
                   visible: true,
               },
               {
-                  label: 'Upload Baru',
-                  href: '/submissions?upload=1',
-                  icon: Upload,
+                  label: 'Status Pengajuan Laporan',
+                  href: '/submissions/status',
+                  icon: FileSpreadsheet,
                   visible: true,
               },
               {
@@ -176,11 +176,11 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
     ];
 
     const isActive = (href: string) => {
-        if (href.includes('?')) {
-            return url === href;
+        if (href === '/submissions') {
+            return url === '/submissions' || url.startsWith('/submissions?');
         }
-        if (href === '/submissions' && url.startsWith('/submissions?upload=1')) {
-            return false;
+        if (href === '/submissions/status') {
+            return url.startsWith('/submissions/status');
         }
         return url === href || url.startsWith(`${href}/`) || url.startsWith(`${href}?`);
     };

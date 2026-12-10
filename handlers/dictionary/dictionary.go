@@ -17,6 +17,29 @@ import (
 	"app/policies"
 )
 
+type DictionaryCategoryOption struct {
+	ID             *int64 `json:"id,omitempty"`
+	ColumnKey      string `json:"column_key"`
+	DisplayLabel   string `json:"display_label"`
+	IsUsedByActive bool   `json:"is_used_by_active"`
+}
+
+type CategoryForm struct {
+	ColumnKey    string `json:"column_key"`
+	DisplayLabel string `json:"display_label"`
+}
+
+func (CategoryForm) Authorize(r *web.Request) error {
+	return auth.Authorize(r, policies.ManageDictionary())
+}
+
+func (f *CategoryForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.ColumnKey, rule.Required, rule.Max(64)),
+		rule.Field(&f.DisplayLabel, rule.Max(255)),
+	)
+}
+
 type DictionaryFilters struct {
 	EntityType string `json:"entity_type"`
 	Status     string `json:"status"`
@@ -102,12 +125,19 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	categories, activeColumnKeys, err := loadMergedCategories(r, suggestions)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	return inertia.Render("Dictionary/Index", inertia.Props{
-		"templates":   templates,
-		"suggestions": suggestions,
-		"instansis":   instansis,
-		"entityTypes": entityTypes,
-		"filters":     filters,
+		"templates":        templates,
+		"suggestions":      suggestions,
+		"instansis":        instansis,
+		"entityTypes":      entityTypes,
+		"categories":       categories,
+		"activeColumnKeys": activeColumnKeys,
+		"filters":          filters,
 	})
 }
 
@@ -277,6 +307,163 @@ func DestroySuggestion(r *web.Request) *web.Response {
 	inertia.Flash(r, "toast", "Saran pemetaan berhasil dihapus.")
 
 	return web.Back()
+}
+
+func StoreCategory(r *web.Request) *web.Response {
+	form, err := r.Validate[CategoryForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	colKey := normalizeKey(form.ColumnKey)
+	if colKey == "" {
+		return web.Invalid("column_key", "Kode kategori kolom wajib diisi.")
+	}
+
+	exists, err := model.Query[models.DictionaryCategory]().WhereEq("column_key", colKey).Exists(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if exists {
+		return web.Invalid("column_key", "Kode kategori kolom sudah ada.")
+	}
+
+	label := strings.TrimSpace(form.DisplayLabel)
+	if label == "" {
+		label = colKey
+	}
+
+	cat := models.DictionaryCategory{
+		ColumnKey:    colKey,
+		DisplayLabel: label,
+	}
+	if err := model.Create(r, &cat); err != nil {
+		return web.Fail(err)
+	}
+
+	_ = actions.RecordAudit(r, models.CurrentUser(r), "dictionary_category.created", "dictionary_category", &cat.ID, nil, map[string]any{
+		"column_key":    cat.ColumnKey,
+		"display_label": cat.DisplayLabel,
+	}, nil)
+
+	inertia.Flash(r, "toast", "Kategori kolom berhasil ditambahkan.")
+
+	return web.Back()
+}
+
+func DestroyCategory(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, policies.ManageDictionary()); err != nil {
+		return web.Fail(err)
+	}
+
+	cat, err := model.FromRoute[models.DictionaryCategory](r, "category")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	used, err := isColumnKeyUsedByActiveTemplate(r, cat.ColumnKey)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if used {
+		return web.Invalid("category", "Kategori tidak dapat dihapus karena masih digunakan oleh template aktif.")
+	}
+
+	oldValues := map[string]any{
+		"column_key":    cat.ColumnKey,
+		"display_label": cat.DisplayLabel,
+	}
+	if err := model.Delete(r, &cat); err != nil {
+		return web.Fail(err)
+	}
+
+	_ = actions.RecordAudit(r, models.CurrentUser(r), "dictionary_category.deleted", "dictionary_category", &cat.ID, oldValues, nil, nil)
+
+	inertia.Flash(r, "toast", "Kategori kolom berhasil dihapus.")
+
+	return web.Back()
+}
+
+func isColumnKeyUsedByActiveTemplate(r *web.Request, columnKey string) (bool, error) {
+	activeTemplates, err := model.Query[models.DataDictionaryTemplate]().WhereEq("is_active", true).Get(r)
+	if err != nil || len(activeTemplates) == 0 {
+		return false, err
+	}
+	ids := make([]int64, len(activeTemplates))
+	for i, t := range activeTemplates {
+		ids[i] = t.ID
+	}
+	return model.Query[models.DataDictionaryColumn]().
+		WhereIn("template_id", ids).
+		WhereEq("column_key", columnKey).
+		Exists(r)
+}
+
+func loadMergedCategories(r *web.Request, suggestions []models.SuggestionDictionary) ([]DictionaryCategoryOption, []string, error) {
+	activeTemplates, err := model.Query[models.DataDictionaryTemplate]().
+		WhereEq("is_active", true).
+		With("columns").
+		Get(r)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	activeColMap := make(map[string]string)
+	activeColumnKeys := make([]string, 0)
+	for _, tpl := range activeTemplates {
+		for _, col := range tpl.Columns {
+			if _, ok := activeColMap[col.ColumnKey]; !ok {
+				activeColMap[col.ColumnKey] = col.DisplayLabel
+				activeColumnKeys = append(activeColumnKeys, col.ColumnKey)
+			}
+		}
+	}
+	slices.Sort(activeColumnKeys)
+
+	dbCats, err := model.Query[models.DictionaryCategory]().OrderBy("column_key").Get(r)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	seen := make(map[string]bool)
+	out := make([]DictionaryCategoryOption, 0, len(dbCats)+len(activeColumnKeys))
+	for i := range dbCats {
+		c := dbCats[i]
+		seen[c.ColumnKey] = true
+		_, used := activeColMap[c.ColumnKey]
+		id := c.ID
+		out = append(out, DictionaryCategoryOption{
+			ID:             &id,
+			ColumnKey:      c.ColumnKey,
+			DisplayLabel:   c.DisplayLabel,
+			IsUsedByActive: used,
+		})
+	}
+	for _, key := range activeColumnKeys {
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, DictionaryCategoryOption{
+			ColumnKey:      key,
+			DisplayLabel:   activeColMap[key],
+			IsUsedByActive: true,
+		})
+	}
+	for _, s := range suggestions {
+		if s.TargetColumnKey == "" || seen[s.TargetColumnKey] {
+			continue
+		}
+		seen[s.TargetColumnKey] = true
+		_, used := activeColMap[s.TargetColumnKey]
+		out = append(out, DictionaryCategoryOption{
+			ColumnKey:      s.TargetColumnKey,
+			DisplayLabel:   s.TargetColumnKey,
+			IsUsedByActive: used,
+		})
+	}
+
+	return out, activeColumnKeys, nil
 }
 
 func collectRawTerms(rawTerms []string, sourceTerm string) []string {

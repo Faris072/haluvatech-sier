@@ -113,6 +113,38 @@ func WriteRecapXLSX(w io.Writer, metadata [][]string, tableHeaders []string, tab
 	return f.Write(w)
 }
 
+// WriteTemplateXLSX generates an XLSX template workbook containing the given headers on row 1.
+func WriteTemplateXLSX(sheetName string, headers []string) ([]byte, error) {
+	f := excelize.NewFile()
+	defer f.Close()
+
+	cleanSheet := strings.TrimSpace(sheetName)
+	if cleanSheet == "" {
+		cleanSheet = "Template"
+	}
+	if len(cleanSheet) > 31 {
+		cleanSheet = cleanSheet[:31]
+	}
+
+	if defaultSheet := f.GetSheetName(0); defaultSheet != "" && defaultSheet != cleanSheet {
+		if err := f.SetSheetName(defaultSheet, cleanSheet); err != nil {
+			return nil, err
+		}
+	}
+
+	if len(headers) > 0 {
+		if err := writeExcelRow(f, cleanSheet, 1, headers); err != nil {
+			return nil, err
+		}
+	}
+
+	buf, err := f.WriteToBuffer()
+	if err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 func writeExcelRow(f *excelize.File, sheet string, rowNum int, cols []string) error {
 	for colIdx, val := range cols {
 		cell, err := excelize.CoordinatesToCellName(colIdx+1, rowNum)

@@ -122,6 +122,18 @@ func (SuggestionDictionary) TableName() string {
 	return "suggestion_dictionary"
 }
 
+type DictionaryCategory struct {
+	ID           int64     `json:"id"`
+	ColumnKey    string    `json:"column_key"`
+	DisplayLabel string    `json:"display_label"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+func (DictionaryCategory) TableName() string {
+	return "dictionary_categories"
+}
+
 // EffectiveRawTerms returns all non-empty raw terms plus SourceTerm, deduplicated case-insensitively.
 func (s SuggestionDictionary) EffectiveRawTerms() []string {
 	seen := make(map[string]bool)
