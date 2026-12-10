@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { PasswordInput } from '@/components/ui/password-input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
@@ -357,9 +358,8 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                                 <Label htmlFor="user-password">
                                     {editing ? 'Password Baru (Opsional)' : 'Password'}
                                 </Label>
-                                <Input
+                                <PasswordInput
                                     id="user-password"
-                                    type="password"
                                     value={form.data.password}
                                     onChange={(e) => form.setData('password', e.target.value)}
                                     required={!editing}
