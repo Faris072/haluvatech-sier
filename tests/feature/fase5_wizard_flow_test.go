@@ -1,10 +1,12 @@
 package feature_test
 
 import (
+	"bytes"
 	"fmt"
 	"net/url"
 	"testing"
 
+	"github.com/xuri/excelize/v2"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/webtest"
@@ -162,4 +164,35 @@ func TestFase5AdminDivisionUploadsAndRolesRBAC(t *testing.T) {
 
 	client.ActingAs(&admin).Get("/division-uploads").AssertOK().AssertInertia("Admin/DivisionUploads")
 	client.ActingAs(&admin).Get("/roles").AssertOK().AssertInertia("Admin/Roles")
+}
+
+func TestFase5ParseXLSXSkipsBannerRows(t *testing.T) {
+	f := excelize.NewFile()
+	defer f.Close()
+
+	sheet := f.GetSheetName(0)
+	_ = f.SetCellValue(sheet, "A1", "LAPORAN DATA TENANT SIER")
+	_ = f.SetCellValue(sheet, "A2", "Periode: Desember 2026")
+	_ = f.SetCellValue(sheet, "A3", "kode_tenant")
+	_ = f.SetCellValue(sheet, "B3", "nama_tenant")
+	_ = f.SetCellValue(sheet, "C3", "luas_m2")
+	_ = f.SetCellValue(sheet, "A4", "TNT-BNR-1")
+	_ = f.SetCellValue(sheet, "B4", "PT Banner Skip")
+	_ = f.SetCellValue(sheet, "C4", "500")
+
+	buf, err := f.WriteToBuffer()
+	if err != nil {
+		t.Fatalf("write xlsx buffer: %v", err)
+	}
+
+	headers, rows, err := actions.ParseXLSX(bytes.NewReader(buf.Bytes()))
+	if err != nil {
+		t.Fatalf("ParseXLSX: %v", err)
+	}
+	if len(headers) != 3 || headers[0] != "kode_tenant" || headers[1] != "nama_tenant" || headers[2] != "luas_m2" {
+		t.Fatalf("expected 3 headers starting at row 3, got %v", headers)
+	}
+	if len(rows) != 1 || rows[0]["kode_tenant"] != "TNT-BNR-1" {
+		t.Fatalf("expected 1 parsed data row, got %v", rows)
+	}
 }

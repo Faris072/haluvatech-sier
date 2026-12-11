@@ -42,12 +42,13 @@ func ParseXLSX(r io.Reader) (headers []string, rows []map[string]string, err err
 		return nil, nil, errors.New("header XLSX tidak ditemukan")
 	}
 
-	headers = make([]string, len(records[0]))
-	for i, h := range records[0] {
+	headerIdx := findHeaderRowIndex(records)
+	headers = make([]string, len(records[headerIdx]))
+	for i, h := range records[headerIdx] {
 		headers[i] = strings.TrimSpace(h)
 	}
 
-	for _, rec := range records[1:] {
+	for _, rec := range records[headerIdx+1:] {
 		rowMap := make(map[string]string, len(headers))
 		nonEmpty := false
 		for i, h := range headers {
@@ -143,6 +144,38 @@ func WriteTemplateXLSX(sheetName string, headers []string) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+func findHeaderRowIndex(records [][]string) int {
+	limit := min(len(records), 6)
+	firstNonEmpty := -1
+	for i := 0; i < limit; i++ {
+		if countNonEmptyCells(records[i]) > 0 {
+			firstNonEmpty = i
+			break
+		}
+	}
+	if firstNonEmpty == -1 {
+		return 0
+	}
+	if countNonEmptyCells(records[firstNonEmpty]) <= 2 {
+		for i := firstNonEmpty + 1; i < limit; i++ {
+			if countNonEmptyCells(records[i]) >= 3 {
+				return i
+			}
+		}
+	}
+	return firstNonEmpty
+}
+
+func countNonEmptyCells(row []string) int {
+	n := 0
+	for _, cell := range row {
+		if strings.TrimSpace(cell) != "" {
+			n++
+		}
+	}
+	return n
 }
 
 func writeExcelRow(f *excelize.File, sheet string, rowNum int, cols []string) error {

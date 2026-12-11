@@ -163,7 +163,7 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
 
     const confirmColumnsAndNext = () => {
         setSavingMapping(true);
-        router.post(
+        router.put(
             `/submissions/${batch.id}/mapping`,
             { column_mapping: mapping },
             {
@@ -549,7 +549,15 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
                             ) : (
                                 visibleRows.map((row) => {
                                     const currentEdits = rowEdits[row.id] ?? {};
-                                    const keys = Object.keys(row.raw_data ?? {});
+                                    const rawKeys = Object.keys(row.raw_data ?? {});
+                                    const coveredTargets = new Set(rawKeys.map((k) => mapping[k] || k));
+                                    const missingRequiredKeys =
+                                        row.validation_status === 'flagged'
+                                            ? columns
+                                                  .filter((c) => c.is_required && !coveredTargets.has(c.column_key))
+                                                  .map((c) => c.column_key)
+                                            : [];
+                                    const keys = [...rawKeys, ...missingRequiredKeys];
                                     return (
                                         <div
                                             key={row.id}
@@ -629,43 +637,58 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
                                                                 </p>
                                                             </div>
 
-                                                            <div className="md:col-span-4">
-                                                                <div className="flex items-center gap-2 rounded-md border border-rose-200 bg-rose-50/70 px-2.5 py-1.5 font-mono text-xs text-rose-950 dark:border-rose-900/40 dark:bg-rose-950/20 dark:text-rose-200">
-                                                                    <Minus className="size-3 shrink-0 text-rose-600" />
-                                                                    <span className="truncate">
-                                                                        {originalVal || '—'}
-                                                                    </span>
-                                                                </div>
-                                                            </div>
+                                                            {hasSuggestionDiff ? (
+                                                                <>
+                                                                    <div className="md:col-span-4">
+                                                                        <div className="flex items-center gap-2 rounded-md border border-rose-200 bg-rose-50/70 px-2.5 py-1.5 font-mono text-xs text-rose-950 dark:border-rose-900/40 dark:bg-rose-950/20 dark:text-rose-200">
+                                                                            <Minus className="size-3 shrink-0 text-rose-600" />
+                                                                            <span className="truncate">
+                                                                                {originalVal || '—'}
+                                                                            </span>
+                                                                        </div>
+                                                                    </div>
 
-                                                            <div className="md:col-span-5">
-                                                                <div
-                                                                    className={cn(
-                                                                        'flex items-center gap-2 rounded-md border px-2 py-1',
-                                                                        hasSuggestionDiff || editedVal !== originalVal
-                                                                            ? 'border-emerald-200 bg-emerald-50/70 dark:border-emerald-900/40 dark:bg-emerald-950/20'
-                                                                            : 'border-border bg-background',
-                                                                    )}
-                                                                >
-                                                                    <Plus className="size-3 shrink-0 text-emerald-600" />
+                                                                    <div className="md:col-span-5">
+                                                                        <div className="flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50/70 px-2 py-1 dark:border-emerald-900/40 dark:bg-emerald-950/20">
+                                                                            <Plus className="size-3 shrink-0 text-emerald-600" />
+                                                                            <Input
+                                                                                disabled={!isDraft}
+                                                                                className="h-7 border-0 bg-transparent px-1 font-mono text-xs shadow-none focus-visible:ring-0"
+                                                                                value={editedVal}
+                                                                                onChange={(e) =>
+                                                                                    updateCellEdit(
+                                                                                        row.id,
+                                                                                        key,
+                                                                                        e.target.value,
+                                                                                    )
+                                                                                }
+                                                                            />
+                                                                            <Badge
+                                                                                variant="secondary"
+                                                                                className="shrink-0 text-[10px]"
+                                                                            >
+                                                                                Saran: {suggestedVal}
+                                                                            </Badge>
+                                                                        </div>
+                                                                    </div>
+                                                                </>
+                                                            ) : (
+                                                                <div className="md:col-span-9">
                                                                     <Input
                                                                         disabled={!isDraft}
-                                                                        className="h-7 border-0 bg-transparent px-1 font-mono text-xs shadow-none focus-visible:ring-0"
+                                                                        className="h-8 font-mono text-xs"
+                                                                        placeholder={
+                                                                            col?.is_required
+                                                                                ? `Isi ${col.display_label}...`
+                                                                                : undefined
+                                                                        }
                                                                         value={editedVal}
                                                                         onChange={(e) =>
                                                                             updateCellEdit(row.id, key, e.target.value)
                                                                         }
                                                                     />
-                                                                    {hasSuggestionDiff && (
-                                                                        <Badge
-                                                                            variant="secondary"
-                                                                            className="shrink-0 text-[10px]"
-                                                                        >
-                                                                            Saran: {suggestedVal}
-                                                                        </Badge>
-                                                                    )}
                                                                 </div>
-                                                            </div>
+                                                            )}
                                                         </div>
                                                     );
                                                 })}
