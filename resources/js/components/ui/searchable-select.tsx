@@ -1,5 +1,6 @@
 import { Check, ChevronDown, Loader2, Search } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -42,9 +43,11 @@ export function SearchableSelect({
     'aria-invalid': ariaInvalid,
 }: SearchableSelectProps) {
     const containerRef = useRef<HTMLDivElement | null>(null);
+    const dropdownRef = useRef<HTMLDivElement | null>(null);
     const inputRef = useRef<HTMLInputElement | null>(null);
 
     const [open, setOpen] = useState(false);
+    const [coords, setCoords] = useState<{ top?: number; bottom?: number; left: number; width: number } | null>(null);
     const [query, setQuery] = useState('');
     const [debouncedQuery, setDebouncedQuery] = useState('');
     const [fetchedOptions, setFetchedOptions] = useState<SearchableSelectOption[]>([]);
@@ -73,22 +76,47 @@ export function SearchableSelect({
         return () => window.clearTimeout(timer);
     }, [query, debounceMs]);
 
-    // Focus search input when opened, reset query when closed
+    const updatePosition = useCallback(() => {
+        const el = containerRef.current;
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        const spaceBelow = window.innerHeight - rect.bottom;
+        const spaceAbove = rect.top;
+        const flip = spaceBelow < 260 && spaceAbove > spaceBelow;
+        setCoords({
+            top: flip ? undefined : rect.bottom + 4,
+            bottom: flip ? window.innerHeight - rect.top + 4 : undefined,
+            left: rect.left,
+            width: Math.max(rect.width, 192),
+        });
+    }, []);
+
+    // Focus search input & position dropdown when opened, reset query when closed
     useEffect(() => {
         if (open) {
+            updatePosition();
             window.setTimeout(() => inputRef.current?.focus(), 0);
-        } else {
-            setQuery('');
-            setDebouncedQuery('');
+            window.addEventListener('scroll', updatePosition, true);
+            window.addEventListener('resize', updatePosition);
+            return () => {
+                window.removeEventListener('scroll', updatePosition, true);
+                window.removeEventListener('resize', updatePosition);
+            };
         }
-    }, [open]);
+        setCoords(null);
+        setQuery('');
+        setDebouncedQuery('');
+    }, [open, updatePosition]);
 
     // Close on outside click or Escape
     useEffect(() => {
         if (!open) return;
 
         const handlePointerDown = (e: MouseEvent) => {
-            if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+            const target = e.target as Node;
+            const inContainer = Boolean(containerRef.current?.contains(target));
+            const inDropdown = Boolean(dropdownRef.current?.contains(target));
+            if (!inContainer && !inDropdown) {
                 setOpen(false);
             }
         };
@@ -213,54 +241,38 @@ export function SearchableSelect({
                 <ChevronDown className="ml-2 size-4 shrink-0 opacity-50" />
             </Button>
 
-            {open && (
-                <div className="bg-popover text-popover-foreground absolute z-50 mt-1 w-full min-w-[12rem] rounded-md border shadow-md">
-                    <div className="flex items-center border-b px-2.5 py-1.5">
-                        <Search className="mr-2 size-3.5 shrink-0 text-muted-foreground" />
-                        <Input
-                            ref={inputRef}
-                            value={query}
-                            onChange={(e) => setQuery(e.target.value)}
-                            placeholder={searchPlaceholder}
-                            className="h-7 border-0 bg-transparent p-0 text-xs shadow-none focus-visible:ring-0"
-                        />
-                        {loading && <Loader2 className="ml-2 size-3.5 shrink-0 animate-spin text-muted-foreground" />}
-                    </div>
+            {open &&
+                coords &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                    <div
+                        ref={dropdownRef}
+                        style={{
+                            top: coords.top,
+                            bottom: coords.bottom,
+                            left: coords.left,
+                            width: coords.width,
+                        }}
+                        className="bg-popover text-popover-foreground pointer-events-auto fixed z-[100] rounded-md border shadow-md"
+                    >
+                        <div className="flex items-center border-b px-2.5 py-1.5">
+                            <Search className="mr-2 size-3.5 shrink-0 text-muted-foreground" />
+                            <Input
+                                ref={inputRef}
+                                value={query}
+                                onChange={(e) => setQuery(e.target.value)}
+                                placeholder={searchPlaceholder}
+                                className="h-7 border-0 bg-transparent p-0 text-xs shadow-none focus-visible:ring-0"
+                            />
+                            {loading && <Loader2 className="ml-2 size-3.5 shrink-0 animate-spin text-muted-foreground" />}
+                        </div>
 
-                    <div className="max-h-60 overflow-y-auto p-1">
-                        {pinnedOptions.map((opt) => {
-                            const selected = value === opt.value;
-                            return (
-                                <Button
-                                    key={`pinned-${opt.value}`}
-                                    type="button"
-                                    variant="ghost"
-                                    onClick={() => handleSelect(opt.value)}
-                                    className={cn(
-                                        'h-auto w-full justify-start gap-2 rounded-sm px-2 py-1.5 text-left text-xs font-normal',
-                                        selected && 'bg-accent/60 font-medium',
-                                    )}
-                                >
-                                    <Check className={cn('size-3.5 shrink-0', selected ? 'opacity-100' : 'opacity-0')} />
-                                    <span className="truncate">{opt.label}</span>
-                                </Button>
-                            );
-                        })}
-
-                        {pinnedOptions.length > 0 && visibleOptions.length > 0 && (
-                            <div className="bg-border my-1 h-px" />
-                        )}
-
-                        {visibleOptions.length === 0 ? (
-                            <div className="px-2 py-4 text-center text-xs text-muted-foreground">
-                                {loading ? 'Memuat...' : 'Tidak ada hasil ditemukan.'}
-                            </div>
-                        ) : (
-                            visibleOptions.map((opt) => {
+                        <div className="max-h-60 overflow-y-auto p-1">
+                            {pinnedOptions.map((opt) => {
                                 const selected = value === opt.value;
                                 return (
                                     <Button
-                                        key={opt.value}
+                                        key={`pinned-${opt.value}`}
                                         type="button"
                                         variant="ghost"
                                         onClick={() => handleSelect(opt.value)}
@@ -269,17 +281,46 @@ export function SearchableSelect({
                                             selected && 'bg-accent/60 font-medium',
                                         )}
                                     >
-                                        <Check
-                                            className={cn('size-3.5 shrink-0', selected ? 'opacity-100' : 'opacity-0')}
-                                        />
+                                        <Check className={cn('size-3.5 shrink-0', selected ? 'opacity-100' : 'opacity-0')} />
                                         <span className="truncate">{opt.label}</span>
                                     </Button>
                                 );
-                            })
-                        )}
-                    </div>
-                </div>
-            )}
+                            })}
+
+                            {pinnedOptions.length > 0 && visibleOptions.length > 0 && (
+                                <div className="bg-border my-1 h-px" />
+                            )}
+
+                            {visibleOptions.length === 0 ? (
+                                <div className="px-2 py-4 text-center text-xs text-muted-foreground">
+                                    {loading ? 'Memuat...' : 'Tidak ada hasil ditemukan.'}
+                                </div>
+                            ) : (
+                                visibleOptions.map((opt) => {
+                                    const selected = value === opt.value;
+                                    return (
+                                        <Button
+                                            key={opt.value}
+                                            type="button"
+                                            variant="ghost"
+                                            onClick={() => handleSelect(opt.value)}
+                                            className={cn(
+                                                'h-auto w-full justify-start gap-2 rounded-sm px-2 py-1.5 text-left text-xs font-normal',
+                                                selected && 'bg-accent/60 font-medium',
+                                            )}
+                                        >
+                                            <Check
+                                                className={cn('size-3.5 shrink-0', selected ? 'opacity-100' : 'opacity-0')}
+                                            />
+                                            <span className="truncate">{opt.label}</span>
+                                        </Button>
+                                    );
+                                })
+                            )}
+                        </div>
+                    </div>,
+                    document.body,
+                )}
         </div>
     );
 }
