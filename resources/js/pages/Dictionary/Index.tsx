@@ -350,7 +350,7 @@ export default function Index({
                             template secara case-insensitive.
                         </CardDescription>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
                         <Button
                             size="sm"
                             variant="outline"
@@ -369,65 +369,48 @@ export default function Index({
                         </Button>
                     </div>
                 </CardHeader>
-                <CardContent className="space-y-3">
+                <CardContent>
                     <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                            variant={columnFilter === 'all' ? 'default' : 'outline'}
-                            size="sm"
-                            onClick={() => applyFilters('all', statusFilter)}
-                        >
-                            Semua Kolom
-                        </Button>
-                        {mergedCategories.map((cat) => (
-                            <Button
-                                key={cat.column_key}
-                                variant={columnFilter === cat.column_key ? 'default' : 'outline'}
-                                size="sm"
-                                onClick={() => applyFilters(cat.column_key, statusFilter)}
-                            >
-                                {cat.display_label}
-                            </Button>
-                        ))}
-                    </div>
+                        <SearchableSelect
+                            value={columnFilter}
+                            onValueChange={(val) => applyFilters(val, statusFilter, scopeFilter)}
+                            pinnedOptions={[{ value: 'all', label: 'Semua Kolom Template' }]}
+                            options={categoryOptions}
+                            placeholder="Semua Kolom Template"
+                            searchPlaceholder="Cari kolom..."
+                            className="w-60"
+                        />
 
-                    <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                            variant={statusFilter === 'all' ? 'secondary' : 'ghost'}
-                            size="sm"
-                            onClick={() => applyFilters(columnFilter, 'all')}
-                        >
-                            Semua Status
-                        </Button>
-                        {STATUS_OPTIONS.map((opt) => (
-                            <Button
-                                key={opt.value}
-                                variant={statusFilter === opt.value ? 'secondary' : 'ghost'}
-                                size="sm"
-                                onClick={() => applyFilters(columnFilter, opt.value)}
-                            >
-                                {opt.label}
-                            </Button>
-                        ))}
-                    </div>
+                        <SearchableSelect
+                            value={statusFilter}
+                            onValueChange={(val) => applyFilters(columnFilter, val, scopeFilter)}
+                            pinnedOptions={[{ value: 'all', label: 'Semua Status' }]}
+                            options={STATUS_SELECT_OPTIONS}
+                            placeholder="Semua Status"
+                            searchPlaceholder="Cari status..."
+                            className="w-48"
+                        />
 
-                    <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                            variant={scopeFilter === 'all' ? 'secondary' : 'ghost'}
-                            size="sm"
-                            onClick={() => applyFilters(columnFilter, statusFilter, 'all')}
-                        >
-                            Semua Cakupan
-                        </Button>
-                        {SCOPE_OPTIONS.map((opt) => (
+                        <SearchableSelect
+                            value={scopeFilter}
+                            onValueChange={(val) => applyFilters(columnFilter, statusFilter, val)}
+                            pinnedOptions={[{ value: 'all', label: 'Semua Cakupan' }]}
+                            options={SCOPE_OPTIONS}
+                            placeholder="Semua Cakupan"
+                            searchPlaceholder="Cari cakupan..."
+                            className="w-44"
+                        />
+
+                        {(columnFilter !== 'all' || statusFilter !== 'all' || scopeFilter !== 'all') && (
                             <Button
-                                key={opt.value}
-                                variant={scopeFilter === opt.value ? 'secondary' : 'ghost'}
+                                type="button"
+                                variant="ghost"
                                 size="sm"
-                                onClick={() => applyFilters(columnFilter, statusFilter, opt.value)}
+                                onClick={() => applyFilters('all', 'all', 'all')}
                             >
-                                {opt.label}
+                                Reset Filter
                             </Button>
-                        ))}
+                        )}
                     </div>
                 </CardContent>
             </Card>

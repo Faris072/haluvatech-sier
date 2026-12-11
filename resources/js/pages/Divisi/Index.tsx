@@ -126,7 +126,7 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
                             Kelola unit divisi di bawah masing-masing kawasan atau instansi.
                         </CardDescription>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
                         <SearchableSelect
                             value={instansiFilter}
                             onValueChange={(value) => {

@@ -102,7 +102,7 @@ export default function Index({ records, entityTypes, filters }: MasterDataIndex
                         </div>
                     </div>
 
-                    <form onSubmit={handleSearch} className="flex items-center gap-2">
+                    <form onSubmit={handleSearch} className="flex shrink-0 items-center gap-2">
                         <div className="relative">
                             <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
                             <Input

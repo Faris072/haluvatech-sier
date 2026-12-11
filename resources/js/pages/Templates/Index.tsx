@@ -297,32 +297,61 @@ export default function Index({ templates, instansis, divisis, entityTypes, filt
                             aktivasi versi template per instansi.
                         </CardDescription>
                     </div>
-                    <Button size="sm" onClick={openCreateTemplate}>
+                    <Button size="sm" className="shrink-0" onClick={openCreateTemplate}>
                         <Plus className="size-4" />
                         Buat Versi Template
                     </Button>
                 </CardHeader>
                 {availableFormats.length > 0 && (
                     <CardContent>
-                        <div className="flex flex-wrap items-center gap-2">
-                            <Button
-                                variant={formatFilter === 'all' ? 'default' : 'outline'}
-                                size="sm"
-                                onClick={() => handleFormatFilterChange('all')}
-                            >
-                                Semua Format
-                            </Button>
-                            {availableFormats.map((code) => (
+                        {availableFormats.length > 5 ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                                <SearchableSelect
+                                    value={formatFilter}
+                                    onValueChange={handleFormatFilterChange}
+                                    pinnedOptions={[{ value: 'all', label: 'Semua Format' }]}
+                                    options={availableFormats.map((code) => ({
+                                        value: code,
+                                        label: formatFormatLabel(code),
+                                    }))}
+                                    placeholder="Semua Format"
+                                    searchPlaceholder="Cari format..."
+                                    className="w-60"
+                                />
+                                {formatFilter !== 'all' && (
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => handleFormatFilterChange('all')}
+                                    >
+                                        Reset Filter
+                                    </Button>
+                                )}
+                            </div>
+                        ) : (
+                            <div className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border bg-muted/30 p-1">
                                 <Button
-                                    key={code}
-                                    variant={formatFilter === code ? 'default' : 'outline'}
+                                    variant={formatFilter === 'all' ? 'default' : 'ghost'}
                                     size="sm"
-                                    onClick={() => handleFormatFilterChange(code)}
+                                    className="h-7 px-3 text-xs"
+                                    onClick={() => handleFormatFilterChange('all')}
                                 >
-                                    {formatFormatLabel(code)}
+                                    Semua Format
                                 </Button>
-                            ))}
-                        </div>
+                                {availableFormats.map((code) => (
+                                    <Button
+                                        key={code}
+                                        variant={formatFilter === code ? 'default' : 'ghost'}
+                                        size="sm"
+                                        className="h-7 px-3 text-xs"
+                                        onClick={() => handleFormatFilterChange(code)}
+                                    >
+                                        {formatFormatLabel(code)}
+                                    </Button>
+                                ))}
+                            </div>
+                        )}
                     </CardContent>
                 )}
             </Card>

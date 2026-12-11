@@ -94,7 +94,7 @@ export default function DivisionUploads({
                             Pantau seluruh riwayat pengajuan dan unggahan data dari setiap divisi secara read-only.
                         </CardDescription>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
                         <SearchableSelect
                             value={instansiId}
                             onValueChange={(val) => {

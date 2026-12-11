@@ -92,7 +92,7 @@ export default function Index({ summary, instansis, filters }: RecapIndexProps) 
                         </CardDescription>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
                         <Input
                             type="month"
                             value={periodMonth}

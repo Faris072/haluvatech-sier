@@ -181,7 +181,7 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                             Kelola akun pengguna, peran RBAC, akses data sensitif, dan unit organisasi.
                         </CardDescription>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
                         <div className="flex items-center rounded-md border p-0.5">
                             <Button
                                 type="button"

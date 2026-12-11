@@ -103,7 +103,7 @@ export default function Index({ instansis, filters }: InstansiIndexProps) {
                             Kelola daftar kawasan industri, instansi, atau unit pengelola yang terdaftar.
                         </CardDescription>
                     </div>
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center">
                         <form onSubmit={handleSearch} className="flex items-center gap-2">
                             <div className="relative">
                                 <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />

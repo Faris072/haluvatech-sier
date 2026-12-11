@@ -229,10 +229,11 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                         </CardDescription>
                     </CardHeader>
                     <CardContent className="pt-0">
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex items-center gap-2 overflow-x-auto pb-1">
                             <Button
                                 size="sm"
                                 variant={batchFilter === 'all' ? 'default' : 'outline'}
+                                className="shrink-0"
                                 onClick={() => {
                                     setBatchFilter('all');
                                     applyFilters(statusFilter, 'all');
@@ -240,7 +241,7 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                             >
                                 Semua Laporan ({batches.length})
                             </Button>
-                            {batches.map((b) => (
+                            {batches.slice(0, 6).map((b) => (
                                 <Button
                                     key={b.id}
                                     size="sm"
@@ -250,7 +251,7 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                                         setBatchFilter(next);
                                         applyFilters(statusFilter, next);
                                     }}
-                                    className="h-auto py-1.5"
+                                    className="h-auto shrink-0 py-1.5 whitespace-nowrap"
                                 >
                                     <span className="font-mono">#{b.id}</span>
                                     <span className="mx-1">•</span>
@@ -274,7 +275,7 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                             Periksa duplikasi, anomali nilai, dan publikasikan baris yang telah disetujui ke Master Data.
                         </CardDescription>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
                         <SearchableSelect
                             value={statusFilter}
                             onValueChange={(val) => {
