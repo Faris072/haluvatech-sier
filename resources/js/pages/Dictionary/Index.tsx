@@ -723,13 +723,16 @@ export default function Index({
                                     {suggestionForm.data.raw_terms.map((term) => (
                                         <Badge key={term} variant="secondary" className="gap-1 font-mono text-xs">
                                             {term}
-                                            <button
+                                            <Button
                                                 type="button"
+                                                variant="ghost"
+                                                size="icon"
+                                                className="size-4 p-0 hover:bg-transparent"
                                                 onClick={() => removeRawTermChip(term)}
                                                 aria-label={`Hapus istilah ${term}`}
                                             >
                                                 <X className="size-3" />
-                                            </button>
+                                            </Button>
                                         </Badge>
                                     ))}
                                 </div>

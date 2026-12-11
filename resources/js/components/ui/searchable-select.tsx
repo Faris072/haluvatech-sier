@@ -231,18 +231,19 @@ export function SearchableSelect({
                         {pinnedOptions.map((opt) => {
                             const selected = value === opt.value;
                             return (
-                                <button
+                                <Button
                                     key={`pinned-${opt.value}`}
                                     type="button"
+                                    variant="ghost"
                                     onClick={() => handleSelect(opt.value)}
                                     className={cn(
-                                        'hover:bg-accent hover:text-accent-foreground flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs transition-colors',
+                                        'h-auto w-full justify-start gap-2 rounded-sm px-2 py-1.5 text-left text-xs font-normal',
                                         selected && 'bg-accent/60 font-medium',
                                     )}
                                 >
                                     <Check className={cn('size-3.5 shrink-0', selected ? 'opacity-100' : 'opacity-0')} />
                                     <span className="truncate">{opt.label}</span>
-                                </button>
+                                </Button>
                             );
                         })}
 
@@ -258,12 +259,13 @@ export function SearchableSelect({
                             visibleOptions.map((opt) => {
                                 const selected = value === opt.value;
                                 return (
-                                    <button
+                                    <Button
                                         key={opt.value}
                                         type="button"
+                                        variant="ghost"
                                         onClick={() => handleSelect(opt.value)}
                                         className={cn(
-                                            'hover:bg-accent hover:text-accent-foreground flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs transition-colors',
+                                            'h-auto w-full justify-start gap-2 rounded-sm px-2 py-1.5 text-left text-xs font-normal',
                                             selected && 'bg-accent/60 font-medium',
                                         )}
                                     >
@@ -271,7 +273,7 @@ export function SearchableSelect({
                                             className={cn('size-3.5 shrink-0', selected ? 'opacity-100' : 'opacity-0')}
                                         />
                                         <span className="truncate">{opt.label}</span>
-                                    </button>
+                                    </Button>
                                 );
                             })
                         )}

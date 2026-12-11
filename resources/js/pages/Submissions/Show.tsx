@@ -277,16 +277,17 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
                             const isActive = currentStep === item.step;
                             const isCompleted = currentStep > item.step || !isDraft;
                             return (
-                                <button
+                                <Button
                                     key={item.step}
                                     type="button"
+                                    variant="ghost"
                                     onClick={() => setCurrentStep(item.step)}
                                     className={cn(
-                                        'flex items-center gap-3 rounded-lg border p-3 text-left transition-colors',
+                                        'h-auto justify-start gap-3 rounded-lg border p-3 text-left font-normal',
                                         isActive
-                                            ? 'border-primary bg-primary/5'
+                                            ? 'border-primary bg-primary/5 hover:bg-primary/10'
                                             : isCompleted
-                                              ? 'border-emerald-200 bg-emerald-50/40 dark:border-emerald-900/50 dark:bg-emerald-950/10'
+                                              ? 'border-emerald-200 bg-emerald-50/40 hover:bg-emerald-50/70 dark:border-emerald-900/50 dark:bg-emerald-950/10'
                                               : 'hover:bg-muted/40',
                                     )}
                                 >
@@ -306,7 +307,7 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
                                         <p className="truncate text-xs font-semibold">{item.title}</p>
                                         <p className="truncate text-[11px] text-muted-foreground">{item.description}</p>
                                     </div>
-                                </button>
+                                </Button>
                             );
                         })}
                     </div>

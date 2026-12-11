@@ -30,6 +30,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Textarea } from '@/components/ui/textarea';
 import AppLayout from '@/layouts/AppLayout';
 import { cn } from '@/lib/utils';
 import {
@@ -501,7 +502,7 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
                                             </p>
                                         </div>
                                     )}
-                                    <input
+                                    <Input
                                         ref={fileInputRef}
                                         id="import-file"
                                         type="file"
@@ -570,7 +571,7 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
                                             </div>
                                         </div>
                                         <div>
-                                            <input
+                                            <Input
                                                 ref={hardfileInputRef}
                                                 id="hardfile-input"
                                                 type="file"
@@ -660,12 +661,12 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
                                             Muat Contoh Payload
                                         </Button>
                                     </div>
-                                    <textarea
+                                    <Textarea
                                         id="int-payload"
                                         rows={7}
                                         value={payloadJson}
                                         onChange={(e) => setPayloadJson(e.target.value)}
-                                        className="border-input bg-background focus-visible:ring-ring w-full rounded-md border p-3 font-mono text-xs focus-visible:ring-1 focus-visible:outline-none"
+                                        className="p-3 font-mono text-xs"
                                     />
                                     {payloadError && <p className="text-xs text-destructive">{payloadError}</p>}
                                 </div>
