@@ -1,5 +1,17 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { Copy, Download, Eye, FileSpreadsheet, FileText, Info, Plus, Trash2, Upload } from 'lucide-react';
+import {
+    Copy,
+    Download,
+    Eye,
+    FileSpreadsheet,
+    FileText,
+    Info,
+    Plug,
+    Plus,
+    ScanText,
+    Trash2,
+    Upload,
+} from 'lucide-react';
 import { type DragEvent, type FormEvent, useMemo, useRef, useState } from 'react';
 
 import { Pagination } from '@/components/Pagination';
@@ -33,8 +45,10 @@ interface SubmissionsIndexProps {
     batches: Paginator<ImportBatch>;
     templates: DataDictionaryTemplate[];
     entityTypes?: EntityTypeOption[];
-    view?: 'upload' | 'status' | string;
+    view?: string;
 }
+
+type SourceTab = 'softfile' | 'hardfile' | 'integration';
 
 const BATCH_STATUS_MAP: Record<
     BatchStatus,
@@ -47,9 +61,38 @@ const BATCH_STATUS_MAP: Record<
     rejected: { label: 'Ditolak', variant: 'destructive' },
 };
 
+const SOURCE_TYPE_LABELS: Record<ImportBatch['source_type'], string> = {
+    csv: 'Softfile CSV',
+    xlsx: 'Softfile XLSX',
+    form: 'Form Standar',
+    hardfile: 'Hardfile OCR',
+    integration: 'Integrasi Divisi',
+};
+
 function currentMonth(): string {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function buildSamplePayload(template?: DataDictionaryTemplate): string {
+    if (!template || !template.columns?.length) {
+        return JSON.stringify([{ kode: 'DATA-001', nama: 'Contoh Data Divisi' }], null, 2);
+    }
+    const sampleRow: Record<string, string> = {};
+    for (const col of template.columns) {
+        if (col.data_type === 'number') {
+            sampleRow[col.column_key] = '100';
+        } else if (col.data_type === 'date') {
+            sampleRow[col.column_key] = '2026-12-01';
+        } else if (col.data_type === 'boolean') {
+            sampleRow[col.column_key] = 'true';
+        } else if (col.validation_rules?.enum_values?.length) {
+            sampleRow[col.column_key] = col.validation_rules.enum_values[0];
+        } else {
+            sampleRow[col.column_key] = `Contoh ${col.display_label}`;
+        }
+    }
+    return JSON.stringify([sampleRow], null, 2);
 }
 
 export default function Index({ batches, templates, entityTypes, view }: SubmissionsIndexProps) {
@@ -70,7 +113,10 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
 
     const defaultTemplate = activeTemplates[0];
 
+    const [sourceTab, setSourceTab] = useState<SourceTab>('softfile');
+
     const fileInputRef = useRef<HTMLInputElement | null>(null);
+    const hardfileInputRef = useRef<HTMLInputElement | null>(null);
     const [dragActive, setDragActive] = useState(false);
     const [formOpen, setFormOpen] = useState(false);
 
@@ -83,6 +129,7 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
         [activeTemplates, selectedTemplateId, defaultTemplate],
     );
 
+    // Tab 1: Softfile CSV / XLSX
     const importForm = useForm<{
         template_id: string;
         entity_type: string;
@@ -95,6 +142,35 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
         file: null,
     });
 
+    // Tab 2: Hardfile OCR
+    const hardfileForm = useForm<{
+        template_id: string;
+        entity_type: string;
+        period_month: string;
+        file: File | null;
+    }>({
+        template_id: defaultTemplate ? String(defaultTemplate.id) : '',
+        entity_type: defaultTemplate?.entity_type ?? '',
+        period_month: currentMonth(),
+        file: null,
+    });
+
+    // Tab 3: Integrasi Aplikasi Divisi
+    const [integrationTemplateId, setIntegrationTemplateId] = useState<string>(
+        defaultTemplate ? String(defaultTemplate.id) : '',
+    );
+    const [integrationPeriod, setIntegrationPeriod] = useState(currentMonth());
+    const [sourceApp, setSourceApp] = useState('SIM-DIVISI');
+    const [payloadJson, setPayloadJson] = useState(() => buildSamplePayload(defaultTemplate));
+    const [payloadError, setPayloadError] = useState<string | null>(null);
+    const [integrating, setIntegrating] = useState(false);
+
+    const integrationTemplate = useMemo(
+        () => activeTemplates.find((t) => String(t.id) === integrationTemplateId) ?? defaultTemplate,
+        [activeTemplates, integrationTemplateId, defaultTemplate],
+    );
+
+    // Standard Form Dialog
     const [formTemplateId, setFormTemplateId] = useState<string>(defaultTemplate ? String(defaultTemplate.id) : '');
     const [formPeriod, setFormPeriod] = useState(currentMonth());
     const [formRows, setFormRows] = useState<Record<string, string>[]>([{}]);
@@ -117,6 +193,22 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
         }));
     };
 
+    const handleHardfileTemplateChange = (tplId: string) => {
+        const tpl = activeTemplates.find((t) => String(t.id) === tplId);
+        hardfileForm.setData((prev) => ({
+            ...prev,
+            template_id: tplId,
+            entity_type: tpl?.entity_type ?? prev.entity_type,
+        }));
+    };
+
+    const handleIntegrationTemplateChange = (tplId: string) => {
+        setIntegrationTemplateId(tplId);
+        const tpl = activeTemplates.find((t) => String(t.id) === tplId);
+        setPayloadJson(buildSamplePayload(tpl));
+        setPayloadError(null);
+    };
+
     const submitImport = (e: FormEvent) => {
         e.preventDefault();
         if (!importForm.data.file || !selectedTemplate) return;
@@ -132,6 +224,55 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
         });
     };
 
+    const submitHardfile = (e: FormEvent) => {
+        e.preventDefault();
+        if (!hardfileForm.data.file || !hardfileForm.data.template_id) return;
+        hardfileForm.post('/submissions/hardfile', {
+            forceFormData: true,
+            preserveScroll: true,
+            onSuccess: () => {
+                hardfileForm.reset('file');
+                if (hardfileInputRef.current) {
+                    hardfileInputRef.current.value = '';
+                }
+            },
+        });
+    };
+
+    const submitIntegration = (e: FormEvent) => {
+        e.preventDefault();
+        if (!integrationTemplate) return;
+
+        let parsedRows: unknown;
+        try {
+            parsedRows = JSON.parse(payloadJson);
+            if (!Array.isArray(parsedRows) || parsedRows.length === 0) {
+                setPayloadError('Payload JSON harus berupa array berisi minimal 1 baris objek.');
+                return;
+            }
+        } catch {
+            setPayloadError('Format JSON tidak valid. Periksa kembali sintaks payload.');
+            return;
+        }
+
+        setPayloadError(null);
+        setIntegrating(true);
+        router.post(
+            '/submissions/integrate',
+            {
+                template_id: integrationTemplate.id,
+                entity_type: integrationTemplate.entity_type,
+                period_month: integrationPeriod,
+                source_app: sourceApp.trim() || 'SIM-DIVISI',
+                rows: parsedRows as Record<string, string>[],
+            },
+            {
+                preserveScroll: true,
+                onFinish: () => setIntegrating(false),
+            },
+        );
+    };
+
     const handleDrop = (e: DragEvent<HTMLDivElement>) => {
         e.preventDefault();
         setDragActive(false);
@@ -142,15 +283,15 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
     };
 
     const openStandardForm = () => {
-        setFormTemplateId(selectedTemplate ? String(selectedTemplate.id) : defaultTemplate ? String(defaultTemplate.id) : '');
+        setFormTemplateId(
+            selectedTemplate ? String(selectedTemplate.id) : defaultTemplate ? String(defaultTemplate.id) : '',
+        );
         setFormRows([{}]);
         setFormOpen(true);
     };
 
     const updateCell = (rowIndex: number, columnKey: string, value: string) => {
-        setFormRows((prev) =>
-            prev.map((row, idx) => (idx === rowIndex ? { ...row, [columnKey]: value } : row)),
-        );
+        setFormRows((prev) => prev.map((row, idx) => (idx === rowIndex ? { ...row, [columnKey]: value } : row)));
     };
 
     const addRow = () => {
@@ -159,7 +300,7 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
 
     const duplicateRow = (rowIndex: number) => {
         setFormRows((prev) => {
-            const target = { ...(prev[rowIndex] ?? {}) };
+            const target = { ...prev[rowIndex] };
             const next = [...prev];
             next.splice(rowIndex + 1, 0, target);
             return next;
@@ -201,154 +342,342 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
 
             {!isStatusView ? (
                 <Card id="upload">
-                    <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div>
-                            <CardTitle>Upload Laporan Baru (CSV / XLSX)</CardTitle>
-                            <CardDescription>
-                                Pilih Template Format Standar dan periode pelaporan, unduh template bila perlu, lalu
-                                unggah file atau isi langsung lewat Form Standar.
-                            </CardDescription>
+                    <CardHeader className="space-y-4">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div>
+                                <CardTitle>Sumber Data Laporan (Step 1)</CardTitle>
+                                <CardDescription>
+                                    Pilih kanal sumber data divisi: Softfile Excel/CSV &amp; Form Standar, Hardfile
+                                    (Foto/PDF via OCR), atau Integrasi Aplikasi Divisi.
+                                </CardDescription>
+                            </div>
+                            <Button variant="outline" size="sm" onClick={openStandardForm} disabled={!defaultTemplate}>
+                                <FileText className="size-4" />
+                                Input Form Standar
+                            </Button>
                         </div>
-                        <Button variant="outline" size="sm" onClick={openStandardForm} disabled={!defaultTemplate}>
-                            <FileText className="size-4" />
-                            Input Form Standar
-                        </Button>
+
+                        <div className="flex flex-wrap gap-2 border-b pb-3">
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant={sourceTab === 'softfile' ? 'default' : 'outline'}
+                                onClick={() => setSourceTab('softfile')}
+                            >
+                                <FileSpreadsheet className="size-4" />
+                                Softfile (Excel / CSV) &amp; Form Standar
+                            </Button>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant={sourceTab === 'hardfile' ? 'default' : 'outline'}
+                                onClick={() => setSourceTab('hardfile')}
+                            >
+                                <ScanText className="size-4" />
+                                Hardfile (Kertas / Foto / PDF → OCR)
+                            </Button>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant={sourceTab === 'integration' ? 'default' : 'outline'}
+                                onClick={() => setSourceTab('integration')}
+                            >
+                                <Plug className="size-4" />
+                                Integrasi Aplikasi Divisi
+                            </Button>
+                        </div>
                     </CardHeader>
 
                     <CardContent>
-                        <form onSubmit={submitImport} className="space-y-4">
-                            <div className="grid gap-4 sm:grid-cols-2">
-                                <div className="space-y-1.5">
-                                    <Label>Template Format Standar</Label>
-                                    <SearchableSelect
-                                        value={selectedTemplate ? String(selectedTemplate.id) : ''}
-                                        onValueChange={handleUploadTemplateChange}
-                                        options={templateOptions}
-                                        placeholder="Pilih template format standar..."
-                                    />
-                                    {importForm.errors.entity_type && (
-                                        <p className="text-xs text-destructive">{importForm.errors.entity_type}</p>
-                                    )}
+                        {sourceTab === 'softfile' && (
+                            <form onSubmit={submitImport} className="space-y-4">
+                                <div className="grid gap-4 sm:grid-cols-2">
+                                    <div className="space-y-1.5">
+                                        <Label>Template Format Standar</Label>
+                                        <SearchableSelect
+                                            value={selectedTemplate ? String(selectedTemplate.id) : ''}
+                                            onValueChange={handleUploadTemplateChange}
+                                            options={templateOptions}
+                                            placeholder="Pilih template format standar..."
+                                        />
+                                        {importForm.errors.entity_type && (
+                                            <p className="text-xs text-destructive">{importForm.errors.entity_type}</p>
+                                        )}
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="import-period">Periode Bulan (YYYY-MM)</Label>
+                                        <Input
+                                            id="import-period"
+                                            type="month"
+                                            value={importForm.data.period_month}
+                                            onChange={(e) => importForm.setData('period_month', e.target.value)}
+                                            required
+                                        />
+                                        {importForm.errors.period_month && (
+                                            <p className="text-xs text-destructive">{importForm.errors.period_month}</p>
+                                        )}
+                                    </div>
                                 </div>
 
-                                <div className="space-y-1.5">
-                                    <Label htmlFor="import-period">Periode Bulan (YYYY-MM)</Label>
-                                    <Input
-                                        id="import-period"
-                                        type="month"
-                                        value={importForm.data.period_month}
-                                        onChange={(e) => importForm.setData('period_month', e.target.value)}
-                                        required
-                                    />
-                                    {importForm.errors.period_month && (
-                                        <p className="text-xs text-destructive">{importForm.errors.period_month}</p>
-                                    )}
-                                </div>
-                            </div>
-
-                            {selectedTemplate && (
-                                <div className="flex flex-col gap-3 rounded-lg border bg-muted/30 p-3.5 sm:flex-row sm:items-center sm:justify-between">
-                                    <div className="flex items-start gap-2.5 text-xs">
-                                        <Info className="mt-0.5 size-4 shrink-0 text-primary" />
-                                        <div className="space-y-0.5">
-                                            <p className="font-medium text-foreground">
-                                                Keterangan Template: {selectedTemplate.name}
-                                            </p>
-                                            <p className="text-muted-foreground">
-                                                {selectedTemplate.description ||
-                                                    `Template standar untuk ${formatEntityTypeLabel(selectedTemplate.entity_type, entityTypes)} (${selectedTemplate.columns?.length ?? 0} kolom).`}
-                                            </p>
+                                {selectedTemplate && (
+                                    <div className="flex flex-col gap-3 rounded-lg border bg-muted/30 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+                                        <div className="flex items-start gap-2.5 text-xs">
+                                            <Info className="mt-0.5 size-4 shrink-0 text-primary" />
+                                            <div className="space-y-0.5">
+                                                <p className="font-medium text-foreground">
+                                                    Keterangan Template: {selectedTemplate.name}
+                                                </p>
+                                                <p className="text-muted-foreground">
+                                                    {selectedTemplate.description ||
+                                                        `Template standar untuk ${formatEntityTypeLabel(selectedTemplate.entity_type, entityTypes)} (${selectedTemplate.columns?.length ?? 0} kolom).`}
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                                            <Button variant="outline" size="sm" asChild>
+                                                <a
+                                                    href={`/submissions/templates/${selectedTemplate.id}/download?format=xlsx`}
+                                                >
+                                                    <Download className="size-3.5" />
+                                                    Download .XLSX
+                                                </a>
+                                            </Button>
+                                            <Button variant="outline" size="sm" asChild>
+                                                <a
+                                                    href={`/submissions/templates/${selectedTemplate.id}/download?format=csv`}
+                                                >
+                                                    <Download className="size-3.5" />
+                                                    Download .CSV
+                                                </a>
+                                            </Button>
                                         </div>
                                     </div>
-                                    <div className="flex shrink-0 flex-wrap items-center gap-2">
-                                        <Button variant="outline" size="sm" asChild>
-                                            <a
-                                                href={`/submissions/templates/${selectedTemplate.id}/download?format=xlsx`}
-                                            >
-                                                <Download className="size-3.5" />
-                                                Download .XLSX
-                                            </a>
-                                        </Button>
-                                        <Button variant="outline" size="sm" asChild>
-                                            <a
-                                                href={`/submissions/templates/${selectedTemplate.id}/download?format=csv`}
-                                            >
-                                                <Download className="size-3.5" />
-                                                Download .CSV
-                                            </a>
-                                        </Button>
-                                    </div>
-                                </div>
-                            )}
+                                )}
 
-                            <div
-                                role="button"
-                                tabIndex={0}
-                                onClick={() => fileInputRef.current?.click()}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Enter' || e.key === ' ') {
+                                <div
+                                    role="button"
+                                    tabIndex={0}
+                                    onClick={() => fileInputRef.current?.click()}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                            e.preventDefault();
+                                            fileInputRef.current?.click();
+                                        }
+                                    }}
+                                    onDragOver={(e) => {
                                         e.preventDefault();
-                                        fileInputRef.current?.click();
-                                    }
-                                }}
-                                onDragOver={(e) => {
-                                    e.preventDefault();
-                                    setDragActive(true);
-                                }}
-                                onDragLeave={() => setDragActive(false)}
-                                onDrop={handleDrop}
-                                className={cn(
-                                    'flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-6 py-8 text-center transition-colors',
-                                    dragActive
-                                        ? 'border-primary bg-primary/5'
-                                        : 'border-muted-foreground/25 hover:border-primary/60 hover:bg-muted/30',
-                                )}
-                            >
-                                <div className="flex size-11 items-center justify-center rounded-full bg-primary/10 text-primary">
-                                    <Upload className="size-5" />
-                                </div>
-                                {importForm.data.file ? (
-                                    <div className="space-y-0.5">
-                                        <p className="text-sm font-medium text-foreground">
-                                            {importForm.data.file.name}
-                                        </p>
-                                        <p className="text-xs text-muted-foreground">
-                                            {(importForm.data.file.size / 1024).toFixed(1)} KB • Klik untuk mengganti file
-                                        </p>
-                                    </div>
-                                ) : (
-                                    <div className="space-y-0.5">
-                                        <p className="text-sm font-medium text-foreground">
-                                            Seret & lepas file CSV atau XLSX di sini, atau klik untuk memilih
-                                        </p>
-                                        <p className="text-xs text-muted-foreground">
-                                            Mendukung .csv (koma / titik koma) dan .xlsx
-                                        </p>
-                                    </div>
-                                )}
-                                <input
-                                    ref={fileInputRef}
-                                    id="import-file"
-                                    type="file"
-                                    accept=".csv,.xlsx"
-                                    className="hidden"
-                                    onChange={(e) => importForm.setData('file', e.target.files?.[0] ?? null)}
-                                />
-                            </div>
-                            {importForm.errors.file && (
-                                <p className="text-xs text-destructive">{importForm.errors.file}</p>
-                            )}
-
-                            <div className="flex justify-end">
-                                <Button
-                                    type="submit"
-                                    disabled={importForm.processing || !importForm.data.file || !selectedTemplate}
+                                        setDragActive(true);
+                                    }}
+                                    onDragLeave={() => setDragActive(false)}
+                                    onDrop={handleDrop}
+                                    className={cn(
+                                        'flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-6 py-8 text-center transition-colors',
+                                        dragActive
+                                            ? 'border-primary bg-primary/5'
+                                            : 'border-muted-foreground/25 hover:border-primary/60 hover:bg-muted/30',
+                                    )}
                                 >
-                                    <Upload className="size-4" />
-                                    {importForm.processing ? 'Mengunggah...' : 'Unggah & Periksa'}
-                                </Button>
-                            </div>
-                        </form>
+                                    <div className="flex size-11 items-center justify-center rounded-full bg-primary/10 text-primary">
+                                        <Upload className="size-5" />
+                                    </div>
+                                    {importForm.data.file ? (
+                                        <div className="space-y-0.5">
+                                            <p className="text-sm font-medium text-foreground">
+                                                {importForm.data.file.name}
+                                            </p>
+                                            <p className="text-xs text-muted-foreground">
+                                                {(importForm.data.file.size / 1024).toFixed(1)} KB • Klik untuk
+                                                mengganti file
+                                            </p>
+                                        </div>
+                                    ) : (
+                                        <div className="space-y-0.5">
+                                            <p className="text-sm font-medium text-foreground">
+                                                Seret &amp; lepas file CSV atau XLSX di sini, atau klik untuk memilih
+                                            </p>
+                                            <p className="text-xs text-muted-foreground">
+                                                Mendukung .csv (koma / titik koma) dan .xlsx
+                                            </p>
+                                        </div>
+                                    )}
+                                    <input
+                                        ref={fileInputRef}
+                                        id="import-file"
+                                        type="file"
+                                        accept=".csv,.xlsx"
+                                        className="hidden"
+                                        onChange={(e) => importForm.setData('file', e.target.files?.[0] ?? null)}
+                                    />
+                                </div>
+                                {importForm.errors.file && (
+                                    <p className="text-xs text-destructive">{importForm.errors.file}</p>
+                                )}
+
+                                <div className="flex justify-end">
+                                    <Button
+                                        type="submit"
+                                        disabled={importForm.processing || !importForm.data.file || !selectedTemplate}
+                                    >
+                                        <Upload className="size-4" />
+                                        {importForm.processing ? 'Mengunggah...' : 'Unggah & Lanjut ke Wizard'}
+                                    </Button>
+                                </div>
+                            </form>
+                        )}
+
+                        {sourceTab === 'hardfile' && (
+                            <form onSubmit={submitHardfile} className="space-y-4">
+                                <div className="grid gap-4 sm:grid-cols-2">
+                                    <div className="space-y-1.5">
+                                        <Label>Template Format Standar</Label>
+                                        <SearchableSelect
+                                            value={hardfileForm.data.template_id}
+                                            onValueChange={handleHardfileTemplateChange}
+                                            options={templateOptions}
+                                            placeholder="Pilih template format standar..."
+                                        />
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="hardfile-period">Periode Bulan (YYYY-MM)</Label>
+                                        <Input
+                                            id="hardfile-period"
+                                            type="month"
+                                            value={hardfileForm.data.period_month}
+                                            onChange={(e) => hardfileForm.setData('period_month', e.target.value)}
+                                            required
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="hardfile-input">Berkas Scan / Foto / PDF Dokumen</Label>
+                                    <div className="flex flex-col gap-3 rounded-xl border border-dashed p-5 sm:flex-row sm:items-center sm:justify-between">
+                                        <div className="flex items-center gap-3">
+                                            <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                                                <ScanText className="size-5" />
+                                            </div>
+                                            <div>
+                                                <p className="text-sm font-medium">
+                                                    {hardfileForm.data.file
+                                                        ? hardfileForm.data.file.name
+                                                        : 'Pilih berkas hasil scan kertas, foto dokumen, atau PDF'}
+                                                </p>
+                                                <p className="text-xs text-muted-foreground">
+                                                    Format didukung: .jpg, .jpeg, .png, .pdf — diekstrak otomatis via
+                                                    OCR ke wizard review.
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <input
+                                                ref={hardfileInputRef}
+                                                id="hardfile-input"
+                                                type="file"
+                                                accept=".jpg,.jpeg,.png,.pdf"
+                                                className="hidden"
+                                                onChange={(e) =>
+                                                    hardfileForm.setData('file', e.target.files?.[0] ?? null)
+                                                }
+                                            />
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={() => hardfileInputRef.current?.click()}
+                                            >
+                                                Pilih Berkas
+                                            </Button>
+                                        </div>
+                                    </div>
+                                    {hardfileForm.errors.file && (
+                                        <p className="text-xs text-destructive">{hardfileForm.errors.file}</p>
+                                    )}
+                                </div>
+
+                                <div className="flex justify-end">
+                                    <Button
+                                        type="submit"
+                                        disabled={
+                                            hardfileForm.processing ||
+                                            !hardfileForm.data.file ||
+                                            !hardfileForm.data.template_id
+                                        }
+                                    >
+                                        <ScanText className="size-4" />
+                                        {hardfileForm.processing ? 'Memproses OCR...' : 'Proses OCR & Lanjut ke Wizard'}
+                                    </Button>
+                                </div>
+                            </form>
+                        )}
+
+                        {sourceTab === 'integration' && (
+                            <form onSubmit={submitIntegration} className="space-y-4">
+                                <div className="grid gap-4 sm:grid-cols-3">
+                                    <div className="space-y-1.5">
+                                        <Label>Template Format Standar</Label>
+                                        <SearchableSelect
+                                            value={integrationTemplate ? String(integrationTemplate.id) : ''}
+                                            onValueChange={handleIntegrationTemplateChange}
+                                            options={templateOptions}
+                                            placeholder="Pilih template..."
+                                        />
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="int-period">Periode Bulan (YYYY-MM)</Label>
+                                        <Input
+                                            id="int-period"
+                                            type="month"
+                                            value={integrationPeriod}
+                                            onChange={(e) => setIntegrationPeriod(e.target.value)}
+                                            required
+                                        />
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="int-app">Nama Aplikasi Sumber</Label>
+                                        <Input
+                                            id="int-app"
+                                            value={sourceApp}
+                                            onChange={(e) => setSourceApp(e.target.value)}
+                                            placeholder="SIM-ASET / ERP-KEU"
+                                            required
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <div className="flex items-center justify-between">
+                                        <Label htmlFor="int-payload">Payload JSON Baris Data</Label>
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            onClick={() => {
+                                                setPayloadJson(buildSamplePayload(integrationTemplate));
+                                                setPayloadError(null);
+                                            }}
+                                        >
+                                            Muat Contoh Payload
+                                        </Button>
+                                    </div>
+                                    <textarea
+                                        id="int-payload"
+                                        rows={7}
+                                        value={payloadJson}
+                                        onChange={(e) => setPayloadJson(e.target.value)}
+                                        className="border-input bg-background focus-visible:ring-ring w-full rounded-md border p-3 font-mono text-xs focus-visible:ring-1 focus-visible:outline-none"
+                                    />
+                                    {payloadError && <p className="text-xs text-destructive">{payloadError}</p>}
+                                </div>
+
+                                <div className="flex justify-end">
+                                    <Button type="submit" disabled={integrating || !integrationTemplate}>
+                                        <Plug className="size-4" />
+                                        {integrating ? 'Menyinkronkan...' : 'Sinkronisasi & Lanjut ke Wizard'}
+                                    </Button>
+                                </div>
+                            </form>
+                        )}
                     </CardContent>
                 </Card>
             ) : (
@@ -384,8 +713,7 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
                                 {batches.data.length === 0 ? (
                                     <TableRow>
                                         <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
-                                            Belum ada pengajuan laporan. Unggah file CSV / XLSX melalui menu Upload
-                                            Baru.
+                                            Belum ada pengajuan laporan. Unggah data melalui menu Upload Baru.
                                         </TableCell>
                                     </TableRow>
                                 ) : (
@@ -409,10 +737,13 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
                                                     <div className="flex items-center gap-1.5 font-medium">
                                                         <FileSpreadsheet className="size-3.5 shrink-0 text-muted-foreground" />
                                                         <span className="truncate">
-                                                            {batch.file_name || 'Input Form Standar'}
+                                                            {batch.file_name ||
+                                                                SOURCE_TYPE_LABELS[batch.source_type] ||
+                                                                'Input Form Standar'}
                                                         </span>
                                                     </div>
                                                     <div className="text-xs text-muted-foreground">
+                                                        {SOURCE_TYPE_LABELS[batch.source_type] ?? batch.source_type} •{' '}
                                                         {batch.divisi
                                                             ? `${batch.divisi.code} — ${batch.divisi.name}`
                                                             : '—'}
@@ -424,7 +755,8 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
                                                     <span className="text-amber-700">
                                                         {batch.flagged_rows} ditandai
                                                     </span>{' '}
-                                                    • <span className="text-primary">{batch.published_rows} terbit</span>
+                                                    •{' '}
+                                                    <span className="text-primary">{batch.published_rows} terbit</span>
                                                 </TableCell>
                                                 <TableCell className="whitespace-nowrap">
                                                     <Badge variant={badge.variant}>{badge.label}</Badge>
@@ -492,9 +824,7 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
                         )}
 
                         <div className="flex items-center justify-between">
-                            <span className="text-xs text-muted-foreground">
-                                {formRows.length} baris siap disimpan
-                            </span>
+                            <span className="text-xs text-muted-foreground">{formRows.length} baris siap disimpan</span>
                             <Button type="button" variant="outline" size="sm" onClick={addRow}>
                                 <Plus className="size-3.5" />
                                 Tambah Baris
@@ -514,7 +844,9 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
                                             {formColumns.map((col) => (
                                                 <TableHead key={col.id} className="min-w-40 whitespace-nowrap">
                                                     {col.display_label}
-                                                    {col.is_required && <span className="ml-1 text-destructive">*</span>}
+                                                    {col.is_required && (
+                                                        <span className="ml-1 text-destructive">*</span>
+                                                    )}
                                                 </TableHead>
                                             ))}
                                             <TableHead className="w-24 text-right whitespace-nowrap">Aksi</TableHead>

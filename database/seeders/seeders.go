@@ -188,6 +188,18 @@ func seedDictionaryAndSuggestions(ctx context.Context) error {
 				{key: "satuan", label: "Satuan", dataType: models.ColumnTypeString},
 			},
 		},
+		{
+			entityType: "kavling",
+			name:       "Template Master Kavling v1",
+			desc:       "Standar data kavling dan alamat wilayah kawasan.",
+			columns: []seedColumnSpec{
+				{key: "kode_kavling", label: "Kode Kavling", dataType: models.ColumnTypeString, required: true, unique: true},
+				{key: "nama_kavling", label: "Nama Kavling", dataType: models.ColumnTypeString, required: true},
+				{key: "kode_lokasi", label: "Kode Lokasi", dataType: models.ColumnTypeString, relationTarget: models.EntityLokasi},
+				{key: "kota", label: "Kota / Kabupaten", dataType: models.ColumnTypeString},
+				{key: "luas_m2", label: "Luas (m2)", dataType: models.ColumnTypeNumber},
+			},
+		},
 	}
 
 	for _, t := range templates {
@@ -271,6 +283,39 @@ func seedDictionaryAndSuggestions(ctx context.Context) error {
 			EntityType:      s.entityType,
 			SourceTerm:      s.source,
 			TargetColumnKey: s.target,
+			Scope:           models.SuggestionScopeColumn,
+			Status:          models.SuggestionApproved,
+		}
+		if err := model.Create(ctx, &entry); err != nil {
+			return err
+		}
+	}
+
+	valueSuggestions := []struct {
+		entityType string
+		canonical  string
+		rawTerms   []string
+		targetCol  string
+	}{
+		{"kavling", "Kabupaten Malang", []string{"kab malang", "kab. malang"}, "kota"},
+		{"kavling", "Kota Surabaya", []string{"kota sby", "sby", "surabaya"}, "kota"},
+	}
+
+	for _, vs := range valueSuggestions {
+		if _, err := model.Query[models.SuggestionDictionary]().
+			WhereEq("entity_type", vs.entityType).
+			WhereEq("scope", models.SuggestionScopeValue).
+			WhereEq("source_term", vs.canonical).
+			First(ctx); err == nil {
+			continue
+		}
+		rawJSON := db.NewJSON(vs.rawTerms)
+		entry := models.SuggestionDictionary{
+			EntityType:      vs.entityType,
+			SourceTerm:      vs.canonical,
+			RawTerms:        &rawJSON,
+			TargetColumnKey: vs.targetCol,
+			Scope:           models.SuggestionScopeValue,
 			Status:          models.SuggestionApproved,
 		}
 		if err := model.Create(ctx, &entry); err != nil {

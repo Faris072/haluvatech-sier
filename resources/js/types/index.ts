@@ -187,6 +187,7 @@ export interface DataDictionaryTemplate {
 export interface SuggestionDictionary {
     id: number;
     entity_type: EntityType;
+    scope?: 'column' | 'value';
     source_term: string;
     raw_terms?: string[];
     target_column_key: string;
@@ -239,7 +240,8 @@ export interface ImportBatch {
     template_id: number;
     period_month: string;
     file_name?: string | null;
-    source_type: 'csv' | 'xlsx' | 'form';
+    source_type: 'csv' | 'xlsx' | 'form' | 'hardfile' | 'integration';
+    wizard_step?: number;
     source_headers?: string[] | null;
     column_mapping?: Record<string, string> | null;
     status: BatchStatus;
@@ -272,6 +274,8 @@ export interface SubmissionRow {
     display_name?: string | null;
     raw_data: Record<string, unknown>;
     normalized_data?: Record<string, unknown> | null;
+    suggested_data?: Record<string, string> | null;
+    value_confirmed?: boolean;
     sensitive_data?: Record<string, unknown> | null;
     has_sensitive?: boolean;
     operation_type: 'new' | 'update';

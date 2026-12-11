@@ -35,7 +35,17 @@ interface DictionaryIndexProps {
     filters?: {
         column_key?: string;
         status?: string;
+        scope?: string;
     };
+}
+
+const SCOPE_OPTIONS: SearchableSelectOption[] = [
+    { value: 'column', label: 'Nama Kolom' },
+    { value: 'value', label: 'Nilai / Value' },
+];
+
+function getSuggestionScope(item: SuggestionDictionary): 'column' | 'value' {
+    return (item as { scope?: string }).scope === 'value' ? 'value' : 'column';
 }
 
 const STATUS_OPTIONS: {
@@ -151,6 +161,7 @@ export default function Index({
 
     const [columnFilter, setColumnFilter] = useState<string>(filters?.column_key ?? 'all');
     const [statusFilter, setStatusFilter] = useState<string>(filters?.status ?? 'all');
+    const [scopeFilter, setScopeFilter] = useState<string>(filters?.scope ?? 'all');
 
     const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
     const [suggestionDialogOpen, setSuggestionDialogOpen] = useState(false);
@@ -165,6 +176,7 @@ export default function Index({
     const suggestionForm = useForm({
         raw_terms: [] as string[],
         target_column_key: mergedCategories[0]?.column_key ?? '',
+        scope: 'column' as 'column' | 'value',
         instansi_id: 'none',
         status: 'approved' as 'approved' | 'ai_suggested' | 'ambiguous' | 'disabled',
     });
@@ -186,6 +198,7 @@ export default function Index({
     const filteredSuggestions = suggestions.filter((s) => {
         if (columnFilter !== 'all' && s.target_column_key !== columnFilter) return false;
         if (statusFilter !== 'all' && s.status !== statusFilter) return false;
+        if (scopeFilter !== 'all' && getSuggestionScope(s) !== scopeFilter) return false;
         return true;
     });
 
@@ -196,14 +209,16 @@ export default function Index({
         return mergedCategories;
     }, [mergedCategories, columnFilter]);
 
-    const applyFilters = (nextColumn: string, nextStatus: string) => {
+    const applyFilters = (nextColumn: string, nextStatus: string, nextScope: string = scopeFilter) => {
         setColumnFilter(nextColumn);
         setStatusFilter(nextStatus);
+        setScopeFilter(nextScope);
         router.get(
             '/dictionary',
             {
                 column_key: nextColumn !== 'all' ? nextColumn : undefined,
                 status: nextStatus !== 'all' ? nextStatus : undefined,
+                scope: nextScope !== 'all' ? nextScope : undefined,
             },
             { preserveState: true, replace: true },
         );
@@ -240,6 +255,7 @@ export default function Index({
             raw_terms: [],
             target_column_key:
                 defaultColumnKey ?? (columnFilter !== 'all' ? columnFilter : (mergedCategories[0]?.column_key ?? '')),
+            scope: scopeFilter === 'value' ? 'value' : 'column',
             instansi_id: 'none',
             status: 'approved',
         });
@@ -254,6 +270,7 @@ export default function Index({
         suggestionForm.setData({
             raw_terms: getEffectiveRawTerms(item),
             target_column_key: item.target_column_key,
+            scope: getSuggestionScope(item),
             instansi_id: item.instansi_id ? String(item.instansi_id) : 'none',
             status: normalizedStatus as 'approved' | 'ai_suggested' | 'ambiguous' | 'disabled',
         });
@@ -284,6 +301,7 @@ export default function Index({
             source_term: terms[0] ?? '',
             raw_terms: terms,
             target_column_key: suggestionForm.data.target_column_key,
+            scope: suggestionForm.data.scope,
             instansi_id: suggestionForm.data.instansi_id === 'none' ? null : Number(suggestionForm.data.instansi_id),
             status: suggestionForm.data.status,
         };
@@ -391,6 +409,26 @@ export default function Index({
                             </Button>
                         ))}
                     </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                            variant={scopeFilter === 'all' ? 'secondary' : 'ghost'}
+                            size="sm"
+                            onClick={() => applyFilters(columnFilter, statusFilter, 'all')}
+                        >
+                            Semua Cakupan
+                        </Button>
+                        {SCOPE_OPTIONS.map((opt) => (
+                            <Button
+                                key={opt.value}
+                                variant={scopeFilter === opt.value ? 'secondary' : 'ghost'}
+                                size="sm"
+                                onClick={() => applyFilters(columnFilter, statusFilter, opt.value)}
+                            >
+                                {opt.label}
+                            </Button>
+                        ))}
+                    </div>
                 </CardContent>
             </Card>
 
@@ -462,6 +500,7 @@ export default function Index({
                                         <TableHeader>
                                             <TableRow>
                                                 <TableHead>Istilah Sumber (Raw Terms)</TableHead>
+                                                <TableHead>Cakupan</TableHead>
                                                 <TableHead>Instansi</TableHead>
                                                 <TableHead>Status</TableHead>
                                                 <TableHead className="text-right">Aksi</TableHead>
@@ -471,7 +510,7 @@ export default function Index({
                                             {groupItems.length === 0 ? (
                                                 <TableRow>
                                                     <TableCell
-                                                        colSpan={4}
+                                                        colSpan={5}
                                                         className="py-6 text-center text-muted-foreground"
                                                     >
                                                         Belum ada istilah sumber yang dipetakan ke kolom ini.
@@ -481,6 +520,7 @@ export default function Index({
                                                 groupItems.map((item) => {
                                                     const terms = getEffectiveRawTerms(item);
                                                     const statusMeta = getStatusMeta(item.status);
+                                                    const itemScope = getSuggestionScope(item);
 
                                                     return (
                                                         <TableRow key={item.id}>
@@ -496,6 +536,11 @@ export default function Index({
                                                                         </Badge>
                                                                     ))}
                                                                 </div>
+                                                            </TableCell>
+                                                            <TableCell className="whitespace-nowrap">
+                                                                <Badge variant={itemScope === 'value' ? 'secondary' : 'outline'}>
+                                                                    {itemScope === 'value' ? 'Nilai / Value' : 'Nama Kolom'}
+                                                                </Badge>
                                                             </TableCell>
                                                             <TableCell className="text-xs text-muted-foreground">
                                                                 {item.instansi ? item.instansi.code : 'Global'}
@@ -642,6 +687,16 @@ export default function Index({
                                     searchPlaceholder="Cari status..."
                                 />
                             </div>
+                        </div>
+
+                        <div className="space-y-2">
+                            <Label>Cakupan Aturan (Scope)</Label>
+                            <SearchableSelect
+                                value={suggestionForm.data.scope}
+                                onValueChange={(v) => suggestionForm.setData('scope', v as 'column' | 'value')}
+                                options={SCOPE_OPTIONS}
+                                placeholder="Pilih cakupan..."
+                            />
                         </div>
 
                         <div className="space-y-2">

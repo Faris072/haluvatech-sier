@@ -46,6 +46,7 @@ const ANOMALY_BADGE: Record<string, { label: string; variant: 'warning' | 'destr
     master_conflict: { label: 'Konflik Master', variant: 'warning' },
     master_fuzzy: { label: 'Kemiripan Master', variant: 'warning' },
     value_anomaly: { label: 'Anomali Nilai', variant: 'destructive' },
+    unregistered_ref: { label: 'Kavling / Tempat Tidak Terdaftar di Master Data', variant: 'destructive' },
 };
 
 function getRowCode(row: SubmissionRow): string {

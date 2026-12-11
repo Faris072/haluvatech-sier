@@ -43,6 +43,16 @@ const (
 	SuggestionPending     SuggestionStatus = "pending"
 )
 
+const (
+	SuggestionScopeColumn = "column"
+	SuggestionScopeValue  = "value"
+)
+
+var ValidSuggestionScopes = []string{
+	SuggestionScopeColumn,
+	SuggestionScopeValue,
+}
+
 var ValidSuggestionStatuses = []SuggestionStatus{
 	SuggestionApproved,
 	SuggestionAISuggested,
@@ -109,6 +119,7 @@ type SuggestionDictionary struct {
 	RawTerms        *db.JSON[[]string] `json:"raw_terms"`
 	TargetColumnKey string             `json:"target_column_key"`
 	InstansiID      *int64             `json:"instansi_id"`
+	Scope           string             `json:"scope" db:",default"`
 	Status          SuggestionStatus   `json:"status" db:",default"`
 	ApprovedBy      *int64             `json:"approved_by"`
 	CreatedAt       time.Time          `json:"created_at"`

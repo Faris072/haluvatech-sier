@@ -43,6 +43,7 @@ func (f *CategoryForm) Rules() validation.Rules {
 type DictionaryFilters struct {
 	EntityType string `json:"entity_type"`
 	Status     string `json:"status"`
+	Scope      string `json:"scope"`
 }
 
 type SuggestionForm struct {
@@ -51,6 +52,7 @@ type SuggestionForm struct {
 	RawTerms        []string `json:"raw_terms"`
 	TargetColumnKey string   `json:"target_column_key"`
 	InstansiID      *int64   `json:"instansi_id"`
+	Scope           string   `json:"scope"`
 	Status          string   `json:"status"`
 }
 
@@ -64,6 +66,7 @@ func (f *SuggestionForm) Rules() validation.Rules {
 		rule.Field(&f.SourceTerm, rule.Max(128)),
 		rule.Field(&f.TargetColumnKey, rule.Required, rule.Max(64)),
 		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
+		rule.Field(&f.Scope, rule.When(f.Scope != "", rule.In(models.ValidSuggestionScopes...))),
 		rule.Field(&f.Status, rule.When(f.Status != "", rule.In(models.ValidSuggestionStatuses...))),
 	)
 }
@@ -115,6 +118,9 @@ func Index(r *web.Request) *web.Response {
 	if filters.Status != "" {
 		sugQuery = sugQuery.WhereEq("status", filters.Status)
 	}
+	if filters.Scope != "" {
+		sugQuery = sugQuery.WhereEq("scope", filters.Scope)
+	}
 	suggestions, err := sugQuery.OrderByDesc("id").Get(r)
 	if err != nil {
 		return web.Fail(err)
@@ -163,13 +169,24 @@ func StoreSuggestion(r *web.Request) *web.Response {
 		approvedBy = &actor.ID
 	}
 
+	scope := strings.TrimSpace(form.Scope)
+	if scope == "" {
+		scope = models.SuggestionScopeColumn
+	}
+
+	sourceTerm := strings.ToLower(terms[0])
+	if scope == models.SuggestionScopeValue && strings.TrimSpace(form.SourceTerm) != "" {
+		sourceTerm = strings.TrimSpace(form.SourceTerm)
+	}
+
 	rawJSON := db.NewJSON(terms)
 	sug := models.SuggestionDictionary{
 		EntityType:      normalizeKey(form.EntityType),
-		SourceTerm:      strings.ToLower(terms[0]),
+		SourceTerm:      sourceTerm,
 		RawTerms:        &rawJSON,
 		TargetColumnKey: normalizeKey(form.TargetColumnKey),
 		InstansiID:      form.InstansiID,
+		Scope:           scope,
 		Status:          status,
 		ApprovedBy:      approvedBy,
 	}
@@ -217,12 +234,26 @@ func UpdateSuggestion(r *web.Request) *web.Response {
 		}
 	}
 
+	scope := sug.Scope
+	if strings.TrimSpace(form.Scope) != "" {
+		scope = strings.TrimSpace(form.Scope)
+	}
+	if scope == "" {
+		scope = models.SuggestionScopeColumn
+	}
+
+	sourceTerm := strings.ToLower(terms[0])
+	if scope == models.SuggestionScopeValue && strings.TrimSpace(form.SourceTerm) != "" {
+		sourceTerm = strings.TrimSpace(form.SourceTerm)
+	}
+
 	rawJSON := db.NewJSON(terms)
 	sug.EntityType = normalizeKey(form.EntityType)
-	sug.SourceTerm = strings.ToLower(terms[0])
+	sug.SourceTerm = sourceTerm
 	sug.RawTerms = &rawJSON
 	sug.TargetColumnKey = normalizeKey(form.TargetColumnKey)
 	sug.InstansiID = form.InstansiID
+	sug.Scope = scope
 	sug.Status = status
 	sug.ApprovedBy = approvedBy
 
@@ -501,6 +532,7 @@ func suggestionSnapshot(sug *models.SuggestionDictionary) map[string]any {
 		"raw_terms":         sug.EffectiveRawTerms(),
 		"target_column_key": sug.TargetColumnKey,
 		"instansi_id":       sug.InstansiID,
+		"scope":             sug.Scope,
 		"status":            sug.Status,
 	}
 }

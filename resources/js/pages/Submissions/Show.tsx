@@ -1,23 +1,25 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { AlertTriangle, ArrowLeft, CheckCircle2, Pencil, Save, Send, Sparkles } from 'lucide-react';
-import { type FormEvent, useEffect, useMemo, useState } from 'react';
+import {
+    AlertTriangle,
+    ArrowLeft,
+    ArrowRight,
+    Check,
+    CheckCircle2,
+    FileSpreadsheet,
+    Minus,
+    Plus,
+    Save,
+    Send,
+    Sparkles,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
 import { cn } from '@/lib/utils';
 import {
@@ -35,23 +37,80 @@ interface SubmissionsShowProps {
     entityTypes?: EntityTypeOption[];
 }
 
+const WIZARD_STEPS = [
+    { step: 1, title: 'Sumber Data', description: 'Ringkasan kanal & berkas' },
+    { step: 2, title: 'Review Kolom', description: 'Pemetaan header ke standar' },
+    { step: 3, title: 'Review Value', description: 'Normalisasi & validasi nilai' },
+    { step: 4, title: 'Kirim ke PIC Master', description: 'Finalisasi pengajuan' },
+] as const;
+
+const SOURCE_LABELS: Record<ImportBatch['source_type'], string> = {
+    csv: 'Softfile CSV',
+    xlsx: 'Softfile XLSX',
+    form: 'Form Standar',
+    hardfile: 'Hardfile (OCR)',
+    integration: 'Integrasi Aplikasi Divisi',
+};
+
+function normalizeKey(value: string): string {
+    return value
+        .trim()
+        .toLowerCase()
+        .replace(/[\s-]+/g, '_');
+}
+
+function formatCellValue(v: unknown): string {
+    if (v === null || v === undefined) return '';
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return String(v);
+    return JSON.stringify(v);
+}
+
+function buildInitialRowEdits(rows: SubmissionRow[]): Record<number, Record<string, string>> {
+    const out: Record<number, Record<string, string>> = {};
+    for (const row of rows) {
+        const entry: Record<string, string> = {};
+        for (const [k, v] of Object.entries(row.raw_data ?? {})) {
+            entry[k] = formatCellValue(v);
+        }
+        out[row.id] = entry;
+    }
+    return out;
+}
+
 export default function Show({ batch, columns, rows, entityTypes }: SubmissionsShowProps) {
+    const isDraft = batch.status === 'draft';
+    const headers = useMemo(() => {
+        if (batch.source_headers && batch.source_headers.length > 0) {
+            return batch.source_headers;
+        }
+        const firstRow = rows[0];
+        return firstRow ? Object.keys(firstRow.raw_data ?? {}) : [];
+    }, [batch.source_headers, rows]);
+
+    const [currentStep, setCurrentStep] = useState<number>(() => {
+        if (!isDraft) return 4;
+        if (batch.wizard_step && batch.wizard_step >= 1 && batch.wizard_step <= 4) {
+            return batch.wizard_step;
+        }
+        return headers.length > 0 ? 2 : 3;
+    });
+
     const [mapping, setMapping] = useState<Record<string, string>>(batch.column_mapping ?? {});
     const [savingMapping, setSavingMapping] = useState(false);
     const [suggestingAI, setSuggestingAI] = useState(false);
+    const [confirmingValues, setConfirmingValues] = useState(false);
+    const [savingRowId, setSavingRowId] = useState<number | null>(null);
     const [submittingBatch, setSubmittingBatch] = useState(false);
     const [rowFilter, setRowFilter] = useState<'all' | 'flagged'>('all');
-    const [editingRow, setEditingRow] = useState<SubmissionRow | null>(null);
-    const [rowValues, setRowValues] = useState<Record<string, string>>({});
-    const [savingRow, setSavingRow] = useState(false);
+    const [rowEdits, setRowEdits] = useState<Record<number, Record<string, string>>>(() => buildInitialRowEdits(rows));
 
     useEffect(() => {
         setMapping(batch.column_mapping ?? {});
     }, [batch.column_mapping]);
 
-    const headers = batch.source_headers ?? [];
-    const isDraft = batch.status === 'draft';
-    const mappedCount = useMemo(() => headers.filter((h) => Boolean(mapping[h]?.trim())).length, [headers, mapping]);
+    useEffect(() => {
+        setRowEdits(buildInitialRowEdits(rows));
+    }, [rows]);
 
     const columnByKey = useMemo(() => {
         const map: Record<string, DataDictionaryColumn> = {};
@@ -61,21 +120,33 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
         return map;
     }, [columns]);
 
+    const columnOptions = useMemo(
+        () =>
+            columns.map((col) => ({
+                value: col.column_key,
+                label: `${col.display_label} (${col.column_key})${col.is_required ? ' *' : ''}`,
+            })),
+        [columns],
+    );
+
+    const mappedCount = useMemo(() => headers.filter((h) => Boolean(mapping[h]?.trim())).length, [headers, mapping]);
     const visibleRows = useMemo(
         () => (rowFilter === 'flagged' ? rows.filter((r) => r.validation_status === 'flagged') : rows),
         [rows, rowFilter],
     );
 
-    const saveMapping = () => {
-        setSavingMapping(true);
-        router.put(
-            `/submissions/${batch.id}/mapping`,
-            { column_mapping: mapping },
-            {
-                preserveScroll: true,
-                onFinish: () => setSavingMapping(false),
-            },
-        );
+    const getHeaderMatchStatus = (header: string, targetKey: string) => {
+        if (!targetKey) {
+            return { label: 'Belum Dipetakan', variant: 'warning' as const, isMapped: false };
+        }
+        const col = columnByKey[targetKey];
+        const normHeader = normalizeKey(header);
+        const exactMatch =
+            normHeader === normalizeKey(targetKey) || (col && normHeader === normalizeKey(col.display_label));
+        if (exactMatch) {
+            return { label: 'Cocok', variant: 'success' as const, isMapped: true };
+        }
+        return { label: 'Saran AI', variant: 'secondary' as const, isMapped: true };
     };
 
     const requestAISuggestions = () => {
@@ -90,26 +161,71 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
         );
     };
 
-    const openEditRow = (row: SubmissionRow) => {
-        setEditingRow(row);
-        const nextValues: Record<string, string> = {};
-        Object.entries(row.raw_data ?? {}).forEach(([k, v]) => {
-            nextValues[k] = String(v ?? '');
-        });
-        setRowValues(nextValues);
-    };
-
-    const submitRowEdit = (e: FormEvent) => {
-        e.preventDefault();
-        if (!editingRow) return;
-        setSavingRow(true);
-        router.put(
-            `/submissions/${batch.id}/rows/${editingRow.id}`,
-            { raw_data: rowValues },
+    const confirmColumnsAndNext = () => {
+        setSavingMapping(true);
+        router.post(
+            `/submissions/${batch.id}/mapping`,
+            { column_mapping: mapping },
             {
                 preserveScroll: true,
-                onSuccess: () => setEditingRow(null),
-                onFinish: () => setSavingRow(false),
+                onSuccess: () => setCurrentStep(3),
+                onFinish: () => setSavingMapping(false),
+            },
+        );
+    };
+
+    const acceptAllValueSuggestions = () => {
+        setRowEdits((prev) => {
+            const next: Record<number, Record<string, string>> = { ...prev };
+            for (const row of rows) {
+                const current = { ...next[row.id] };
+                const suggestions = row.suggested_data ?? {};
+                for (const [key, suggestedVal] of Object.entries(suggestions)) {
+                    if (suggestedVal !== undefined && suggestedVal !== null && String(suggestedVal).trim() !== '') {
+                        current[key] = String(suggestedVal);
+                    }
+                }
+                next[row.id] = current;
+            }
+            return next;
+        });
+    };
+
+    const updateCellEdit = (rowId: number, key: string, value: string) => {
+        setRowEdits((prev) => ({
+            ...prev,
+            [rowId]: {
+                ...prev[rowId],
+                [key]: value,
+            },
+        }));
+    };
+
+    const saveSingleRow = (row: SubmissionRow) => {
+        setSavingRowId(row.id);
+        router.put(
+            `/submissions/${batch.id}/rows/${row.id}`,
+            { raw_data: rowEdits[row.id] ?? {} },
+            {
+                preserveScroll: true,
+                onFinish: () => setSavingRowId(null),
+            },
+        );
+    };
+
+    const confirmValuesAndNext = () => {
+        setConfirmingValues(true);
+        const rowsPayload = rows.map((row) => ({
+            id: row.id,
+            raw_data: rowEdits[row.id] ?? {},
+        }));
+        router.post(
+            `/submissions/${batch.id}/confirm-values`,
+            { rows: rowsPayload },
+            {
+                preserveScroll: true,
+                onSuccess: () => setCurrentStep(4),
+                onFinish: () => setConfirmingValues(false),
             },
         );
     };
@@ -133,8 +249,8 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
     };
 
     return (
-        <AppLayout title={`Detail Batch #${batch.id}`}>
-            <Head title={`Detail Batch #${batch.id}`} />
+        <AppLayout title={`Wizard Pengajuan #${batch.id}`}>
+            <Head title={`Wizard Pengajuan #${batch.id}`} />
 
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <Button variant="outline" size="sm" asChild>
@@ -144,55 +260,119 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
                     </Link>
                 </Button>
 
-                <div className="flex items-center gap-2">
-                    {isDraft && (
-                        <Button
-                            size="sm"
-                            disabled={submittingBatch || batch.total_rows === 0 || batch.flagged_rows > 0}
-                            onClick={submitToReconciliation}
-                        >
-                            <Send className="size-4" />
-                            {submittingBatch ? 'Mengajukan...' : 'Ajukan Laporan'}
-                        </Button>
-                    )}
+                <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="outline">{SOURCE_LABELS[batch.source_type] ?? batch.source_type}</Badge>
+                    <Badge variant="secondary">Periode {batch.period_month}</Badge>
+                    <Badge variant={batch.flagged_rows > 0 ? 'warning' : 'success'}>
+                        {batch.valid_rows}/{batch.total_rows} Valid
+                    </Badge>
                 </div>
             </div>
 
+            {/* 4-Step Linear Progress Stepper */}
             <Card>
-                <CardHeader className="py-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div>
-                            <CardTitle className="text-base">{batch.file_name || 'Input Form Standar'}</CardTitle>
-                            <CardDescription>
-                                Template: {batch.template?.name ?? formatEntityTypeLabel(batch.entity_type, entityTypes)} • Periode:{' '}
-                                {batch.period_month}
-                            </CardDescription>
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                            <Badge variant="outline">{batch.total_rows} Total</Badge>
-                            <Badge variant="success">{batch.valid_rows} Valid</Badge>
-                            <Badge variant={batch.flagged_rows > 0 ? 'warning' : 'secondary'}>
-                                {batch.flagged_rows} Bermasalah
-                            </Badge>
-                        </div>
+                <CardContent className="py-4">
+                    <div className="grid gap-2 sm:grid-cols-4">
+                        {WIZARD_STEPS.map((item) => {
+                            const isActive = currentStep === item.step;
+                            const isCompleted = currentStep > item.step || !isDraft;
+                            return (
+                                <button
+                                    key={item.step}
+                                    type="button"
+                                    onClick={() => setCurrentStep(item.step)}
+                                    className={cn(
+                                        'flex items-center gap-3 rounded-lg border p-3 text-left transition-colors',
+                                        isActive
+                                            ? 'border-primary bg-primary/5'
+                                            : isCompleted
+                                              ? 'border-emerald-200 bg-emerald-50/40 dark:border-emerald-900/50 dark:bg-emerald-950/10'
+                                              : 'hover:bg-muted/40',
+                                    )}
+                                >
+                                    <div
+                                        className={cn(
+                                            'flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
+                                            isActive
+                                                ? 'bg-primary text-primary-foreground'
+                                                : isCompleted
+                                                  ? 'bg-emerald-600 text-white'
+                                                  : 'bg-muted text-muted-foreground',
+                                        )}
+                                    >
+                                        {isCompleted && !isActive ? <Check className="size-3.5" /> : item.step}
+                                    </div>
+                                    <div className="min-w-0">
+                                        <p className="truncate text-xs font-semibold">{item.title}</p>
+                                        <p className="truncate text-[11px] text-muted-foreground">{item.description}</p>
+                                    </div>
+                                </button>
+                            );
+                        })}
                     </div>
-                </CardHeader>
+                </CardContent>
             </Card>
 
-            {(batch.source_type === 'csv' || batch.source_type === 'xlsx') && headers.length > 0 && (
+            {/* Step 1: Sumber Data */}
+            {currentStep === 1 && (
                 <Card>
-                    <CardHeader className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
+                    <CardHeader>
+                        <CardTitle className="text-base">Step 1: Ringkasan Sumber Data</CardTitle>
+                        <CardDescription>
+                            Pastikan berkas sumber dan template format standar sudah sesuai sebelum meninjau kolom.
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                            <div className="rounded-lg border p-3">
+                                <p className="text-xs text-muted-foreground">Kanal Sumber</p>
+                                <p className="mt-1 flex items-center gap-1.5 text-sm font-medium">
+                                    <FileSpreadsheet className="size-4 text-primary" />
+                                    {SOURCE_LABELS[batch.source_type] ?? batch.source_type}
+                                </p>
+                            </div>
+                            <div className="rounded-lg border p-3">
+                                <p className="text-xs text-muted-foreground">Nama Berkas / Sumber</p>
+                                <p className="mt-1 truncate text-sm font-medium">
+                                    {batch.file_name || 'Input Form Standar'}
+                                </p>
+                            </div>
+                            <div className="rounded-lg border p-3">
+                                <p className="text-xs text-muted-foreground">Template Standar</p>
+                                <p className="mt-1 truncate text-sm font-medium">
+                                    {batch.template?.name ?? formatEntityTypeLabel(batch.entity_type, entityTypes)}
+                                </p>
+                            </div>
+                            <div className="rounded-lg border p-3">
+                                <p className="text-xs text-muted-foreground">Total Baris</p>
+                                <p className="mt-1 text-sm font-medium">{batch.total_rows} baris data</p>
+                            </div>
+                        </div>
+
+                        <div className="flex justify-end">
+                            <Button onClick={() => setCurrentStep(2)}>
+                                Lanjut ke Review Kolom
+                                <ArrowRight className="size-4" />
+                            </Button>
+                        </div>
+                    </CardContent>
+                </Card>
+            )}
+
+            {/* Step 2: Review Kolom (GitHub Diff Style) */}
+            {currentStep === 2 && (
+                <Card>
+                    <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                         <div>
-                            <div className="flex items-center gap-2">
-                                <CardTitle className="text-base">
-                                    1. Pemetaan Kolom ({batch.source_type.toUpperCase()})
-                                </CardTitle>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <CardTitle className="text-base">Step 2: Review Kolom (GitHub Diff)</CardTitle>
                                 <Badge variant={mappedCount === headers.length ? 'success' : 'secondary'}>
                                     {mappedCount}/{headers.length} Terpetakan
                                 </Badge>
                             </div>
                             <CardDescription>
-                                Sesuaikan header file dengan kolom standar, lalu simpan untuk validasi ulang baris.
+                                Bandingkan header asli dari sumber data (kiri) dengan kolom format standar / saran AI
+                                (kanan).
                             </CardDescription>
                         </div>
                         {isDraft && (
@@ -206,208 +386,379 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
                                     <Sparkles className="size-4" />
                                     {suggestingAI ? 'Memproses AI...' : 'Saran Mapping AI'}
                                 </Button>
-                                <Button size="sm" variant="outline" onClick={saveMapping} disabled={savingMapping}>
+                                <Button size="sm" onClick={confirmColumnsAndNext} disabled={savingMapping}>
                                     <Save className="size-4" />
-                                    {savingMapping ? 'Menyimpan...' : 'Simpan & Validasi'}
+                                    {savingMapping ? 'Menyimpan...' : 'Konfirmasi Kolom & Lanjut'}
                                 </Button>
                             </div>
                         )}
                     </CardHeader>
-                    <CardContent className="pt-0">
-                        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                            {headers.map((header) => (
-                                <div key={header} className="space-y-1 rounded-lg border p-2.5">
-                                    <Label className="font-mono text-xs text-muted-foreground">{header}</Label>
-                                    <SearchableSelect
-                                        disabled={!isDraft}
-                                        value={mapping[header] || 'ignore'}
-                                        onValueChange={(val) =>
-                                            setMapping((prev) => ({
-                                                ...prev,
-                                                [header]: val === 'ignore' ? '' : val,
-                                            }))
-                                        }
-                                        pinnedOptions={[{ value: 'ignore', label: '— Abaikan —' }]}
-                                        options={columns.map((col) => ({
-                                            value: col.column_key,
-                                            label: `${col.display_label} (${col.column_key})${col.is_required ? ' *' : ''}`,
-                                        }))}
-                                        placeholder="Abaikan kolom"
-                                    />
+
+                    <CardContent className="space-y-3">
+                        {headers.length === 0 ? (
+                            <p className="py-8 text-center text-sm text-muted-foreground">
+                                Tidak ada header kolom sumber untuk dipetakan.
+                            </p>
+                        ) : (
+                            <div className="overflow-hidden rounded-lg border">
+                                <div className="grid grid-cols-12 border-b bg-muted/40 px-3 py-2 text-xs font-semibold text-muted-foreground">
+                                    <div className="col-span-5">- Header Asli File</div>
+                                    <div className="col-span-2 text-center">Status</div>
+                                    <div className="col-span-5">+ Kolom Standar / Saran AI</div>
                                 </div>
-                            ))}
+                                <div className="divide-y">
+                                    {headers.map((header) => {
+                                        const targetKey = mapping[header] ?? '';
+                                        const statusMeta = getHeaderMatchStatus(header, targetKey);
+
+                                        return (
+                                            <div
+                                                key={header}
+                                                className="grid grid-cols-1 items-center gap-2 p-2.5 md:grid-cols-12"
+                                            >
+                                                <div className="md:col-span-5">
+                                                    <div className="flex items-center gap-2 rounded-md border border-rose-200 bg-rose-50/70 px-3 py-2 font-mono text-xs text-rose-950 dark:border-rose-900/40 dark:bg-rose-950/20 dark:text-rose-200">
+                                                        <Minus className="size-3.5 shrink-0 text-rose-600" />
+                                                        <span className="truncate">{header}</span>
+                                                    </div>
+                                                </div>
+
+                                                <div className="flex justify-center md:col-span-2">
+                                                    <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
+                                                </div>
+
+                                                <div className="md:col-span-5">
+                                                    <div
+                                                        className={cn(
+                                                            'flex items-center gap-2 rounded-md border px-2 py-1',
+                                                            statusMeta.isMapped
+                                                                ? 'border-emerald-200 bg-emerald-50/70 dark:border-emerald-900/40 dark:bg-emerald-950/20'
+                                                                : 'border-amber-200 bg-amber-50/60 dark:border-amber-900/40 dark:bg-amber-950/20',
+                                                        )}
+                                                    >
+                                                        <Plus
+                                                            className={cn(
+                                                                'size-3.5 shrink-0',
+                                                                statusMeta.isMapped
+                                                                    ? 'text-emerald-600'
+                                                                    : 'text-amber-600',
+                                                            )}
+                                                        />
+                                                        <div className="min-w-0 flex-1">
+                                                            <SearchableSelect
+                                                                disabled={!isDraft}
+                                                                value={targetKey || 'ignore'}
+                                                                onValueChange={(val) =>
+                                                                    setMapping((prev) => ({
+                                                                        ...prev,
+                                                                        [header]: val === 'ignore' ? '' : val,
+                                                                    }))
+                                                                }
+                                                                pinnedOptions={[
+                                                                    { value: 'ignore', label: '— Abaikan kolom —' },
+                                                                ]}
+                                                                options={columnOptions}
+                                                                placeholder="Pilih kolom standar..."
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        )}
+
+                        <div className="flex items-center justify-between pt-2">
+                            <Button variant="outline" size="sm" onClick={() => setCurrentStep(1)}>
+                                <ArrowLeft className="size-4" />
+                                Kembali
+                            </Button>
+                            {!isDraft && (
+                                <Button size="sm" onClick={() => setCurrentStep(3)}>
+                                    Lanjut ke Review Value
+                                    <ArrowRight className="size-4" />
+                                </Button>
+                            )}
                         </div>
                     </CardContent>
                 </Card>
             )}
 
-            {batch.flagged_rows > 0 && (
-                <Alert variant="destructive">
-                    <AlertTriangle className="size-4" />
-                    <AlertDescription>
-                        Terdapat {batch.flagged_rows} baris bermasalah. Perbaiki pemetaan kolom atau nilai baris di
-                        bawah ini sebelum menekan "Ajukan Laporan".
-                    </AlertDescription>
-                </Alert>
-            )}
+            {/* Step 3: Review Value (GitHub Diff Style) */}
+            {currentStep === 3 && (
+                <div className="space-y-4">
+                    {batch.flagged_rows > 0 && (
+                        <Alert variant="destructive">
+                            <AlertTriangle className="size-4" />
+                            <AlertDescription>
+                                Terdapat {batch.flagged_rows} baris bermasalah. Periksa nilai pada diff di bawah ini
+                                lalu klik &quot;Konfirmasi Value &amp; Lanjut&quot;.
+                            </AlertDescription>
+                        </Alert>
+                    )}
 
-            <Card>
-                <CardHeader className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                        <CardTitle className="text-base">2. Periksa & Perbaiki Nilai Baris</CardTitle>
-                        <CardDescription>
-                            Klik tombol Perbaiki pada baris yang ditandai untuk memperbaiki nilai sebelum diajukan.
-                        </CardDescription>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                        <Button
-                            size="sm"
-                            variant={rowFilter === 'all' ? 'default' : 'outline'}
-                            onClick={() => setRowFilter('all')}
-                        >
-                            Semua ({rows.length})
-                        </Button>
-                        <Button
-                            size="sm"
-                            variant={rowFilter === 'flagged' ? 'default' : 'outline'}
-                            onClick={() => setRowFilter('flagged')}
-                        >
-                            Bermasalah ({batch.flagged_rows})
-                        </Button>
-                    </div>
-                </CardHeader>
-                <CardContent className="pt-0">
-                    <Table>
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead className="w-16">Baris</TableHead>
-                                <TableHead>Data Terpetakan</TableHead>
-                                <TableHead className="whitespace-nowrap">Validasi</TableHead>
-                                <TableHead className="whitespace-nowrap">Rekonsiliasi</TableHead>
-                                <TableHead className="text-right whitespace-nowrap">Aksi</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
+                    <Card>
+                        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div>
+                                <CardTitle className="text-base">Step 3: Review Value (GitHub Diff)</CardTitle>
+                                <CardDescription>
+                                    Bandingkan nilai asli (kiri) dengan saran standar sistem / AI (kanan). Anda dapat
+                                    menerima saran otomatis atau mengubah nilai langsung.
+                                </CardDescription>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <Button
+                                    size="sm"
+                                    variant={rowFilter === 'all' ? 'default' : 'outline'}
+                                    onClick={() => setRowFilter('all')}
+                                >
+                                    Semua ({rows.length})
+                                </Button>
+                                <Button
+                                    size="sm"
+                                    variant={rowFilter === 'flagged' ? 'default' : 'outline'}
+                                    onClick={() => setRowFilter('flagged')}
+                                >
+                                    Bermasalah ({batch.flagged_rows})
+                                </Button>
+                                {isDraft && (
+                                    <>
+                                        <Button size="sm" variant="secondary" onClick={acceptAllValueSuggestions}>
+                                            <Sparkles className="size-4" />
+                                            Terima Semua Saran
+                                        </Button>
+                                        <Button size="sm" onClick={confirmValuesAndNext} disabled={confirmingValues}>
+                                            <CheckCircle2 className="size-4" />
+                                            {confirmingValues ? 'Menyimpan...' : 'Konfirmasi Value & Lanjut'}
+                                        </Button>
+                                    </>
+                                )}
+                            </div>
+                        </CardHeader>
+
+                        <CardContent className="space-y-4">
                             {visibleRows.length === 0 ? (
-                                <TableRow>
-                                    <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
-                                        {rowFilter === 'flagged'
-                                            ? 'Semua baris sudah valid.'
-                                            : 'Tidak ada baris data pada batch ini.'}
-                                    </TableCell>
-                                </TableRow>
+                                <p className="py-8 text-center text-sm text-muted-foreground">
+                                    {rowFilter === 'flagged'
+                                        ? 'Semua baris sudah valid.'
+                                        : 'Tidak ada baris data pada batch ini.'}
+                                </p>
                             ) : (
-                                visibleRows.map((row) => (
-                                    <TableRow
-                                        key={row.id}
-                                        className={cn(row.validation_status === 'flagged' && 'bg-destructive/5')}
-                                    >
-                                        <TableCell className="font-mono text-xs">#{row.row_number}</TableCell>
-                                        <TableCell className="max-w-lg text-xs">
-                                            <div className="flex flex-wrap gap-x-3 gap-y-1">
-                                                {Object.entries(row.normalized_data ?? row.raw_data ?? {}).map(
-                                                    ([k, v]) => (
-                                                        <span key={k}>
-                                                            <span className="text-muted-foreground">
-                                                                {columnByKey[k]?.display_label ?? k}:
-                                                            </span>{' '}
-                                                            <span className="font-medium">{String(v ?? '—')}</span>
-                                                        </span>
-                                                    ),
-                                                )}
-                                            </div>
-                                            {row.validation_status === 'flagged' && row.validation_errors && (
-                                                <p className="mt-1 font-medium text-destructive">
-                                                    {formatErrors(row.validation_errors)}
-                                                </p>
+                                visibleRows.map((row) => {
+                                    const currentEdits = rowEdits[row.id] ?? {};
+                                    const keys = Object.keys(row.raw_data ?? {});
+                                    return (
+                                        <div
+                                            key={row.id}
+                                            className={cn(
+                                                'overflow-hidden rounded-lg border',
+                                                row.validation_status === 'flagged' && 'border-destructive/50',
                                             )}
-                                            {(row.ai_confidence != null || row.ai_reason) && (
-                                                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                                        >
+                                            <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-3 py-2">
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <span className="font-mono text-xs font-semibold">
+                                                        Baris #{row.row_number}
+                                                    </span>
+                                                    <Badge
+                                                        variant={
+                                                            row.validation_status === 'valid' ? 'success' : 'warning'
+                                                        }
+                                                    >
+                                                        {row.validation_status === 'valid' ? 'Valid' : 'Bermasalah'}
+                                                    </Badge>
+                                                    {row.value_confirmed && (
+                                                        <Badge variant="outline">Terkonfirmasi</Badge>
+                                                    )}
                                                     {row.ai_confidence != null && (
                                                         <Badge variant="secondary" className="text-[10px]">
                                                             AI {Math.round(row.ai_confidence * 100)}%
                                                         </Badge>
                                                     )}
-                                                    {row.ai_reason && <span>{row.ai_reason}</span>}
+                                                </div>
+                                                {isDraft && (
+                                                    <Button
+                                                        type="button"
+                                                        variant="outline"
+                                                        size="sm"
+                                                        disabled={savingRowId === row.id}
+                                                        onClick={() => saveSingleRow(row)}
+                                                    >
+                                                        <Save className="size-3.5" />
+                                                        {savingRowId === row.id ? 'Menyimpan...' : 'Simpan Baris'}
+                                                    </Button>
+                                                )}
+                                            </div>
+
+                                            {row.validation_status === 'flagged' && row.validation_errors && (
+                                                <div className="border-b bg-destructive/5 px-3 py-1.5 text-xs font-medium text-destructive">
+                                                    {formatErrors(row.validation_errors)}
                                                 </div>
                                             )}
-                                        </TableCell>
-                                        <TableCell className="whitespace-nowrap">
-                                            <Badge variant={row.validation_status === 'valid' ? 'success' : 'warning'}>
-                                                {row.validation_status === 'valid' ? (
-                                                    <span className="flex items-center gap-1">
-                                                        <CheckCircle2 className="size-3" /> Valid
-                                                    </span>
-                                                ) : (
-                                                    'Bermasalah'
-                                                )}
-                                            </Badge>
-                                        </TableCell>
-                                        <TableCell className="whitespace-nowrap">
-                                            <Badge variant="outline">{row.reconciliation_status}</Badge>
-                                        </TableCell>
-                                        <TableCell className="text-right whitespace-nowrap">
-                                            {isDraft && (
-                                                <Button
-                                                    variant={row.validation_status === 'flagged' ? 'outline' : 'ghost'}
-                                                    size="sm"
-                                                    onClick={() => openEditRow(row)}
-                                                >
-                                                    <Pencil className="size-3.5" />
-                                                    Perbaiki
-                                                </Button>
-                                            )}
-                                        </TableCell>
-                                    </TableRow>
-                                ))
-                            )}
-                        </TableBody>
-                    </Table>
-                </CardContent>
-            </Card>
 
-            <Dialog open={Boolean(editingRow)} onOpenChange={(open) => !open && setEditingRow(null)}>
-                <DialogContent className="sm:max-w-lg">
-                    <DialogHeader>
-                        <DialogTitle>Perbaiki Baris #{editingRow?.row_number}</DialogTitle>
-                        <DialogDescription>Ubah nilai baris ini lalu validasi ulang.</DialogDescription>
-                    </DialogHeader>
-                    <form onSubmit={submitRowEdit} className="space-y-4">
-                        <div className="max-h-72 space-y-3 overflow-y-auto pr-1">
-                            {Object.entries(rowValues).map(([key, val]) => {
-                                const mappedTarget = mapping[key] || key;
-                                const col = columnByKey[mappedTarget];
-                                return (
-                                    <div key={key} className="space-y-1.5">
-                                        <Label htmlFor={`row-edit-${key}`} className="text-xs">
-                                            {col ? `${col.display_label} (${key})` : key}
-                                            {col?.is_required && <span className="ml-1 text-destructive">*</span>}
-                                        </Label>
-                                        <Input
-                                            id={`row-edit-${key}`}
-                                            value={val}
-                                            onChange={(e) =>
-                                                setRowValues((prev) => ({
-                                                    ...prev,
-                                                    [key]: e.target.value,
-                                                }))
-                                            }
-                                        />
-                                    </div>
-                                );
-                            })}
+                                            <div className="divide-y">
+                                                {keys.map((key) => {
+                                                    const mappedTarget = mapping[key] || key;
+                                                    const col = columnByKey[mappedTarget];
+                                                    const originalVal = formatCellValue(row.raw_data?.[key]);
+                                                    const suggestedVal =
+                                                        row.suggested_data?.[mappedTarget] ??
+                                                        row.suggested_data?.[key] ??
+                                                        '';
+                                                    const editedVal = currentEdits[key] ?? originalVal;
+                                                    const hasSuggestionDiff =
+                                                        suggestedVal !== '' && suggestedVal !== originalVal;
+
+                                                    return (
+                                                        <div
+                                                            key={key}
+                                                            className="grid grid-cols-1 items-center gap-2 p-2.5 md:grid-cols-12"
+                                                        >
+                                                            <div className="md:col-span-3">
+                                                                <p className="text-xs font-medium">
+                                                                    {col ? col.display_label : key}
+                                                                    {col?.is_required && (
+                                                                        <span className="ml-1 text-destructive">*</span>
+                                                                    )}
+                                                                </p>
+                                                                <p className="font-mono text-[11px] text-muted-foreground">
+                                                                    {mappedTarget}
+                                                                </p>
+                                                            </div>
+
+                                                            <div className="md:col-span-4">
+                                                                <div className="flex items-center gap-2 rounded-md border border-rose-200 bg-rose-50/70 px-2.5 py-1.5 font-mono text-xs text-rose-950 dark:border-rose-900/40 dark:bg-rose-950/20 dark:text-rose-200">
+                                                                    <Minus className="size-3 shrink-0 text-rose-600" />
+                                                                    <span className="truncate">
+                                                                        {originalVal || '—'}
+                                                                    </span>
+                                                                </div>
+                                                            </div>
+
+                                                            <div className="md:col-span-5">
+                                                                <div
+                                                                    className={cn(
+                                                                        'flex items-center gap-2 rounded-md border px-2 py-1',
+                                                                        hasSuggestionDiff || editedVal !== originalVal
+                                                                            ? 'border-emerald-200 bg-emerald-50/70 dark:border-emerald-900/40 dark:bg-emerald-950/20'
+                                                                            : 'border-border bg-background',
+                                                                    )}
+                                                                >
+                                                                    <Plus className="size-3 shrink-0 text-emerald-600" />
+                                                                    <Input
+                                                                        disabled={!isDraft}
+                                                                        className="h-7 border-0 bg-transparent px-1 font-mono text-xs shadow-none focus-visible:ring-0"
+                                                                        value={editedVal}
+                                                                        onChange={(e) =>
+                                                                            updateCellEdit(row.id, key, e.target.value)
+                                                                        }
+                                                                    />
+                                                                    {hasSuggestionDiff && (
+                                                                        <Badge
+                                                                            variant="secondary"
+                                                                            className="shrink-0 text-[10px]"
+                                                                        >
+                                                                            Saran: {suggestedVal}
+                                                                        </Badge>
+                                                                    )}
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    );
+                                })
+                            )}
+
+                            <div className="flex items-center justify-between pt-2">
+                                <Button variant="outline" size="sm" onClick={() => setCurrentStep(2)}>
+                                    <ArrowLeft className="size-4" />
+                                    Kembali ke Review Kolom
+                                </Button>
+                                {!isDraft && (
+                                    <Button size="sm" onClick={() => setCurrentStep(4)}>
+                                        Lanjut ke Ringkasan Kirim
+                                        <ArrowRight className="size-4" />
+                                    </Button>
+                                )}
+                            </div>
+                        </CardContent>
+                    </Card>
+                </div>
+            )}
+
+            {/* Step 4: Kirim ke PIC Master */}
+            {currentStep === 4 && (
+                <Card>
+                    <CardHeader>
+                        <CardTitle className="text-base">Step 4: Kirim Laporan ke PIC Master</CardTitle>
+                        <CardDescription>
+                            Periksa ringkasan akhir sebelum mengirim laporan ke antrean rekonsiliasi PIC Master.
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                        <div className="grid gap-3 sm:grid-cols-3">
+                            <div className="rounded-lg border p-4">
+                                <p className="text-xs text-muted-foreground">Total Baris</p>
+                                <p className="mt-1 text-2xl font-bold">{batch.total_rows}</p>
+                            </div>
+                            <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-4 dark:border-emerald-900/40 dark:bg-emerald-950/10">
+                                <p className="text-xs text-emerald-700 dark:text-emerald-300">Baris Valid</p>
+                                <p className="mt-1 text-2xl font-bold text-emerald-700 dark:text-emerald-300">
+                                    {batch.valid_rows}
+                                </p>
+                            </div>
+                            <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-4 dark:border-amber-900/40 dark:bg-amber-950/10">
+                                <p className="text-xs text-amber-700 dark:text-amber-300">Baris Bermasalah</p>
+                                <p className="mt-1 text-2xl font-bold text-amber-700 dark:text-amber-300">
+                                    {batch.flagged_rows}
+                                </p>
+                            </div>
                         </div>
-                        <DialogFooter>
-                            <Button type="button" variant="outline" onClick={() => setEditingRow(null)}>
-                                Batal
+
+                        {batch.flagged_rows > 0 && (
+                            <Alert variant="destructive">
+                                <AlertTriangle className="size-4" />
+                                <AlertDescription>
+                                    Masih ada {batch.flagged_rows} baris bermasalah. Kembali ke Step 2 atau Step 3 untuk
+                                    memperbaiki sebelum mengirim ke PIC Master.
+                                </AlertDescription>
+                            </Alert>
+                        )}
+
+                        {!isDraft && (
+                            <Alert>
+                                <CheckCircle2 className="size-4 text-emerald-600" />
+                                <AlertDescription>
+                                    Laporan ini sudah dikirim dengan status{' '}
+                                    <span className="font-semibold">{batch.status}</span>.
+                                </AlertDescription>
+                            </Alert>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                            <Button variant="outline" size="sm" onClick={() => setCurrentStep(3)}>
+                                <ArrowLeft className="size-4" />
+                                Kembali ke Review Value
                             </Button>
-                            <Button type="submit" disabled={savingRow}>
-                                {savingRow ? 'Menyimpan...' : 'Simpan & Validasi'}
-                            </Button>
-                        </DialogFooter>
-                    </form>
-                </DialogContent>
-            </Dialog>
+
+                            {isDraft && (
+                                <Button
+                                    onClick={submitToReconciliation}
+                                    disabled={submittingBatch || batch.total_rows === 0 || batch.flagged_rows > 0}
+                                >
+                                    <Send className="size-4" />
+                                    {submittingBatch ? 'Mengirim...' : 'Kirim Laporan ke PIC Master'}
+                                </Button>
+                            )}
+                        </div>
+                    </CardContent>
+                </Card>
+            )}
         </AppLayout>
     );
 }

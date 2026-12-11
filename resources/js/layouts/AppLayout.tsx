@@ -9,6 +9,8 @@ import {
     FileClock,
     FileSpreadsheet,
     GitCompareArrows,
+    History,
+    KeyRound,
     Layers,
     LayoutDashboard,
     LogOut,
@@ -150,6 +152,12 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
             visible: Boolean(can?.viewMasterData),
         },
         {
+            label: 'Riwayat Upload Divisi',
+            href: '/division-uploads',
+            icon: History,
+            visible: Boolean(can?.manageDictionary || can?.manageUsers || can?.viewAuditLogs),
+        },
+        {
             label: 'Kawasan / Instansi',
             href: '/instansis',
             icon: Building2,
@@ -165,6 +173,12 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
             label: 'Pengguna',
             href: '/users',
             icon: Users,
+            visible: Boolean(can?.manageUsers),
+        },
+        {
+            label: 'Manajemen Role',
+            href: '/roles',
+            icon: KeyRound,
             visible: Boolean(can?.manageUsers),
         },
         {

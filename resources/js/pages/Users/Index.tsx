@@ -52,6 +52,7 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
     const [search, setSearch] = useState(filters?.search ?? '');
     const [roleFilter, setRoleFilter] = useState(filters?.role ?? 'all');
     const [instansiFilter, setInstansiFilter] = useState(filters?.instansi_id ?? 'all');
+    const [viewTab, setViewTab] = useState<'all' | 'admin'>('all');
     const [dialogOpen, setDialogOpen] = useState(false);
     const [editing, setEditing] = useState<User | null>(null);
     const [deactivating, setDeactivating] = useState<User | null>(null);
@@ -165,6 +166,8 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
     };
 
     const availableRoles = isTI ? ALL_ROLES : ALL_ROLES.filter((r) => r !== 'ti');
+    const displayedUsers =
+        viewTab === 'admin' ? users.data.filter((u) => u.role === 'admin' || u.role === 'ti') : users.data;
 
     return (
         <AppLayout title="Manajemen Pengguna">
@@ -179,6 +182,32 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                         </CardDescription>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex items-center rounded-md border p-0.5">
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant={viewTab === 'all' ? 'default' : 'ghost'}
+                                className="h-7 px-2.5 text-xs"
+                                onClick={() => setViewTab('all')}
+                            >
+                                Semua User
+                            </Button>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant={viewTab === 'admin' ? 'default' : 'ghost'}
+                                className="h-7 px-2.5 text-xs"
+                                onClick={() => {
+                                    setViewTab('admin');
+                                    if (roleFilter !== 'all' && roleFilter !== 'admin' && roleFilter !== 'ti') {
+                                        setRoleFilter('all');
+                                        applyFilters(search, 'all', instansiFilter);
+                                    }
+                                }}
+                            >
+                                Manajemen Admin
+                            </Button>
+                        </div>
                         <SearchableSelect
                             value={roleFilter}
                             onValueChange={(value) => {
@@ -242,14 +271,16 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                             </TableRow>
                         </TableHeader>
                         <TableBody>
-                            {users.data.length === 0 ? (
+                            {displayedUsers.length === 0 ? (
                                 <TableRow>
                                     <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
-                                        Tidak ada data pengguna.
+                                        {viewTab === 'admin'
+                                            ? 'Tidak ada akun Admin atau TI pada halaman ini.'
+                                            : 'Tidak ada data pengguna.'}
                                     </TableCell>
                                 </TableRow>
                             ) : (
-                                users.data.map((item) => {
+                                displayedUsers.map((item) => {
                                     const canModify = isTI || item.role !== 'ti';
                                     const isSelf = item.id === currentUser?.id;
                                     return (

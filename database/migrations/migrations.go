@@ -17,4 +17,5 @@ var All = []db.Migration{
 	{Name: "2026_12_10_000009_update_fase4_issues_tables", Run: updateFase4IssuesTables},
 	{Name: "2026_12_10_000010_add_category_to_instansis", Run: addCategoryToInstansis},
 	{Name: "2026_12_10_000011_create_dictionary_categories_table", Run: createDictionaryCategoriesTable},
+	{Name: "2026_12_11_000012_add_wizard_and_value_dictionary_support", Run: addWizardAndValueDictionarySupport},
 }

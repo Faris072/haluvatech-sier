@@ -8,6 +8,7 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
+	"app/handlers/adminviews"
 	"app/handlers/auditlogs"
 	"app/handlers/dashboard"
 	"app/handlers/dictionary"
@@ -59,6 +60,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Delete("/users/{user}", users.Destroy).Name("users.destroy")
 
 		route.Get("/audit-logs", auditlogs.Index).Name("auditlogs.index")
+		route.Get("/division-uploads", adminviews.DivisionUploads).Name("divisionuploads.index")
+		route.Get("/roles", adminviews.Roles).Name("roles.index")
 
 		route.Get("/lookups/instansis", lookups.Instansis)
 		route.Get("/lookups/divisis", lookups.Divisis)
@@ -90,8 +93,11 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/submissions/import", submissions.ImportCSV)
 		route.Post("/submissions/form", submissions.StoreForm)
 		route.Post("/submissions/manual", submissions.StoreForm)
+		route.Post("/submissions/hardfile", submissions.StoreHardfileOCR)
+		route.Post("/submissions/integrate", submissions.StoreIntegration)
 		route.Get("/submissions/{batch}", submissions.Show).Name("submissions.show")
 		route.Put("/submissions/{batch}/mapping", submissions.UpdateMapping)
+		route.Post("/submissions/{batch}/confirm-values", submissions.ConfirmValues)
 		route.Put("/submissions/{batch}/rows/{row}", submissions.UpdateRow)
 		route.Post("/submissions/{batch}/submit", submissions.Submit)
 		route.Post("/submissions/{batch}/ai-suggest", submissions.AISuggest)

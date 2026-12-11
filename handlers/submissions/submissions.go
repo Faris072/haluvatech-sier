@@ -77,6 +77,75 @@ func (f *StoreStandardForm) Rules() validation.Rules {
 	)
 }
 
+type HardfileOCRForm struct {
+	EntityType  string      `json:"entity_type"`
+	PeriodMonth string      `json:"period_month"`
+	InstansiID  *int64      `json:"instansi_id"`
+	DivisiID    *int64      `json:"divisi_id"`
+	File        *web.Upload `json:"file"`
+}
+
+func (HardfileOCRForm) Authorize(r *web.Request) error {
+	return auth.Authorize(r, policies.SubmitData())
+}
+
+func (f *HardfileOCRForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.EntityType, rule.Required, rule.Max(64)),
+		rule.Field(&f.PeriodMonth, rule.Required, rule.Regex(periodMonthPattern)),
+		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
+		rule.Field(&f.DivisiID, model.Exists[models.Divisi]()),
+		rule.Field(&f.File, rule.Required),
+	)
+}
+
+type IntegrationForm struct {
+	EntityType  string           `json:"entity_type"`
+	PeriodMonth string           `json:"period_month"`
+	InstansiID  *int64           `json:"instansi_id"`
+	DivisiID    *int64           `json:"divisi_id"`
+	SourceApp   string           `json:"source_app"`
+	Rows        []map[string]any `json:"rows"`
+}
+
+func (IntegrationForm) Authorize(r *web.Request) error {
+	return auth.Authorize(r, policies.SubmitData())
+}
+
+func (f *IntegrationForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.EntityType, rule.Required, rule.Max(64)),
+		rule.Field(&f.PeriodMonth, rule.Required, rule.Regex(periodMonthPattern)),
+		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
+		rule.Field(&f.DivisiID, model.Exists[models.Divisi]()),
+		rule.Field(&f.SourceApp, rule.Max(128)),
+	)
+}
+
+type ConfirmValueRow struct {
+	ID   int64          `json:"id"`
+	Data map[string]any `json:"data"`
+}
+
+type ConfirmValuesForm struct {
+	Rows []ConfirmValueRow `json:"rows"`
+
+	batch models.ImportBatch
+}
+
+func (f *ConfirmValuesForm) Authorize(r *web.Request) error {
+	if err := auth.Authorize(r, policies.AccessBatch(f.batch)); err != nil {
+		return err
+	}
+	return auth.Authorize(r, policies.SubmitData())
+}
+
+func (f *ConfirmValuesForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Rows, rule.Required),
+	)
+}
+
 type UpdateMappingForm struct {
 	ColumnMapping   map[string]string `json:"column_mapping"`
 	SaveSuggestions bool              `json:"save_suggestions"`
@@ -377,6 +446,225 @@ func StoreForm(r *web.Request) *web.Response {
 	return web.Redirect(fmt.Sprintf("/submissions/%d", batch.ID))
 }
 
+func StoreHardfileOCR(r *web.Request) *web.Response {
+	form, err := r.Validate[HardfileOCRForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	user := models.CurrentUser(r)
+	instansiID, divisiID, err := resolveActorScope(r, user, form.InstansiID, form.DivisiID)
+	if err != nil {
+		return web.Invalid("divisi_id", err.Error())
+	}
+
+	tmpl, cols, err := findActiveTemplate(r, form.EntityType, instansiID)
+	if err != nil {
+		return web.Invalid("entity_type", "Template Format aktif untuk pilihan ini belum tersedia.")
+	}
+
+	f, err := form.File.Open()
+	if err != nil {
+		return web.Invalid("file", "Gagal membaca berkas hardfile.")
+	}
+	content, readErr := io.ReadAll(f)
+	_ = f.Close()
+	if readErr != nil {
+		return web.Invalid("file", "Gagal membaca isi berkas hardfile.")
+	}
+
+	ocrRes, err := services.From(r).OCR.ExtractText(r, form.File.Name, form.File.ContentType(), content)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	parsedRows := parseOCRTextToRows(ocrRes.ExtractedText, cols)
+	headers := make([]string, len(cols))
+	colMapping := make(map[string]string, len(cols))
+	for i, c := range cols {
+		headers[i] = c.ColumnKey
+		colMapping[c.ColumnKey] = c.ColumnKey
+	}
+	headersJSON := db.NewJSON(headers)
+	mappingJSON := db.NewJSON(colMapping)
+
+	batch := models.ImportBatch{
+		InstansiID:    instansiID,
+		DivisiID:      divisiID,
+		UploadedBy:    user.ID,
+		EntityType:    form.EntityType,
+		TemplateID:    tmpl.ID,
+		PeriodMonth:   form.PeriodMonth,
+		FileName:      &form.File.Name,
+		SourceType:    models.SourceHardfile,
+		SourceHeaders: &headersJSON,
+		ColumnMapping: &mappingJSON,
+		Status:        models.BatchDraft,
+		WizardStep:    2,
+	}
+
+	ocrText := ocrRes.ExtractedText
+	err = db.Transaction(r, func(ctx context.Context) error {
+		if err := model.Create(ctx, &batch); err != nil {
+			return err
+		}
+		for idx, rawRow := range parsedRows {
+			row := models.SubmissionRow{
+				BatchID:              batch.ID,
+				RowNumber:            idx + 1,
+				RawData:              db.NewJSON(rawRow),
+				OperationType:        "new",
+				ValidationStatus:     models.RowValid,
+				ReconciliationStatus: models.ReconcilePending,
+				OCRExtractedText:     &ocrText,
+			}
+			if err := model.Create(ctx, &row); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := actions.ValidateBatchRows(r, &batch, cols); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Hardfile berhasil dipindai OCR dan disimpan sebagai draf.")
+	return web.Redirect(fmt.Sprintf("/submissions/%d", batch.ID))
+}
+
+func StoreIntegration(r *web.Request) *web.Response {
+	form, err := r.Validate[IntegrationForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	if len(form.Rows) == 0 {
+		return web.Invalid("rows", "Minimal satu baris data integrasi harus diisi.")
+	}
+
+	user := models.CurrentUser(r)
+	instansiID, divisiID, err := resolveActorScope(r, user, form.InstansiID, form.DivisiID)
+	if err != nil {
+		return web.Invalid("divisi_id", err.Error())
+	}
+
+	tmpl, cols, err := findActiveTemplate(r, form.EntityType, instansiID)
+	if err != nil {
+		return web.Invalid("entity_type", "Template Format aktif untuk pilihan ini belum tersedia.")
+	}
+
+	headerSet := make(map[string]bool)
+	headers := make([]string, 0)
+	for _, row := range form.Rows {
+		for k := range row {
+			if !headerSet[k] {
+				headerSet[k] = true
+				headers = append(headers, k)
+			}
+		}
+	}
+	headersJSON := db.NewJSON(headers)
+
+	suggested := actions.SuggestColumnMapping(r, form.EntityType, &instansiID, headers, cols)
+	mappingJSON := db.NewJSON(suggested)
+
+	var fileName *string
+	if trimmedApp := strings.TrimSpace(form.SourceApp); trimmedApp != "" {
+		fileName = &trimmedApp
+	}
+
+	batch := models.ImportBatch{
+		InstansiID:    instansiID,
+		DivisiID:      divisiID,
+		UploadedBy:    user.ID,
+		EntityType:    form.EntityType,
+		TemplateID:    tmpl.ID,
+		PeriodMonth:   form.PeriodMonth,
+		FileName:      fileName,
+		SourceType:    models.SourceIntegration,
+		SourceHeaders: &headersJSON,
+		ColumnMapping: &mappingJSON,
+		Status:        models.BatchDraft,
+		WizardStep:    2,
+	}
+
+	err = db.Transaction(r, func(ctx context.Context) error {
+		if err := model.Create(ctx, &batch); err != nil {
+			return err
+		}
+		for idx, rawRow := range form.Rows {
+			row := models.SubmissionRow{
+				BatchID:              batch.ID,
+				RowNumber:            idx + 1,
+				RawData:              db.NewJSON(maps.Clone(rawRow)),
+				OperationType:        "new",
+				ValidationStatus:     models.RowValid,
+				ReconciliationStatus: models.ReconcilePending,
+			}
+			if err := model.Create(ctx, &row); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := actions.ValidateBatchRows(r, &batch, cols); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Data integrasi berhasil dimuat sebagai draf.")
+	return web.Redirect(fmt.Sprintf("/submissions/%d", batch.ID))
+}
+
+func parseOCRTextToRows(text string, cols []models.DataDictionaryColumn) []map[string]any {
+	lines := strings.Split(text, "\n")
+	rows := make([]map[string]any, 0)
+	kvMap := make(map[string]any)
+
+	for _, rawLine := range lines {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		if strings.Contains(line, ",") {
+			parts := strings.Split(line, ",")
+			row := make(map[string]any, len(cols))
+			for i, c := range cols {
+				if i < len(parts) {
+					row[c.ColumnKey] = strings.TrimSpace(parts[i])
+				}
+			}
+			if len(row) > 0 {
+				rows = append(rows, row)
+			}
+			continue
+		}
+		if key, val, ok := strings.Cut(line, ":"); ok {
+			cleanKey := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(key), " ", "_"))
+			kvMap[cleanKey] = strings.TrimSpace(val)
+		}
+	}
+
+	if len(rows) == 0 {
+		if len(kvMap) > 0 {
+			rows = append(rows, kvMap)
+		} else {
+			fallback := map[string]any{}
+			if len(cols) > 0 {
+				fallback[cols[0].ColumnKey] = strings.TrimSpace(text)
+			}
+			rows = append(rows, fallback)
+		}
+	}
+	return rows
+}
+
 func Show(r *web.Request) *web.Response {
 	batch, err := model.FromRoute[models.ImportBatch](r, "batch")
 	if err != nil {
@@ -460,8 +748,75 @@ func UpdateMapping(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", "Pemetaan kolom berhasil disimpan dan divalidasi ulang.")
+	if err := actions.SuggestRowValues(r, &batch); err != nil {
+		return web.Fail(err)
+	}
 
+	if err := model.Update(r, &batch, db.Values{"wizard_step": 3}); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Pemetaan kolom berhasil disimpan. Lanjut ke tahap konfirmasi nilai.")
+
+	return web.Back()
+}
+
+func ConfirmValues(r *web.Request) *web.Response {
+	batch, err := model.FromRoute[models.ImportBatch](r, "batch")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form := ConfirmValuesForm{batch: batch}
+	if err := r.ValidateInto(&form); err != nil {
+		return web.Fail(err)
+	}
+	if batch.Status != models.BatchDraft {
+		return web.Invalid("status", "Hanya batch berstatus draf yang dapat dikonfirmasi.")
+	}
+
+	cols, err := loadTemplateColumns(r, batch.TemplateID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = db.Transaction(r, func(ctx context.Context) error {
+		for _, item := range form.Rows {
+			row, findErr := model.Query[models.SubmissionRow]().
+				WhereEq("id", item.ID).
+				WhereEq("batch_id", batch.ID).
+				First(ctx)
+			if findErr != nil {
+				continue
+			}
+
+			raw := maps.Clone(row.RawData.V)
+			if raw == nil {
+				raw = make(map[string]any)
+			}
+			for k, v := range item.Data {
+				raw[k] = v
+			}
+			rawJSON := db.NewJSON(raw)
+			if err := model.Update(ctx, &row, db.Values{
+				"raw_data":        rawJSON,
+				"value_confirmed": true,
+			}); err != nil {
+				return err
+			}
+		}
+
+		return model.Update(ctx, &batch, db.Values{"wizard_step": 4})
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := actions.ValidateBatchRows(r, &batch, cols); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Nilai baris berhasil dikonfirmasi. Siap untuk diajukan.")
 	return web.Back()
 }
 

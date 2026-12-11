@@ -36,9 +36,15 @@ const (
 )
 
 const (
-	AnomalyIntraDuplicate = "intra_duplicate"
-	AnomalyInterDuplicate = "inter_duplicate"
-	AnomalyValueAnomaly   = "value_anomaly"
+	AnomalyIntraDuplicate  = "intra_duplicate"
+	AnomalyInterDuplicate  = "inter_duplicate"
+	AnomalyValueAnomaly    = "value_anomaly"
+	AnomalyUnregisteredRef = "unregistered_ref"
+)
+
+const (
+	SourceHardfile    = "hardfile"
+	SourceIntegration = "integration"
 )
 
 type ImportBatch struct {
@@ -54,6 +60,7 @@ type ImportBatch struct {
 	SourceHeaders *db.JSON[[]string]          `json:"source_headers"`
 	ColumnMapping *db.JSON[map[string]string] `json:"column_mapping"`
 	Status        BatchStatus                 `json:"status" db:",default"`
+	WizardStep    int                         `json:"wizard_step" db:",default"`
 	TotalRows     int                         `json:"total_rows" db:",default"`
 	ValidRows     int                         `json:"valid_rows" db:",default"`
 	FlaggedRows   int                         `json:"flagged_rows" db:",default"`
@@ -84,6 +91,8 @@ type SubmissionRow struct {
 	RawData              db.JSON[map[string]any]  `json:"raw_data"`
 	NormalizedData       *db.JSON[map[string]any] `json:"normalized_data"`
 	SensitiveData        *db.JSON[map[string]any] `json:"sensitive_data"`
+	SuggestedData        *db.JSON[map[string]string] `json:"suggested_data"`
+	ValueConfirmed       bool                     `json:"value_confirmed" db:",default"`
 	OperationType        string                   `json:"operation_type" db:",default"`
 	MatchedMasterID      *int64                   `json:"matched_master_id"`
 	ValidationStatus     RowValidationStatus      `json:"validation_status" db:",default"`

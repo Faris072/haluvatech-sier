@@ -65,6 +65,99 @@ func normalizeForDistance(s string) string {
 	return strings.ToLower(strings.Join(strings.Fields(s), " "))
 }
 
+// SuggestRowValues matches cell values in a batch against suggestion_dictionary
+// entries with scope='value' and populates row.SuggestedData.
+func SuggestRowValues(ctx context.Context, batch *models.ImportBatch) error {
+	sugs, err := model.Query[models.SuggestionDictionary]().
+		WhereEq("entity_type", batch.EntityType).
+		WhereEq("scope", models.SuggestionScopeValue).
+		WhereIn("status", []string{models.SuggestionApproved, models.SuggestionAISuggested}).
+		WhereGroup(func(b *model.Builder[models.SuggestionDictionary]) *model.Builder[models.SuggestionDictionary] {
+			return b.WhereNull("instansi_id").OrWhereEq("instansi_id", batch.InstansiID)
+		}).
+		Get(ctx)
+	if err != nil {
+		return err
+	}
+	if len(sugs) == 0 {
+		return nil
+	}
+
+	// valueMap[target_column_key][lowercase_raw_term] = canonical SourceTerm
+	valueMap := make(map[string]map[string]string)
+	for _, s := range sugs {
+		colKey := strings.ToLower(strings.TrimSpace(s.TargetColumnKey))
+		if valueMap[colKey] == nil {
+			valueMap[colKey] = make(map[string]string)
+		}
+		canonical := strings.TrimSpace(s.SourceTerm)
+		if canonical == "" {
+			continue
+		}
+		for _, term := range s.EffectiveRawTerms() {
+			tKey := strings.ToLower(strings.TrimSpace(term))
+			if tKey != "" {
+				valueMap[colKey][tKey] = canonical
+			}
+		}
+	}
+
+	rows, err := model.Query[models.SubmissionRow]().
+		WhereEq("batch_id", batch.ID).
+		OrderBy("row_number").
+		Get(ctx)
+	if err != nil {
+		return err
+	}
+
+	for i := range rows {
+		row := &rows[i]
+		src := map[string]any{}
+		if row.NormalizedData != nil && len(row.NormalizedData.V) > 0 {
+			src = row.NormalizedData.V
+		} else if row.RawData.V != nil {
+			src = row.RawData.V
+		}
+
+		suggested := make(map[string]string)
+		for k, v := range src {
+			strVal := strings.TrimSpace(fmt.Sprint(v))
+			if strVal == "" || v == nil {
+				continue
+			}
+			lKey := strings.ToLower(k)
+			lVal := strings.ToLower(strVal)
+			if colRules, ok := valueMap[lKey]; ok {
+				if canonical, found := colRules[lVal]; found && canonical != strVal {
+					suggested[k] = canonical
+				}
+			}
+		}
+
+		var sugJSON *db.JSON[map[string]string]
+		if len(suggested) > 0 {
+			wrapped := db.NewJSON(suggested)
+			sugJSON = &wrapped
+		}
+		if err := model.Update(ctx, row, db.Values{"suggested_data": sugJSON}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func isReferenceColumn(col models.DataDictionaryColumn) bool {
+	if col.RelationTarget != nil && strings.TrimSpace(*col.RelationTarget) != "" {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(col.ColumnKey)) {
+	case "kavling", "kode_kavling", "kode_lokasi", "lokasi":
+		return true
+	default:
+		return false
+	}
+}
+
 // ReconcileBatch compares valid rows in batch against published master_records,
 // earlier rows in the same batch (intra-batch), and pending rows in other
 // submitted batches (inter-pending-batch), populating master_code, display_name,
@@ -82,6 +175,14 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 	masters, err := model.Query[models.MasterRecord]().
 		WhereEq("instansi_id", batch.InstansiID).
 		WhereEq("entity_type", batch.EntityType).
+		WhereEq("status", models.MasterPublished).
+		Get(ctx)
+	if err != nil {
+		return err
+	}
+
+	allPublishedMasters, err := model.Query[models.MasterRecord]().
+		WhereEq("instansi_id", batch.InstansiID).
 		WhereEq("status", models.MasterPublished).
 		Get(ctx)
 	if err != nil {
@@ -239,6 +340,45 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 					}
 					at := models.AnomalyInterDuplicate
 					anomalyType = &at
+				}
+			}
+		}
+
+		// Unregistered reference check (kavling, kode_kavling, kode_lokasi, lokasi, or RelationTarget).
+		if anomalyType == nil {
+			var normData, sensData map[string]any
+			if row.NormalizedData != nil {
+				normData = row.NormalizedData.V
+			}
+			if row.SensitiveData != nil {
+				sensData = row.SensitiveData.V
+			}
+			for _, col := range cols {
+				if !isReferenceColumn(col) {
+					continue
+				}
+				val := strings.TrimSpace(lookupRowValue(normData, sensData, col.ColumnKey))
+				if val == "" {
+					continue
+				}
+				lVal := strings.ToLower(val)
+				found := false
+				for _, m := range allPublishedMasters {
+					if col.RelationTarget != nil && *col.RelationTarget != "" && m.EntityType != *col.RelationTarget {
+						continue
+					}
+					if strings.ToLower(m.MasterCode) == lVal || strings.ToLower(m.Name) == lVal {
+						found = true
+						break
+					}
+				}
+				if !found {
+					at := models.AnomalyUnregisteredRef
+					anomalyType = &at
+					if col.RelationTarget == nil || strings.TrimSpace(*col.RelationTarget) == "" {
+						recStatus = models.ReconcileConflict
+					}
+					break
 				}
 			}
 		}
