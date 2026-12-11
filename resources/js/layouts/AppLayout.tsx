@@ -126,66 +126,92 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
             ]
           : [];
 
-    const navItems: NavItem[] = [
+    const navGroups: { title: string; items: NavItem[] }[] = [
         {
-            label: 'Dashboard',
-            href: '/dashboard',
-            icon: LayoutDashboard,
-            visible: true,
+            title: 'Utama',
+            items: [
+                {
+                    label: 'Dashboard',
+                    href: '/dashboard',
+                    icon: LayoutDashboard,
+                    visible: true,
+                },
+            ],
         },
         {
-            label: 'Kamus Data & Saran',
-            href: '/dictionary',
-            icon: BookOpen,
-            visible: Boolean(can?.manageDictionary),
+            title: 'Tata Kelola Data',
+            items: [
+                {
+                    label: 'Template Master Data',
+                    href: '/templates',
+                    icon: TableProperties,
+                    visible: Boolean(can?.manageTemplates ?? can?.manageDictionary),
+                },
+                {
+                    label: 'Kamus Data & Saran',
+                    href: '/dictionary',
+                    icon: BookOpen,
+                    visible: Boolean(can?.manageDictionary),
+                },
+                {
+                    label: 'Master Data',
+                    href: '/master-data',
+                    icon: Database,
+                    visible: Boolean(can?.viewMasterData),
+                },
+                {
+                    label: 'Rekapitulasi',
+                    href: '/recap',
+                    icon: BarChart3,
+                    visible: Boolean(can?.viewRecap),
+                },
+                {
+                    label: 'Riwayat Upload Divisi',
+                    href: '/division-uploads',
+                    icon: History,
+                    visible: Boolean(can?.manageDictionary || can?.manageUsers || can?.viewAuditLogs),
+                },
+            ],
         },
         {
-            label: 'Template Master Data',
-            href: '/templates',
-            icon: TableProperties,
-            visible: Boolean(can?.manageTemplates ?? can?.manageDictionary),
+            title: 'Organisasi',
+            items: [
+                {
+                    label: 'Kawasan / Instansi',
+                    href: '/instansis',
+                    icon: Building2,
+                    visible: Boolean(can?.manageOrgs ?? can?.manageInstansi),
+                },
+                {
+                    label: 'Divisi',
+                    href: '/divisis',
+                    icon: Layers,
+                    visible: Boolean(can?.manageOrgs ?? can?.manageDivisi),
+                },
+            ],
         },
         {
-            label: 'Master Data',
-            href: '/master-data',
-            icon: Database,
-            visible: Boolean(can?.viewMasterData),
-        },
-        {
-            label: 'Riwayat Upload Divisi',
-            href: '/division-uploads',
-            icon: History,
-            visible: Boolean(can?.manageDictionary || can?.manageUsers || can?.viewAuditLogs),
-        },
-        {
-            label: 'Kawasan / Instansi',
-            href: '/instansis',
-            icon: Building2,
-            visible: Boolean(can?.manageOrgs ?? can?.manageInstansi),
-        },
-        {
-            label: 'Divisi',
-            href: '/divisis',
-            icon: Layers,
-            visible: Boolean(can?.manageOrgs ?? can?.manageDivisi),
-        },
-        {
-            label: 'Pengguna',
-            href: '/users',
-            icon: Users,
-            visible: Boolean(can?.manageUsers),
-        },
-        {
-            label: 'Manajemen Role',
-            href: '/roles',
-            icon: KeyRound,
-            visible: Boolean(can?.manageUsers),
-        },
-        {
-            label: 'Audit Log',
-            href: '/audit-logs',
-            icon: FileClock,
-            visible: Boolean(can?.viewAuditLogs),
+            title: 'Akses & Audit',
+            items: [
+                {
+                    label: 'Pengguna',
+                    href: '/users',
+                    icon: Users,
+                    visible: Boolean(can?.manageUsers),
+                },
+                {
+                    label: 'Manajemen Role',
+                    href: '/roles',
+                    icon: KeyRound,
+                    visible: Boolean(can?.manageUsers),
+                },
+                {
+                    label: 'Audit Log',
+                    href: '/audit-logs',
+                    icon: FileClock,
+                    visible: Boolean(can?.viewAuditLogs),
+                },
+            ],
         },
     ];
 
@@ -215,29 +241,38 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
                 </div>
             </div>
             <Separator className="bg-sidebar-border" />
-            <nav className="flex-1 space-y-1 p-3">
-                {navItems
-                    .filter((item) => item.visible)
-                    .map((item) => {
-                        const Icon = item.icon;
-                        const active = isActive(item.href);
-                        return (
-                            <Link
-                                key={item.href}
-                                href={item.href}
-                                onClick={() => setSidebarOpen(false)}
-                                className={cn(
-                                    'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
-                                    active
-                                        ? 'bg-sidebar-accent text-sidebar-accent-foreground'
-                                        : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground',
-                                )}
-                            >
-                                <Icon className="size-4 shrink-0" />
-                                <span>{item.label}</span>
-                            </Link>
-                        );
-                    })}
+            <nav className="flex-1 space-y-2 overflow-y-auto p-3">
+                {navGroups.map((group) => {
+                    const visibleItems = group.items.filter((item) => item.visible);
+                    if (visibleItems.length === 0) return null;
+                    return (
+                        <div key={group.title} className="space-y-1">
+                            <p className="px-3 pt-3 pb-1 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                                {group.title}
+                            </p>
+                            {visibleItems.map((item) => {
+                                const Icon = item.icon;
+                                const active = isActive(item.href);
+                                return (
+                                    <Link
+                                        key={item.href}
+                                        href={item.href}
+                                        onClick={() => setSidebarOpen(false)}
+                                        className={cn(
+                                            'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+                                            active
+                                                ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                                                : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground',
+                                        )}
+                                    >
+                                        <Icon className="size-4 shrink-0" />
+                                        <span>{item.label}</span>
+                                    </Link>
+                                );
+                            })}
+                        </div>
+                    );
+                })}
             </nav>
             {user && (
                 <div className="border-t border-sidebar-border p-4">
