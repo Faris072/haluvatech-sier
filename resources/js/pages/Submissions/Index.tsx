@@ -71,8 +71,8 @@ interface SubmissionsIndexProps {
 type SourceTab = 'softfile' | 'hardfile' | 'integration';
 
 const SOURCE_TYPE_LABELS: Record<ImportBatch['source_type'], string> = {
-    csv: 'Softfile CSV',
-    xlsx: 'Softfile XLSX',
+    csv: 'Berkas CSV',
+    xlsx: 'Berkas Excel',
     form: 'Form Standar',
     hardfile: 'Hardfile OCR',
     integration: 'Integrasi Divisi',

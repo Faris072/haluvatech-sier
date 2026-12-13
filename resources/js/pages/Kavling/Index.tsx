@@ -142,7 +142,7 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
 
             <HaluvaPageHeader
                 title="Data Referensi Kavling"
-                description="Kelola daftar kavling dan lokasi di kawasan SIER sebagai acuan validasi laporan divisi."
+                description="Kelola daftar kavling dan lokasi sebagai acuan pemeriksaan data."
             />
 
             <HaluvaDataGrid

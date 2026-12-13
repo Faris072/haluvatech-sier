@@ -60,14 +60,14 @@ const DETECTION_BADGES: Record<
 
 const WIZARD_STEPS = [
     { step: 1, title: 'Sumber Data', description: 'Ringkasan kanal & berkas' },
-    { step: 2, title: 'Review Kolom', description: 'Pemetaan header ke standar' },
-    { step: 3, title: 'Review Value', description: 'Normalisasi & validasi nilai' },
+    { step: 2, title: 'Pemeriksaan Kolom', description: 'Pencocokan nama kolom' },
+    { step: 3, title: 'Pemeriksaan Nilai', description: 'Penyeragaman dan validasi nilai' },
     { step: 4, title: 'Kirim ke PIC Master', description: 'Finalisasi pengajuan' },
 ] as const;
 
 const SOURCE_LABELS: Record<ImportBatch['source_type'], string> = {
-    csv: 'Softfile CSV',
-    xlsx: 'Softfile XLSX',
+    csv: 'Berkas CSV',
+    xlsx: 'Berkas Excel',
     form: 'Form Standar',
     hardfile: 'Hardfile (OCR)',
     integration: 'Integrasi Aplikasi Divisi',
@@ -235,7 +235,7 @@ export default function Show({ batch, columns, rows, entityTypes, columnDetectio
         const conflicts: { targetKey: string; label: string; sources: string[] }[] = [];
         for (const [targetKey, sources] of byTarget.entries()) {
             if (sources.length > 1) {
-                const col = templateColumns.find((c) => c.column_key === targetKey);
+                const col = columns.find((c) => c.column_key === targetKey);
                 conflicts.push({
                     targetKey,
                     label: col?.display_label ?? targetKey,
@@ -244,7 +244,7 @@ export default function Show({ batch, columns, rows, entityTypes, columnDetectio
             }
         }
         return conflicts;
-    }, [mapping, templateColumns]);
+    }, [mapping, columns]);
 
     const confirmColumnsAndNext = () => {
         const cleanedMapping: Record<string, string> = {};
@@ -444,7 +444,7 @@ export default function Show({ batch, columns, rows, entityTypes, columnDetectio
 
                         <div className="flex justify-end">
                             <Button onClick={() => setCurrentStep(2)}>
-                                Lanjut ke Review Kolom
+                                Lanjut ke Pemeriksaan Kolom
                                 <ArrowRight className="size-4" />
                             </Button>
                         </div>
@@ -677,7 +677,7 @@ export default function Show({ batch, columns, rows, entityTypes, columnDetectio
                             </Button>
                             {!isDraft && (
                                 <Button size="sm" onClick={() => setCurrentStep(3)}>
-                                    Lanjut ke Review Value
+                                    Lanjut ke Pemeriksaan Nilai
                                     <ArrowRight className="size-4" />
                                 </Button>
                             )}
@@ -900,7 +900,7 @@ export default function Show({ batch, columns, rows, entityTypes, columnDetectio
                             <div className="flex items-center justify-between pt-2">
                                 <Button variant="outline" size="sm" onClick={() => setCurrentStep(2)}>
                                     <ArrowLeft className="size-4" />
-                                    Kembali ke Review Kolom
+                                    Kembali ke Pemeriksaan Kolom
                                 </Button>
                                 {!isDraft && (
                                     <Button size="sm" onClick={() => setCurrentStep(4)}>
@@ -966,7 +966,7 @@ export default function Show({ batch, columns, rows, entityTypes, columnDetectio
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                             <Button variant="outline" size="sm" onClick={() => setCurrentStep(3)}>
                                 <ArrowLeft className="size-4" />
-                                Kembali ke Review Value
+                                Kembali ke Pemeriksaan Nilai
                             </Button>
 
                             {isEditable && (

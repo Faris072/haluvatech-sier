@@ -383,7 +383,7 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                                                 onClick={() => setConfirmPublishBatchId(Number(batchFilter))}
                                             >
                                                 <Rocket className="size-3.5" />
-                                                Terbitkan Baris Bersih
+                                                Terbitkan Data Tanpa Konflik
                                             </HaluvaButton>
                                         </>
                                     )}

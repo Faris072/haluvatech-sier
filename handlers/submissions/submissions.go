@@ -1183,7 +1183,6 @@ func proposeKamusEntries(ctx context.Context, batch models.ImportBatch, mapping 
 				WhereEq("entity_type", batch.EntityType).
 				WhereEq("target_column_key", target).
 				WhereEq("scope", models.SuggestionScopeColumn).
-				WhereIn("status", []any{models.SuggestionApproved, models.SuggestionPending, models.SuggestionAISuggested, models.SuggestionAmbiguous}).
 				WhereGroup(func(b *model.Builder[models.SuggestionDictionary]) *model.Builder[models.SuggestionDictionary] {
 					return b.WhereEq("instansi_id", batch.InstansiID).OrWhereRaw("instansi_id IS NULL")
 				}).

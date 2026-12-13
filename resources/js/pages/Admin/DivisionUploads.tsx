@@ -208,7 +208,7 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
 
             <HaluvaPageHeader
                 title="Riwayat Unggahan Divisi"
-                description="Pantau seluruh riwayat pengajuan dan unggahan berkas dari setiap divisi lintas periode. Klik berkas untuk membuka isinya di panel samping."
+                description="Telusuri berkas yang diunggah setiap divisi beserta hasil pemeriksaannya."
             />
 
             <HaluvaDataGrid
