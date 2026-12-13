@@ -1,12 +1,29 @@
+import {
+    Badge as HaluvaBadge,
+    Button as HaluvaButton,
+    Checkbox as HaluvaCheckbox,
+    DataGrid as HaluvaDataGrid,
+    DataGridColumnVisibility,
+    DataGridEmptyRow,
+    DataGridPagination,
+    DataGridRowActions,
+    DataGridSearch,
+    DataGridSort,
+    DataGridSortHeader,
+    DataGridTitle,
+    DataGridToolbar,
+    DataGridToolbarSeparator,
+    Input as HaluvaInput,
+    type DataGridColumnOption,
+    type DataGridSortOption,
+    type DataGridSortState,
+    useDataGridColumnVisibility,
+} from '@haluvatech/design-system/react';
 import { Head, router, useForm } from '@inertiajs/react';
-import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { type FormEvent, useMemo, useState } from 'react';
 
-import { Pagination } from '@/components/Pagination';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Checkbox } from '@/components/ui/checkbox';
+import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import {
     Dialog,
     DialogContent,
@@ -15,11 +32,21 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
+import { formatNumber } from '@/lib/format';
 import type { Paginator, Tenant } from '@/types';
+
+const TENANT_COLUMNS: DataGridColumnOption[] = [
+    { id: 'code', label: 'Kode', hideable: true },
+    { id: 'name', label: 'Nama tenant', hideable: false },
+    { id: 'status', label: 'Status', hideable: true },
+];
+const TENANT_DEFAULT_COLS = TENANT_COLUMNS.map((c) => c.id);
+const TENANT_SORT_OPTIONS: DataGridSortOption[] = [
+    { key: 'code', label: 'Kode', ascLabel: 'A–Z', descLabel: 'Z–A' },
+    { key: 'name', label: 'Nama tenant', ascLabel: 'A–Z', descLabel: 'Z–A' },
+    { key: 'status', label: 'Status', ascLabel: 'Aktif dulu', descLabel: 'Nonaktif dulu' },
+];
 
 interface TenantIndexProps {
     tenants: Paginator<Tenant>;
@@ -30,9 +57,24 @@ interface TenantIndexProps {
 
 export default function Index({ tenants, filters }: TenantIndexProps) {
     const [search, setSearch] = useState(filters?.search ?? '');
+    const [sort, setSort] = useState<DataGridSortState | null>(null);
+    const [visibleCols, setVisibleCols] = useDataGridColumnVisibility('sier:tenant:cols', TENANT_DEFAULT_COLS);
     const [dialogOpen, setDialogOpen] = useState(false);
     const [editing, setEditing] = useState<Tenant | null>(null);
     const [deleting, setDeleting] = useState<Tenant | null>(null);
+
+    const visibleSet = useMemo(() => new Set(visibleCols), [visibleCols]);
+    const hasSearch = Boolean(filters?.search);
+
+    const sortedRows = useMemo(() => {
+        if (!sort) return tenants.data;
+        const mul = sort.direction === 'asc' ? 1 : -1;
+        return [...tenants.data].sort((a, b) => {
+            if (sort.key === 'code') return (a.code ?? '').localeCompare(b.code ?? '', 'id') * mul;
+            if (sort.key === 'status') return ((b.is_active ? 1 : 0) - (a.is_active ? 1 : 0)) * mul;
+            return a.name.localeCompare(b.name, 'id') * mul;
+        });
+    }, [tenants.data, sort]);
 
     const form = useForm({
         code: '',
@@ -40,37 +82,27 @@ export default function Index({ tenants, filters }: TenantIndexProps) {
         is_active: true,
     });
 
-    const applySearch = (nextSearch: string) => {
+    const applySearch = (nextSearch: string, nextPage?: number) => {
         router.get(
             '/tenants',
-            { search: nextSearch || undefined },
+            {
+                search: nextSearch || undefined,
+                page: nextPage && nextPage > 1 ? nextPage : undefined,
+            },
             { preserveState: true, replace: true },
         );
     };
 
-    const handleSearch = (e: FormEvent) => {
-        e.preventDefault();
-        applySearch(search);
-    };
-
     const openCreate = () => {
         setEditing(null);
-        form.setData({
-            code: '',
-            name: '',
-            is_active: true,
-        });
+        form.setData({ code: '', name: '', is_active: true });
         form.clearErrors();
         setDialogOpen(true);
     };
 
     const openEdit = (item: Tenant) => {
         setEditing(item);
-        form.setData({
-            code: item.code ?? '',
-            name: item.name,
-            is_active: item.is_active,
-        });
+        form.setData({ code: item.code ?? '', name: item.name, is_active: item.is_active });
         form.clearErrors();
         setDialogOpen(true);
     };
@@ -105,96 +137,174 @@ export default function Index({ tenants, filters }: TenantIndexProps) {
     };
 
     return (
-        <AppLayout title="Manajemen Tenant">
-            <Head title="Manajemen Tenant" />
+        <AppLayout title="Tenant">
+            <Head title="Tenant" />
 
-            <Card>
-                <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                        <CardTitle>Daftar Tenant</CardTitle>
-                        <CardDescription>
-                            Kelola data master perusahaan penyewa (tenant) resmi di kawasan SIER sebagai acuan validasi laporan divisi.
-                        </CardDescription>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                        <form onSubmit={handleSearch} className="flex items-center gap-2">
-                            <div className="relative">
-                                <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
-                                <Input
-                                    value={search}
-                                    onChange={(e) => setSearch(e.target.value)}
-                                    placeholder="Cari kode atau nama..."
-                                    className="w-52 pl-8"
+            <HaluvaPageHeader
+                title="Data Referensi Tenant"
+                description="Kelola daftar perusahaan penyewa (tenant) resmi di kawasan SIER sebagai acuan validasi laporan divisi."
+            />
+
+            <HaluvaDataGrid
+                label="Daftar Tenant"
+                toolbar={
+                    <DataGridToolbar
+                        left={<DataGridTitle title="Daftar tenant" count={`${formatNumber(tenants.total)} tenant`} />}
+                        right={
+                            <>
+                                <DataGridColumnVisibility
+                                    columns={TENANT_COLUMNS}
+                                    visibleColumns={visibleCols}
+                                    onChange={setVisibleCols}
+                                    defaultVisibleColumns={TENANT_DEFAULT_COLS}
+                                    labels={{
+                                        tooltip: 'Atur kolom',
+                                        title: 'Atur kolom',
+                                        showAll: 'Tampilkan semua',
+                                        reset: 'Kembali ke bawaan',
+                                    }}
                                 />
-                            </div>
-                            <Button type="submit" variant="outline" size="sm">
-                                Cari
-                            </Button>
-                        </form>
-                        <Button size="sm" onClick={openCreate}>
-                            <Plus className="size-4" />
-                            Tambah Tenant
-                        </Button>
-                    </div>
-                </CardHeader>
-
-                <CardContent>
-                    <Table>
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead>Kode</TableHead>
-                                <TableHead>Nama Tenant</TableHead>
-                                <TableHead>Status</TableHead>
-                                <TableHead className="w-28 text-right">Aksi</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {tenants.data.length === 0 ? (
-                                <TableRow>
-                                    <TableCell colSpan={4} className="py-8 text-center text-muted-foreground">
-                                        Belum ada data tenant.
-                                    </TableCell>
-                                </TableRow>
-                            ) : (
-                                tenants.data.map((item) => (
-                                    <TableRow key={item.id}>
-                                        <TableCell className="font-mono text-xs">{item.code || '—'}</TableCell>
-                                        <TableCell className="font-medium">{item.name}</TableCell>
-                                        <TableCell>
-                                            <Badge variant={item.is_active ? 'success' : 'secondary'}>
-                                                {item.is_active ? 'Aktif' : 'Nonaktif'}
-                                            </Badge>
-                                        </TableCell>
-                                        <TableCell className="text-right">
-                                            <div className="inline-flex items-center gap-1">
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    onClick={() => openEdit(item)}
-                                                    aria-label={`Ubah ${item.name}`}
-                                                >
-                                                    <Pencil className="size-4" />
-                                                </Button>
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    className="text-destructive hover:text-destructive"
-                                                    onClick={() => setDeleting(item)}
-                                                    aria-label={`Hapus ${item.name}`}
-                                                >
-                                                    <Trash2 className="size-4" />
-                                                </Button>
-                                            </div>
-                                        </TableCell>
-                                    </TableRow>
-                                ))
-                            )}
-                        </TableBody>
-                    </Table>
-
-                    <Pagination paginator={tenants} />
-                </CardContent>
-            </Card>
+                                <DataGridSort
+                                    options={TENANT_SORT_OPTIONS}
+                                    value={sort}
+                                    onChange={setSort}
+                                    labels={{
+                                        tooltip: 'Urutkan data',
+                                        title: 'Urutkan berdasarkan',
+                                        reset: 'Kembalikan bawaan',
+                                    }}
+                                />
+                                <DataGridSearch
+                                    value={search}
+                                    onChange={(val) => {
+                                        setSearch(val);
+                                        applySearch(val);
+                                    }}
+                                    debounceMs={300}
+                                    placeholder="Cari kode atau nama tenant..."
+                                    tooltip="Cari data"
+                                    clearLabel="Hapus pencarian"
+                                />
+                                <DataGridToolbarSeparator />
+                                <HaluvaButton variant="primary" size="md" onClick={openCreate}>
+                                    <Plus className="size-3.5" />
+                                    Tambah Tenant
+                                </HaluvaButton>
+                            </>
+                        }
+                    />
+                }
+                footer={
+                    <DataGridPagination
+                        page={tenants.current_page}
+                        pageSize={tenants.per_page || 15}
+                        totalItems={tenants.total}
+                        onPageChange={(p) => applySearch(search, p)}
+                        labels={{
+                            summary: ({ from, to, total }) =>
+                                `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} tenant`,
+                            previous: 'Halaman sebelumnya',
+                            next: 'Halaman berikutnya',
+                            navigation: 'Navigasi halaman tenant',
+                        }}
+                    />
+                }
+            >
+                <thead>
+                    <tr>
+                        {visibleSet.has('code') && (
+                            <DataGridSortHeader sortKey="code" sort={sort} onSortChange={setSort} className="w-36">
+                                Kode
+                            </DataGridSortHeader>
+                        )}
+                        {visibleSet.has('name') && (
+                            <DataGridSortHeader sortKey="name" sort={sort} onSortChange={setSort}>
+                                Nama tenant
+                            </DataGridSortHeader>
+                        )}
+                        {visibleSet.has('status') && (
+                            <DataGridSortHeader sortKey="status" sort={sort} onSortChange={setSort} className="w-28">
+                                Status
+                            </DataGridSortHeader>
+                        )}
+                        <th scope="col" className="haluva-data-grid__actions w-24">
+                            Aksi
+                        </th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {sortedRows.length === 0 ? (
+                        <DataGridEmptyRow
+                            colSpan={visibleCols.length + 1}
+                            title={hasSearch ? 'Tenant tidak ditemukan' : 'Belum ada data tenant'}
+                            description={
+                                hasSearch
+                                    ? `Tidak ada tenant yang cocok dengan kata kunci "${filters?.search}".`
+                                    : 'Daftarkan tenant resmi pertama untuk acuan validasi laporan divisi.'
+                            }
+                            action={
+                                hasSearch ? (
+                                    <HaluvaButton
+                                        variant="secondary"
+                                        size="sm"
+                                        onClick={() => {
+                                            setSearch('');
+                                            applySearch('');
+                                        }}
+                                    >
+                                        Hapus filter
+                                    </HaluvaButton>
+                                ) : (
+                                    <HaluvaButton variant="primary" size="md" onClick={openCreate}>
+                                        <Plus className="size-3.5" />
+                                        Tambah Tenant
+                                    </HaluvaButton>
+                                )
+                            }
+                        />
+                    ) : (
+                        sortedRows.map((item) => (
+                            <tr key={item.id}>
+                                {visibleSet.has('code') && (
+                                    <td className="font-mono text-xs text-[var(--haluva-muted-text)]">
+                                        {item.code || '—'}
+                                    </td>
+                                )}
+                                {visibleSet.has('name') && <td className="font-medium">{item.name}</td>}
+                                {visibleSet.has('status') && (
+                                    <td>
+                                        <HaluvaBadge variant={item.is_active ? 'success' : 'neutral'}>
+                                            {item.is_active ? 'Aktif' : 'Nonaktif'}
+                                        </HaluvaBadge>
+                                    </td>
+                                )}
+                                <td className="haluva-data-grid__actions">
+                                    <DataGridRowActions
+                                        label="Aksi"
+                                        ariaLabel={`Aksi tenant ${item.name}`}
+                                        items={[
+                                            {
+                                                key: 'edit',
+                                                label: 'Edit tenant',
+                                                icon: <Pencil className="size-3.5" />,
+                                                onSelect: () => openEdit(item),
+                                            },
+                                            {
+                                                key: 'delete',
+                                                label: 'Hapus tenant',
+                                                icon: <Trash2 className="size-3.5" />,
+                                                destructive: true,
+                                                separatorBefore: true,
+                                                onSelect: () => setDeleting(item),
+                                            },
+                                        ]}
+                                    />
+                                </td>
+                            </tr>
+                        ))
+                    )}
+                </tbody>
+            </HaluvaDataGrid>
 
             <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
                 <DialogContent className="sm:max-w-md">
@@ -203,48 +313,39 @@ export default function Index({ tenants, filters }: TenantIndexProps) {
                         <DialogDescription>
                             {editing
                                 ? 'Perbarui data perusahaan penyewa (tenant).'
-                                : 'Daftarkan tenant baru sebagai referensi master organisasi SIER.'}
+                                : 'Daftarkan tenant baru sebagai referensi data organisasi SIER.'}
                         </DialogDescription>
                     </DialogHeader>
                     <form onSubmit={submitForm} className="space-y-4">
-                        <div className="space-y-2">
-                            <Label htmlFor="tenant-code">Kode Tenant (Opsional)</Label>
-                            <Input
-                                id="tenant-code"
-                                value={form.data.code}
-                                onChange={(e) => form.setData('code', e.target.value)}
-                                placeholder="Contoh: TEN-001"
-                            />
-                            {form.errors.code && <p className="text-xs text-destructive">{form.errors.code}</p>}
-                        </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="tenant-name">Nama Tenant</Label>
-                            <Input
-                                id="tenant-name"
-                                value={form.data.name}
-                                onChange={(e) => form.setData('name', e.target.value)}
-                                placeholder="Contoh: PT Maju Bersama"
-                                required
-                            />
-                            {form.errors.name && <p className="text-xs text-destructive">{form.errors.name}</p>}
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <Checkbox
-                                id="tenant-active"
-                                checked={form.data.is_active}
-                                onCheckedChange={(checked) => form.setData('is_active', Boolean(checked))}
-                            />
-                            <Label htmlFor="tenant-active" className="cursor-pointer font-normal">
-                                Tenant aktif
-                            </Label>
-                        </div>
+                        <HaluvaInput
+                            id="tenant-code"
+                            label="Kode Tenant (Opsional)"
+                            value={form.data.code}
+                            onChange={(e) => form.setData('code', e.target.value)}
+                            placeholder="Contoh: TEN-001"
+                            error={form.errors.code}
+                        />
+                        <HaluvaInput
+                            id="tenant-name"
+                            label="Nama Tenant"
+                            value={form.data.name}
+                            onChange={(e) => form.setData('name', e.target.value)}
+                            placeholder="Contoh: PT Maju Bersama"
+                            error={form.errors.name}
+                            required
+                        />
+                        <HaluvaCheckbox
+                            checked={form.data.is_active}
+                            onChange={(e) => form.setData('is_active', e.target.checked)}
+                            label="Tenant aktif"
+                        />
                         <DialogFooter>
-                            <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
+                            <HaluvaButton variant="secondary" onClick={() => setDialogOpen(false)}>
                                 Batal
-                            </Button>
-                            <Button type="submit" disabled={form.processing}>
+                            </HaluvaButton>
+                            <HaluvaButton type="submit" variant="primary" disabled={form.processing}>
                                 {form.processing ? 'Menyimpan...' : 'Simpan'}
-                            </Button>
+                            </HaluvaButton>
                         </DialogFooter>
                     </form>
                 </DialogContent>
@@ -259,12 +360,12 @@ export default function Index({ tenants, filters }: TenantIndexProps) {
                         </DialogDescription>
                     </DialogHeader>
                     <DialogFooter>
-                        <Button variant="outline" onClick={() => setDeleting(null)}>
+                        <HaluvaButton variant="secondary" onClick={() => setDeleting(null)}>
                             Batal
-                        </Button>
-                        <Button variant="destructive" onClick={confirmDelete}>
+                        </HaluvaButton>
+                        <HaluvaButton variant="destructive" onClick={confirmDelete}>
                             Hapus
-                        </Button>
+                        </HaluvaButton>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

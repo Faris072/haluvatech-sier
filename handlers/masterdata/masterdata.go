@@ -35,9 +35,9 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	templates, err := model.Query[models.DataDictionaryTemplate]().
+	allTemplates, err := model.Query[models.DataDictionaryTemplate]().
 		With("columns").
-		WhereEq("is_active", true).
+		OrderByDesc("is_active").
 		OrderBy("entity_type").
 		OrderByDesc("version").
 		OrderByDesc("id").
@@ -49,8 +49,8 @@ func Index(r *web.Request) *web.Response {
 	var activeTemplates []models.DataDictionaryTemplate
 	seenEntity := make(map[string]bool)
 	var activeTemplate *models.DataDictionaryTemplate
-	for i := range templates {
-		tpl := templates[i]
+	for i := range allTemplates {
+		tpl := allTemplates[i]
 		if seenEntity[tpl.EntityType] {
 			continue
 		}
@@ -68,19 +68,57 @@ func Index(r *web.Request) *web.Response {
 		}
 	}
 
-	if activeTemplate == nil && len(activeTemplates) > 0 {
-		copyTpl := activeTemplates[0]
+	user := models.CurrentUser(r)
+
+	countQuery := model.Query[models.MasterRecord]()
+	if user != nil && !user.IsAdminOrTI() && user.InstansiID != nil {
+		countQuery = countQuery.WhereEq("instansi_id", *user.InstansiID)
+	} else if filters.InstansiID != nil && *filters.InstansiID > 0 {
+		countQuery = countQuery.WhereEq("instansi_id", *filters.InstansiID)
+	}
+	allScopedRecords, err := countQuery.Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	entityCounts := make(map[string]int, len(entityTypes))
+	for _, et := range entityTypes {
+		entityCounts[et] = 0
+	}
+	totalPublishedCount := 0
+	for _, rec := range allScopedRecords {
+		entityCounts[rec.EntityType]++
+		totalPublishedCount++
+	}
+
+	if activeTemplate == nil && filters.EntityType == "" && len(activeTemplates) > 0 {
+		selectedIdx := 0
+		for idx, tpl := range activeTemplates {
+			if entityCounts[tpl.EntityType] > 0 {
+				selectedIdx = idx
+				break
+			}
+		}
+		copyTpl := activeTemplates[selectedIdx]
 		activeTemplate = &copyTpl
 		filters.EntityType = copyTpl.EntityType
-	} else if !slices.Contains(entityTypes, filters.EntityType) {
-		if len(entityTypes) > 0 {
+	} else if filters.EntityType == "" || (!slices.Contains(entityTypes, filters.EntityType) && activeTemplate == nil) {
+		if len(activeTemplates) > 0 {
+			selectedIdx := 0
+			for idx, tpl := range activeTemplates {
+				if entityCounts[tpl.EntityType] > 0 {
+					selectedIdx = idx
+					break
+				}
+			}
+			copyTpl := activeTemplates[selectedIdx]
+			activeTemplate = &copyTpl
+			filters.EntityType = copyTpl.EntityType
+		} else if len(entityTypes) > 0 {
 			filters.EntityType = entityTypes[0]
 		} else {
 			filters.EntityType = models.EntityTenant
 		}
 	}
-
-	user := models.CurrentUser(r)
 
 	query := model.Query[models.MasterRecord]().
 		With("instansi", "owner_divisi", "parent_master").
@@ -110,10 +148,12 @@ func Index(r *web.Request) *web.Response {
 	})
 
 	return inertia.Render("MasterData/Index", inertia.Props{
-		"records":        masked,
-		"entityTypes":    entityTypes,
-		"templates":      activeTemplates,
-		"activeTemplate": activeTemplate,
-		"filters":        filters,
+		"records":             masked,
+		"entityTypes":         entityTypes,
+		"entityCounts":        entityCounts,
+		"totalPublishedCount": totalPublishedCount,
+		"templates":           activeTemplates,
+		"activeTemplate":      activeTemplate,
+		"filters":             filters,
 	})
 }

@@ -1,17 +1,48 @@
+import {
+    Badge as HaluvaBadge,
+    Button as HaluvaButton,
+    DataGrid as HaluvaDataGrid,
+    DataGridActiveFilters,
+    DataGridColumnVisibility,
+    DataGridEmptyRow,
+    DataGridFilter,
+    DataGridPagination,
+    DataGridRowActions,
+    DataGridSearch,
+    DataGridSort,
+    DataGridSortHeader,
+    DataGridTitle,
+    DataGridToolbar,
+    type DataGridActiveFilterChip,
+    type DataGridColumnOption,
+    type DataGridFilterGroup,
+    type DataGridSortOption,
+    type DataGridSortState,
+    useDataGridColumnVisibility,
+} from '@haluvatech/design-system/react';
 import { Head, router } from '@inertiajs/react';
-import { Eye, Search } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
+import { Eye } from 'lucide-react';
+import { useMemo, useState } from 'react';
 
-import { Pagination } from '@/components/Pagination';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { SearchableSelect } from '@/components/ui/searchable-select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
+import { formatDateTime, formatNumber } from '@/lib/format';
+import { formatAuditActionLabel, formatAuditTargetLabel } from '@/lib/status';
 import type { AuditLog, Paginator } from '@/types';
+
+const AUDIT_COLUMNS: DataGridColumnOption[] = [
+    { id: 'created_at', label: 'Waktu', hideable: false },
+    { id: 'actor', label: 'Pengguna', hideable: true },
+    { id: 'action', label: 'Aktivitas', hideable: false },
+    { id: 'target', label: 'Objek terkait', hideable: true },
+    { id: 'reason', label: 'Catatan', hideable: true },
+];
+const AUDIT_DEFAULT_COLS = AUDIT_COLUMNS.map((c) => c.id);
+const AUDIT_SORT_OPTIONS: DataGridSortOption[] = [
+    { key: 'created_at', label: 'Waktu', ascLabel: 'Terlama', descLabel: 'Terbaru' },
+    { key: 'action', label: 'Aktivitas', ascLabel: 'A–Z', descLabel: 'Z–A' },
+];
 
 interface AuditLogsIndexProps {
     audit_logs: Paginator<AuditLog>;
@@ -26,139 +57,288 @@ const TARGET_TYPES = ['user', 'instansi', 'divisi', 'auth', 'profile'];
 
 export default function Index({ audit_logs, filters }: AuditLogsIndexProps) {
     const [search, setSearch] = useState(filters?.search ?? '');
-    const [targetType, setTargetType] = useState(filters?.target_type ?? 'all');
+    const [targetType, setTargetType] = useState(filters?.target_type || 'all');
+    const [sort, setSort] = useState<DataGridSortState | null>(null);
+    const [visibleCols, setVisibleCols] = useDataGridColumnVisibility('sier:audit-logs:cols', AUDIT_DEFAULT_COLS);
     const [selected, setSelected] = useState<AuditLog | null>(null);
 
-    const applyFilters = (nextSearch: string, nextTargetType: string) => {
+    const visibleSet = useMemo(() => new Set(visibleCols), [visibleCols]);
+    const hasActiveFilters = Boolean(filters?.search || (filters?.target_type && filters.target_type !== 'all'));
+
+    const applyFilters = (nextSearch: string, nextTargetType: string, nextPage?: number) => {
         router.get(
             '/audit-logs',
             {
                 search: nextSearch || undefined,
                 target_type: nextTargetType !== 'all' ? nextTargetType : undefined,
+                page: nextPage && nextPage > 1 ? nextPage : undefined,
             },
             { preserveState: true, replace: true },
         );
     };
 
-    const handleSearch = (e: FormEvent) => {
-        e.preventDefault();
-        applyFilters(search, targetType);
-    };
+    const filterGroups = useMemo<DataGridFilterGroup[]>(
+        () => [
+            {
+                key: 'target_type',
+                label: 'Objek terkait',
+                options: TARGET_TYPES.map((t) => ({ value: t, label: formatAuditTargetLabel(t) })),
+            },
+        ],
+        [],
+    );
+
+    const activeFilterChips = useMemo<DataGridActiveFilterChip[]>(() => {
+        if (!targetType || targetType === 'all') return [];
+        return [
+            {
+                key: `target:${targetType}`,
+                groupKey: 'target_type',
+                groupLabel: 'Objek',
+                label: formatAuditTargetLabel(targetType),
+            },
+        ];
+    }, [targetType]);
+
+    const sortedRows = useMemo(() => {
+        if (!sort) return audit_logs.data;
+        const mul = sort.direction === 'asc' ? 1 : -1;
+        return [...audit_logs.data].sort((a, b) => {
+            if (sort.key === 'action') {
+                return formatAuditActionLabel(a.action).localeCompare(formatAuditActionLabel(b.action), 'id') * mul;
+            }
+            return (new Date(a.created_at).getTime() - new Date(b.created_at).getTime()) * mul;
+        });
+    }, [audit_logs.data, sort]);
 
     return (
-        <AppLayout title="Global Log">
-            <Head title="Global Log" />
+        <AppLayout title="Log Aktivitas">
+            <Head title="Log Aktivitas" />
 
-            <Card>
-                <CardHeader className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                    <div>
-                        <CardTitle>Riwayat Global Log Sistem</CardTitle>
-                        <CardDescription>
-                            Telusuri jejak perubahan data, persetujuan, dan aktivitas pengguna pada sistem.
-                        </CardDescription>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                        <SearchableSelect
-                            value={targetType}
-                            onValueChange={(value) => {
-                                setTargetType(value);
-                                applyFilters(search, value);
-                            }}
-                            pinnedOptions={[{ value: 'all', label: 'Semua Target' }]}
-                            options={TARGET_TYPES.map((type) => ({ value: type, label: type }))}
-                            searchEndpoint="/lookups/audit-targets"
-                            placeholder="Semua Target"
-                            className="w-44"
-                        />
+            <HaluvaPageHeader
+                title="Log Aktivitas Sistem"
+                description="Telusuri jejak perubahan data, persetujuan, dan aktivitas pengguna pada sistem."
+            />
 
-                        <form onSubmit={handleSearch} className="flex items-center gap-2">
-                            <div className="relative">
-                                <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
-                                <Input
-                                    value={search}
-                                    onChange={(e) => setSearch(e.target.value)}
-                                    placeholder="Cari aksi atau alasan..."
-                                    className="w-52 pl-8"
+            <HaluvaDataGrid
+                label="Log Aktivitas Sistem"
+                toolbar={
+                    <DataGridToolbar
+                        left={
+                            <DataGridTitle
+                                title="Catatan aktivitas"
+                                count={`${formatNumber(audit_logs.total)} aktivitas`}
+                            />
+                        }
+                        right={
+                            <>
+                                <DataGridFilter
+                                    groups={filterGroups}
+                                    value={{ target_type: targetType === 'all' ? '' : targetType }}
+                                    onChange={(next) => {
+                                        const v =
+                                            typeof next.target_type === 'string' && next.target_type
+                                                ? next.target_type
+                                                : 'all';
+                                        setTargetType(v);
+                                        applyFilters(search, v);
+                                    }}
+                                    onReset={() => {
+                                        setTargetType('all');
+                                        applyFilters(search, 'all');
+                                    }}
+                                    labels={{
+                                        tooltip: 'Filter data',
+                                        title: 'Filter aktivitas',
+                                        all: 'Semua',
+                                        reset: 'Atur ulang',
+                                    }}
                                 />
-                            </div>
-                            <Button type="submit" variant="outline" size="sm">
-                                Cari
-                            </Button>
-                        </form>
-                    </div>
-                </CardHeader>
-
-                <CardContent>
-                    <Table>
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead>Waktu</TableHead>
-                                <TableHead>Aktor</TableHead>
-                                <TableHead>Aksi</TableHead>
-                                <TableHead>Target</TableHead>
-                                <TableHead>Alasan</TableHead>
-                                <TableHead className="text-right">Detail</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {audit_logs.data.length === 0 ? (
-                                <TableRow>
-                                    <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
-                                        Belum ada data audit log.
-                                    </TableCell>
-                                </TableRow>
-                            ) : (
-                                audit_logs.data.map((log) => (
-                                    <TableRow key={log.id}>
-                                        <TableCell className="text-xs text-muted-foreground">
-                                            {new Date(log.created_at).toLocaleString('id-ID')}
-                                        </TableCell>
-                                        <TableCell>
-                                            <div className="font-medium">{log.actor?.name ?? 'Sistem'}</div>
-                                            {log.actor?.email && (
-                                                <div className="text-xs text-muted-foreground">{log.actor.email}</div>
-                                            )}
-                                        </TableCell>
-                                        <TableCell>
-                                            <Badge variant="outline">{log.action}</Badge>
-                                        </TableCell>
-                                        <TableCell className="font-mono text-xs">
-                                            {log.target_type}
-                                            {log.target_id ? ` #${log.target_id}` : ''}
-                                        </TableCell>
-                                        <TableCell className="max-w-xs truncate text-sm text-muted-foreground">
-                                            {log.reason ?? '—'}
-                                        </TableCell>
-                                        <TableCell className="text-right">
-                                            <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                onClick={() => setSelected(log)}
-                                                aria-label={`Lihat detail audit ${log.id}`}
-                                            >
-                                                <Eye className="size-4" />
-                                            </Button>
-                                        </TableCell>
-                                    </TableRow>
-                                ))
-                            )}
-                        </TableBody>
-                    </Table>
-
-                    <Pagination paginator={audit_logs} />
-                </CardContent>
-            </Card>
+                                <DataGridColumnVisibility
+                                    columns={AUDIT_COLUMNS}
+                                    visibleColumns={visibleCols}
+                                    onChange={setVisibleCols}
+                                    defaultVisibleColumns={AUDIT_DEFAULT_COLS}
+                                    labels={{
+                                        tooltip: 'Atur kolom',
+                                        title: 'Atur kolom',
+                                        showAll: 'Tampilkan semua',
+                                        reset: 'Kembali ke bawaan',
+                                    }}
+                                />
+                                <DataGridSort
+                                    options={AUDIT_SORT_OPTIONS}
+                                    value={sort}
+                                    onChange={setSort}
+                                    labels={{
+                                        tooltip: 'Urutkan data',
+                                        title: 'Urutkan berdasarkan',
+                                        reset: 'Kembalikan bawaan',
+                                    }}
+                                />
+                                <DataGridSearch
+                                    value={search}
+                                    onChange={(val) => {
+                                        setSearch(val);
+                                        applyFilters(val, targetType);
+                                    }}
+                                    debounceMs={300}
+                                    placeholder="Cari aktivitas atau catatan..."
+                                    tooltip="Cari data"
+                                    clearLabel="Hapus pencarian"
+                                />
+                            </>
+                        }
+                    />
+                }
+                activeFilters={
+                    <DataGridActiveFilters
+                        chips={activeFilterChips}
+                        onRemove={() => {
+                            setTargetType('all');
+                            applyFilters(search, 'all');
+                        }}
+                        onReset={() => {
+                            setTargetType('all');
+                            applyFilters(search, 'all');
+                        }}
+                        resetLabel="Hapus filter"
+                    />
+                }
+                footer={
+                    <DataGridPagination
+                        page={audit_logs.current_page}
+                        pageSize={audit_logs.per_page || 20}
+                        totalItems={audit_logs.total}
+                        onPageChange={(p) => applyFilters(search, targetType, p)}
+                        labels={{
+                            summary: ({ from, to, total }) =>
+                                `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} catatan aktivitas`,
+                            previous: 'Halaman sebelumnya',
+                            next: 'Halaman berikutnya',
+                            navigation: 'Navigasi halaman log aktivitas',
+                        }}
+                    />
+                }
+            >
+                <thead>
+                    <tr>
+                        {visibleSet.has('created_at') && (
+                            <DataGridSortHeader sortKey="created_at" sort={sort} onSortChange={setSort} className="w-40">
+                                Waktu
+                            </DataGridSortHeader>
+                        )}
+                        {visibleSet.has('actor') && <th scope="col">Pengguna</th>}
+                        {visibleSet.has('action') && (
+                            <DataGridSortHeader sortKey="action" sort={sort} onSortChange={setSort}>
+                                Aktivitas
+                            </DataGridSortHeader>
+                        )}
+                        {visibleSet.has('target') && <th scope="col">Objek terkait</th>}
+                        {visibleSet.has('reason') && <th scope="col">Catatan</th>}
+                        <th scope="col" className="haluva-data-grid__actions w-24">
+                            Aksi
+                        </th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {sortedRows.length === 0 ? (
+                        <DataGridEmptyRow
+                            colSpan={visibleCols.length + 1}
+                            title={hasActiveFilters ? 'Aktivitas tidak ditemukan' : 'Belum ada log aktivitas'}
+                            description={
+                                hasActiveFilters
+                                    ? 'Coba gunakan kata kunci lain atau ubah filter.'
+                                    : 'Catatan aktivitas pengguna dan perubahan sistem akan tampil di sini.'
+                            }
+                            action={
+                                hasActiveFilters ? (
+                                    <HaluvaButton
+                                        variant="secondary"
+                                        size="sm"
+                                        onClick={() => {
+                                            setSearch('');
+                                            setTargetType('all');
+                                            applyFilters('', 'all');
+                                        }}
+                                    >
+                                        Hapus filter
+                                    </HaluvaButton>
+                                ) : undefined
+                            }
+                        />
+                    ) : (
+                        sortedRows.map((log) => (
+                            <tr key={log.id} className="cursor-pointer" onClick={() => setSelected(log)}>
+                                {visibleSet.has('created_at') && (
+                                    <td className="text-xs whitespace-nowrap text-[var(--haluva-muted-text)] tabular-nums">
+                                        {formatDateTime(log.created_at)}
+                                    </td>
+                                )}
+                                {visibleSet.has('actor') && (
+                                    <td>
+                                        <span className="haluva-data-grid__cell-primary">
+                                            {log.actor?.name ?? 'Sistem'}
+                                        </span>
+                                        {log.actor?.email && (
+                                            <span className="haluva-data-grid__cell-secondary">{log.actor.email}</span>
+                                        )}
+                                    </td>
+                                )}
+                                {visibleSet.has('action') && (
+                                    <td className="font-medium">{formatAuditActionLabel(log.action)}</td>
+                                )}
+                                {visibleSet.has('target') && (
+                                    <td className="text-xs text-[var(--haluva-muted-text)]">
+                                        {formatAuditTargetLabel(log.target_type, log.target_id)}
+                                    </td>
+                                )}
+                                {visibleSet.has('reason') && (
+                                    <td className="max-w-[160px] truncate text-xs text-[var(--haluva-muted-text)]">
+                                        {log.reason ?? '—'}
+                                    </td>
+                                )}
+                                <td className="haluva-data-grid__actions">
+                                    <DataGridRowActions
+                                        label="Aksi"
+                                        ariaLabel={`Detail aktivitas ${log.id}`}
+                                        items={[
+                                            {
+                                                key: 'detail',
+                                                label: 'Lihat detail & kode teknis',
+                                                icon: <Eye className="size-3.5" />,
+                                                onSelect: () => setSelected(log),
+                                            },
+                                        ]}
+                                    />
+                                </td>
+                            </tr>
+                        ))
+                    )}
+                </tbody>
+            </HaluvaDataGrid>
 
             <Dialog open={Boolean(selected)} onOpenChange={(open) => !open && setSelected(null)}>
                 <DialogContent className="sm:max-w-2xl">
                     <DialogHeader>
-                        <DialogTitle>Detail Audit Log #{selected?.id}</DialogTitle>
+                        <DialogTitle>Detail Aktivitas #{selected?.id}</DialogTitle>
                         <DialogDescription>
-                            {selected?.action} pada {selected?.target_type}
-                            {selected?.target_id ? ` #${selected.target_id}` : ''} oleh{' '}
-                            {selected?.actor?.name ?? 'Sistem'}
+                            {selected ? formatAuditActionLabel(selected.action) : ''} pada{' '}
+                            {selected ? formatAuditTargetLabel(selected.target_type, selected.target_id) : ''} oleh{' '}
+                            {selected?.actor?.name ?? 'Sistem'} ({formatDateTime(selected?.created_at)})
                         </DialogDescription>
                     </DialogHeader>
+
+                    <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/20 px-3 py-2 text-xs">
+                        <span className="font-medium text-muted-foreground">Kode Teknis:</span>
+                        <HaluvaBadge variant="neutral" className="font-mono">
+                            {selected?.action}
+                        </HaluvaBadge>
+                        <HaluvaBadge variant="info" className="font-mono">
+                            {selected?.target_type}
+                            {selected?.target_id ? ` #${selected.target_id}` : ''}
+                        </HaluvaBadge>
+                    </div>
 
                     {selected?.reason && (
                         <div className="rounded-md border bg-muted/40 p-3 text-sm">
@@ -169,17 +349,13 @@ export default function Index({ audit_logs, filters }: AuditLogsIndexProps) {
 
                     <div className="grid gap-4 sm:grid-cols-2">
                         <div className="space-y-1.5">
-                            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                                Nilai Lama (old_values)
-                            </p>
+                            <p className="text-xs font-semibold text-muted-foreground">Nilai Sebelumnya</p>
                             <pre className="max-h-64 overflow-auto rounded-md border bg-muted/30 p-3 text-xs">
                                 {selected?.old_values ? JSON.stringify(selected.old_values, null, 2) : '—'}
                             </pre>
                         </div>
                         <div className="space-y-1.5">
-                            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                                Nilai Baru (new_values)
-                            </p>
+                            <p className="text-xs font-semibold text-muted-foreground">Nilai Baru</p>
                             <pre className="max-h-64 overflow-auto rounded-md border bg-muted/30 p-3 text-xs">
                                 {selected?.new_values ? JSON.stringify(selected.new_values, null, 2) : '—'}
                             </pre>

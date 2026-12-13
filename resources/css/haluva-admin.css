@@ -1,0 +1,117 @@
+@import '@haluvatech/design-system/styles.css';
+
+/*
+ * SIER theme configuration for Haluva UI (Admin & Superadmin TI).
+ * Applied via [data-haluva-theme="sier"] on <html> and shell wrapper so all
+ * Admin content and Radix portals inherit Inter typography and SIER tokens
+ * cleanly without affecting PIC Divisi, PIC Master, or Viewer roles.
+ */
+[data-haluva-theme='sier'] {
+    --haluva-font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+    --font-sans: var(--haluva-font-family);
+    font-family: var(--haluva-font-family);
+    font-optical-sizing: none;
+    -webkit-font-smoothing: antialiased;
+
+    /* SIER emerald primary identity */
+    --haluva-action: oklch(0.432 0.095 166.913);
+    --haluva-on-action: #ffffff;
+    --haluva-action-hover: oklch(0.37 0.085 166.913);
+    --haluva-focus: oklch(0.432 0.095 166.913);
+
+    /* Surfaces & borders (AppShell Flat) */
+    --haluva-surface: #ffffff;
+    --haluva-shell-surface: #f8faf9;
+    --haluva-field-surface: #ffffff;
+    --haluva-text-color: #111827;
+    --haluva-muted-text: #525d6d;
+    --haluva-border: #e3e7e5;
+    --haluva-hover-surface: #eef2ef;
+    --haluva-nav-active-surface: oklch(0.946 0.015 166);
+
+    /* Semantic status tokens */
+    --haluva-badge-surface: #f1f5f9;
+    --haluva-badge-text: #334155;
+    --haluva-success-surface: #ecfdf5;
+    --haluva-success-text: #047857;
+    --haluva-success-solid-surface: #047857;
+    --haluva-success-solid-text: #ffffff;
+    --haluva-warning-surface: #fefce8;
+    --haluva-warning-text: #a16207;
+    --haluva-caution-surface: #fff7ed;
+    --haluva-caution-text: #c2410c;
+    --haluva-danger-surface: #fef2f2;
+    --haluva-danger-text: #b91c1c;
+    --haluva-danger-hover: #dc2626;
+    --haluva-info-surface: #eff6ff;
+    --haluva-info-text: #1d4ed8;
+
+    /* Workspace & DataGrid tokens */
+    --haluva-workspace-sidebar: 244px;
+    --haluva-workspace-sidebar-collapsed: 60px;
+    --haluva-grid-min-width: 100%;
+
+    /* Align hybrid shadcn/ui primitives (Dialog, Dropdown, SearchableSelect) with Haluva tokens */
+    --background: #ffffff;
+    --foreground: #111827;
+    --card: #ffffff;
+    --card-foreground: #111827;
+    --popover: #ffffff;
+    --popover-foreground: #111827;
+    --muted: #f4f6f5;
+    --muted-foreground: #525d6d;
+    --border: #e3e7e5;
+    --input: #d5dbd7;
+    --radius: 0.5rem;
+}
+
+/* Active navigation tint using SIER primary green */
+[data-haluva-theme='sier'] .haluva-nav-item[aria-current='page'] {
+    font-weight: 600;
+    color: oklch(0.32 0.085 166.913);
+}
+
+/* Flat workspace content padding & surface polish */
+[data-haluva-theme='sier'] .haluva-shell__main {
+    padding: 24px;
+}
+
+[data-haluva-theme='sier'] .haluva-card {
+    border-radius: 10px;
+    box-shadow: none;
+}
+
+[data-haluva-theme='sier'] .haluva-data-grid {
+    border-radius: 10px;
+}
+
+[data-haluva-theme='sier'] .haluva-data-grid th {
+    background: #f8faf9;
+    font-weight: 600;
+    color: #475467;
+}
+
+/* Unify form control height (32px), radius, border, and typography across HaluvaInput, SearchableSelect, and PasswordInput */
+[data-haluva-theme='sier'] input.haluva-control,
+[data-haluva-theme='sier'] select.haluva-control {
+    height: 32px;
+}
+
+[data-haluva-theme='sier'] button[role='combobox'],
+[data-haluva-theme='sier'] input[data-slot='input']:not(.h-7) {
+    height: 32px;
+    min-height: 32px;
+    padding-block: 0;
+    padding-inline: 10px;
+    border-radius: var(--haluva-radius, 8px);
+    border: 1px solid var(--haluva-field-border, color-mix(in srgb, var(--haluva-border) 60%, var(--haluva-field-surface)));
+    background-color: var(--haluva-field-surface, #ffffff);
+    font-size: var(--haluva-font-size-body, 0.875rem);
+    box-shadow: var(--haluva-field-shadow, 0 1px 1px rgb(0 0 0 / 0.035));
+}
+
+@media (max-width: 1023px) {
+    [data-haluva-theme='sier'] .haluva-shell__main {
+        padding: 16px;
+    }
+}

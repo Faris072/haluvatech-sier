@@ -1,9 +1,19 @@
+import {
+    Badge as HaluvaBadge,
+    Button as HaluvaButton,
+    Card as HaluvaCard,
+    DataGrid as HaluvaDataGrid,
+    DataGridEmptyRow,
+    DataGridSearch,
+    DataGridTitle,
+    DataGridToolbar,
+    Text as HaluvaText,
+} from '@haluvatech/design-system/react';
 import { Head } from '@inertiajs/react';
-import { Check, KeyRound, Minus, ShieldCheck } from 'lucide-react';
+import { Check, Minus, ShieldCheck } from 'lucide-react';
+import { useMemo, useState } from 'react';
 
-import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import AppLayout from '@/layouts/AppLayout';
 import { ROLE_LABELS, type Role } from '@/types';
 
@@ -24,25 +34,47 @@ const DEFAULT_ROLE_SUMMARIES: RoleSummaryItem[] = [
     {
         role: 'ti',
         label: ROLE_LABELS.ti,
-        description: 'Superadmin sistem dengan akses penuh terhadap pengguna TI, organisasi, kamus data, template, dan audit log.',
-        routes: ['/dashboard', '/dictionary', '/templates', '/master-data', '/division-uploads', '/instansis', '/divisis', '/users', '/roles', '/audit-logs'],
+        description:
+            'Superadmin sistem dengan akses penuh terhadap pengguna TI, organisasi, kamus data, templat, dan log aktivitas.',
+        routes: [
+            '/dashboard',
+            '/dictionary',
+            '/templates',
+            '/master-data',
+            '/division-uploads',
+            '/instansis',
+            '/divisis',
+            '/users',
+            '/audit-logs',
+        ],
     },
     {
         role: 'admin',
         label: ROLE_LABELS.admin,
-        description: 'Administrator tata kelola data: mengelola kamus data, template, organisasi, pengguna non-TI, dan pemantauan upload divisi.',
-        routes: ['/dashboard', '/dictionary', '/templates', '/master-data', '/division-uploads', '/instansis', '/divisis', '/users', '/roles', '/audit-logs'],
+        description:
+            'Administrator tata kelola data: mengelola kamus data, templat, organisasi, pengguna non-TI, dan pemantauan unggahan divisi.',
+        routes: [
+            '/dashboard',
+            '/dictionary',
+            '/templates',
+            '/master-data',
+            '/division-uploads',
+            '/instansis',
+            '/divisis',
+            '/users',
+            '/audit-logs',
+        ],
     },
     {
         role: 'pic_master',
         label: ROLE_LABELS.pic_master,
-        description: 'Penanggung jawab rekonsiliasi & publikasi Master Data di tingkat Kawasan / Instansi.',
+        description: 'Penanggung jawab rekonsiliasi & penerbitan data bersama di tingkat Kawasan / Instansi.',
         routes: ['/reconciliation', '/master-data', '/recap', '/profile'],
     },
     {
         role: 'pic_divisi',
         label: ROLE_LABELS.pic_divisi,
-        description: 'Pengunggah laporan berkala (CSV/XLSX/Form Standar) serta klarifikasi bukti pada lingkup divisi.',
+        description: 'Pengunggah laporan berkala serta klarifikasi bukti pada lingkup divisi.',
         routes: ['/submissions', '/submissions/status', '/submissions/{batch}', '/profile'],
     },
 ];
@@ -63,13 +95,13 @@ const CAPABILITY_MATRIX: CapabilityRow[] = [
     },
     {
         key: 'manageTemplates',
-        label: 'Kelola Template Dokumen',
+        label: 'Kelola Templat Dokumen',
         scope: '/templates',
         roles: { ti: true, admin: true, pic_master: false, pic_divisi: false },
     },
     {
         key: 'viewDivisionUploads',
-        label: 'Pantau Riwayat Upload Divisi',
+        label: 'Pantau Riwayat Unggahan Divisi',
         scope: '/division-uploads',
         roles: { ti: true, admin: true, pic_master: false, pic_divisi: false },
     },
@@ -81,8 +113,8 @@ const CAPABILITY_MATRIX: CapabilityRow[] = [
     },
     {
         key: 'manageUsers',
-        label: 'Kelola Pengguna & Role',
-        scope: '/users, /roles',
+        label: 'Kelola Pengguna & Peran',
+        scope: '/users',
         roles: { ti: true, admin: true, pic_master: false, pic_divisi: false },
     },
     {
@@ -93,33 +125,33 @@ const CAPABILITY_MATRIX: CapabilityRow[] = [
     },
     {
         key: 'viewAuditLogs',
-        label: 'Lihat Audit Log Sistem',
+        label: 'Lihat Log Aktivitas Sistem',
         scope: '/audit-logs',
         roles: { ti: true, admin: true, pic_master: false, pic_divisi: false },
     },
     {
         key: 'submitData',
-        label: 'Upload & Ajukan Laporan Divisi',
+        label: 'Unggah & Ajukan Laporan Divisi',
         scope: '/submissions, /submissions/status',
-        roles: { ti: false, admin: false, pic_master: false, pic_divisi: true },
+        roles: { ti: true, admin: false, pic_master: false, pic_divisi: true },
     },
     {
         key: 'reconcileData',
-        label: 'Rekonsiliasi, Koreksi & Publikasi Master',
+        label: 'Rekonsiliasi, Koreksi & Penerbitan Data',
         scope: '/reconciliation',
-        roles: { ti: false, admin: false, pic_master: true, pic_divisi: false },
+        roles: { ti: true, admin: false, pic_master: true, pic_divisi: false },
     },
     {
         key: 'viewMasterData',
-        label: 'Lihat Master Data Kanonikal',
+        label: 'Lihat Data Terbit',
         scope: '/master-data',
-        roles: { ti: true, admin: true, pic_master: true, pic_divisi: false },
+        roles: { ti: true, admin: true, pic_master: true, pic_divisi: true },
     },
     {
         key: 'viewRecap',
-        label: 'Lihat & Ekspor Rekap Bulanan',
+        label: 'Lihat & Unduh Rekapitulasi',
         scope: '/recap, /recap/export',
-        roles: { ti: true, admin: true, pic_master: true, pic_divisi: false },
+        roles: { ti: true, admin: true, pic_master: true, pic_divisi: true },
     },
 ];
 
@@ -127,114 +159,150 @@ const ROLE_ORDER: Role[] = ['ti', 'admin', 'pic_master', 'pic_divisi'];
 
 export default function Roles({ roles }: RolesPageProps) {
     const roleList = roles && roles.length > 0 ? roles : DEFAULT_ROLE_SUMMARIES;
+    const [search, setSearch] = useState('');
+
+    const filteredMatrix = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        if (!q) return CAPABILITY_MATRIX;
+        return CAPABILITY_MATRIX.filter(
+            (r) => r.label.toLowerCase().includes(q) || r.scope.toLowerCase().includes(q),
+        );
+    }, [search]);
 
     return (
-        <AppLayout title="Manajemen Role">
-            <Head title="Manajemen Role" />
+        <AppLayout title="Peran dan Hak Akses">
+            <Head title="Peran dan Hak Akses" />
+
+            <HaluvaPageHeader
+                title="Peran dan Hak Akses"
+                description="Matriks kewenangan setiap peran pengguna pada Sertemu by Haluvatech."
+            />
 
             <div className="grid gap-4 md:grid-cols-2">
                 {roleList.map((item) => {
                     const fallback = DEFAULT_ROLE_SUMMARIES.find((d) => d.role === item.role);
                     const routes = item.routes && item.routes.length > 0 ? item.routes : (fallback?.routes ?? []);
-                    const permissions = item.permissions ?? [];
 
                     return (
-                        <Card key={item.role}>
-                            <CardHeader className="pb-3">
-                                <div className="flex items-center justify-between gap-2">
-                                    <CardTitle className="flex items-center gap-2 text-base">
-                                        <ShieldCheck className="size-4 text-primary" />
-                                        {item.label}
-                                    </CardTitle>
-                                    <div className="flex items-center gap-2">
-                                        {typeof item.user_count === 'number' && (
-                                            <Badge variant="secondary">{item.user_count} pengguna</Badge>
-                                        )}
-                                        <Badge variant="outline" className="font-mono text-xs">
-                                            {item.role}
-                                        </Badge>
+                        <HaluvaCard
+                            key={item.role}
+                            header={
+                                <div className="space-y-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <HaluvaText
+                                            as="h3"
+                                            variant="label"
+                                            className="flex items-center gap-2 font-semibold"
+                                        >
+                                            <ShieldCheck className="size-4 text-[var(--haluva-action)]" />
+                                            {item.label}
+                                        </HaluvaText>
+                                        <div className="flex items-center gap-1.5">
+                                            {typeof item.user_count === 'number' && (
+                                                <HaluvaBadge variant="neutral">{item.user_count} pengguna</HaluvaBadge>
+                                            )}
+                                            <HaluvaBadge variant="info" className="font-mono text-[11px]">
+                                                {item.role}
+                                            </HaluvaBadge>
+                                        </div>
+                                    </div>
+                                    <HaluvaText as="p" variant="caption" muted>
+                                        {item.description}
+                                    </HaluvaText>
+                                </div>
+                            }
+                        >
+                            {routes.length > 0 && (
+                                <div className="space-y-1.5">
+                                    <HaluvaText as="p" variant="caption" muted className="font-medium">
+                                        Cakupan Halaman Utama
+                                    </HaluvaText>
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {routes.map((route) => (
+                                            <HaluvaBadge
+                                                key={route}
+                                                variant="neutral"
+                                                className="font-mono text-[11px]"
+                                            >
+                                                {route}
+                                            </HaluvaBadge>
+                                        ))}
                                     </div>
                                 </div>
-                                <CardDescription>{item.description}</CardDescription>
-                            </CardHeader>
-                            <CardContent className="space-y-3">
-                                {routes.length > 0 && (
-                                    <div>
-                                        <p className="mb-2 text-xs font-medium text-muted-foreground">Cakupan Rute Utama:</p>
-                                        <div className="flex flex-wrap gap-1.5">
-                                            {routes.map((route) => (
-                                                <Badge key={route} variant="secondary" className="font-mono text-[11px]">
-                                                    {route}
-                                                </Badge>
-                                            ))}
-                                        </div>
-                                    </div>
-                                )}
-                                {permissions.length > 0 && (
-                                    <div>
-                                        <p className="mb-2 text-xs font-medium text-muted-foreground">Hak Akses:</p>
-                                        <div className="flex flex-wrap gap-1.5">
-                                            {permissions.map((perm) => (
-                                                <Badge key={perm} variant="outline" className="font-mono text-[11px]">
-                                                    {perm}
-                                                </Badge>
-                                            ))}
-                                        </div>
-                                    </div>
-                                )}
-                            </CardContent>
-                        </Card>
+                            )}
+                        </HaluvaCard>
                     );
                 })}
             </div>
 
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2">
-                        <KeyRound className="size-5 text-primary" />
-                        Matriks Peran &amp; Hak Akses (RBAC)
-                    </CardTitle>
-                    <CardDescription>
-                        Rincian kapabilitas dan batasan akses setiap peran pada Platform Data Bersama SIER.
-                    </CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <Table>
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead>Kapabilitas</TableHead>
-                                <TableHead>Cakupan Rute</TableHead>
+            <HaluvaDataGrid
+                label="Matriks Kewenangan Peran"
+                toolbar={
+                    <DataGridToolbar
+                        left={
+                            <DataGridTitle
+                                title="Matriks kewenangan"
+                                count={`${filteredMatrix.length} fitur`}
+                            />
+                        }
+                        right={
+                            <DataGridSearch
+                                value={search}
+                                onChange={setSearch}
+                                placeholder="Cari fitur atau rute..."
+                                tooltip="Cari data"
+                                clearLabel="Hapus pencarian"
+                            />
+                        }
+                    />
+                }
+            >
+                <thead>
+                    <tr>
+                        <th scope="col">Fitur / kewenangan</th>
+                        {ROLE_ORDER.map((r) => (
+                            <th key={r} scope="col" className="haluva-data-grid__center">
+                                {ROLE_LABELS[r]}
+                            </th>
+                        ))}
+                    </tr>
+                </thead>
+                <tbody>
+                    {filteredMatrix.length === 0 ? (
+                        <DataGridEmptyRow
+                            colSpan={1 + ROLE_ORDER.length}
+                            title="Fitur tidak ditemukan"
+                            description="Coba gunakan kata kunci lain."
+                            action={
+                                <HaluvaButton variant="secondary" size="sm" onClick={() => setSearch('')}>
+                                    Hapus filter
+                                </HaluvaButton>
+                            }
+                        />
+                    ) : (
+                        filteredMatrix.map((row) => (
+                            <tr key={row.key}>
+                                <td>
+                                    <span className="haluva-data-grid__cell-primary">{row.label}</span>
+                                    <span className="haluva-data-grid__cell-secondary font-mono">{row.scope}</span>
+                                </td>
                                 {ROLE_ORDER.map((r) => (
-                                    <TableHead key={r} className="text-center whitespace-nowrap">
-                                        {ROLE_LABELS[r]}
-                                    </TableHead>
+                                    <td key={r} className="haluva-data-grid__center">
+                                        {row.roles[r] ? (
+                                            <Check className="mx-auto size-4 text-emerald-700" aria-label="Diizinkan" />
+                                        ) : (
+                                            <Minus
+                                                className="mx-auto size-4 text-[var(--haluva-muted-text)]/40"
+                                                aria-label="Tidak diizinkan"
+                                            />
+                                        )}
+                                    </td>
                                 ))}
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {CAPABILITY_MATRIX.map((cap) => (
-                                <TableRow key={cap.key}>
-                                    <TableCell className="font-medium">{cap.label}</TableCell>
-                                    <TableCell className="font-mono text-xs text-muted-foreground">{cap.scope}</TableCell>
-                                    {ROLE_ORDER.map((r) => (
-                                        <TableCell key={r} className="text-center">
-                                            {cap.roles[r] ? (
-                                                <span className="inline-flex size-6 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-700">
-                                                    <Check className="size-3.5" />
-                                                </span>
-                                            ) : (
-                                                <span className="inline-flex size-6 items-center justify-center text-muted-foreground/50">
-                                                    <Minus className="size-3.5" />
-                                                </span>
-                                            )}
-                                        </TableCell>
-                                    ))}
-                                </TableRow>
-                            ))}
-                        </TableBody>
-                    </Table>
-                </CardContent>
-            </Card>
+                            </tr>
+                        ))
+                    )}
+                </tbody>
+            </HaluvaDataGrid>
         </AppLayout>
     );
 }

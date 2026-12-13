@@ -1,0 +1,199 @@
+import type { VariantProps } from 'class-variance-authority';
+import type { badgeVariants } from '@/components/ui/badge';
+import type { AuditLog, BatchStatus, ReconciliationStatus, RowValidationStatus } from '@/types';
+
+export type BadgeVariant = NonNullable<VariantProps<typeof badgeVariants>['variant']>;
+
+export interface StatusMeta {
+    label: string;
+    variant: BadgeVariant;
+    meaning: string;
+}
+
+export const BATCH_STATUS_META: Record<BatchStatus, StatusMeta> = {
+    draft: {
+        label: 'Draf',
+        variant: 'secondary',
+        meaning: 'Belum dikirim',
+    },
+    submitted: {
+        label: 'Menunggu Pemeriksaan',
+        variant: 'info',
+        meaning: 'Sudah dikirim ke PIC Master',
+    },
+    partially_published: {
+        label: 'Dalam Pemeriksaan',
+        variant: 'info',
+        meaning: 'Sedang diperiksa',
+    },
+    published: {
+        label: 'Terbit',
+        variant: 'published',
+        meaning: 'Sudah tersedia sebagai data bersama',
+    },
+    rejected: {
+        label: 'Ditolak',
+        variant: 'destructive',
+        meaning: 'Ditolak pada pemeriksaan',
+    },
+};
+
+export const ROW_VALIDATION_META: Record<RowValidationStatus, StatusMeta> = {
+    valid: {
+        label: 'Lolos Validasi',
+        variant: 'successLight',
+        meaning: 'Memenuhi aturan templat',
+    },
+    flagged: {
+        label: 'Perlu Diperbaiki',
+        variant: 'destructive',
+        meaning: 'Belum lolos validasi awal',
+    },
+};
+
+export const RECONCILIATION_STATUS_META: Record<ReconciliationStatus, StatusMeta> = {
+    pending: {
+        label: 'Menunggu Pemeriksaan',
+        variant: 'info',
+        meaning: 'Sudah dikirim ke PIC Master',
+    },
+    clean: {
+        label: 'Tanpa Konflik',
+        variant: 'successLight',
+        meaning: 'Tidak ditemukan konflik',
+    },
+    conflict: {
+        label: 'Konflik',
+        variant: 'orange',
+        meaning: 'Membutuhkan keputusan',
+    },
+    needs_evidence: {
+        label: 'Menunggu Bukti',
+        variant: 'warning',
+        meaning: 'Membutuhkan dokumen pendukung',
+    },
+    approved: {
+        label: 'Disetujui',
+        variant: 'success',
+        meaning: 'Siap diterbitkan',
+    },
+    rejected: {
+        label: 'Ditolak',
+        variant: 'destructive',
+        meaning: 'Tidak diterbitkan ke data bersama',
+    },
+    published: {
+        label: 'Terbit',
+        variant: 'published',
+        meaning: 'Sudah tersedia sebagai data bersama',
+    },
+};
+
+export function getBatchStatusMeta(status: string): StatusMeta {
+    return (
+        BATCH_STATUS_META[status as BatchStatus] ?? {
+            label: status,
+            variant: 'secondary',
+            meaning: status,
+        }
+    );
+}
+
+export function getRowValidationMeta(status: string): StatusMeta {
+    return (
+        ROW_VALIDATION_META[status as RowValidationStatus] ?? {
+            label: status,
+            variant: 'secondary',
+            meaning: status,
+        }
+    );
+}
+
+export function getReconciliationStatusMeta(status: string): StatusMeta {
+    return (
+        RECONCILIATION_STATUS_META[status as ReconciliationStatus] ?? {
+            label: status,
+            variant: 'outline',
+            meaning: status,
+        }
+    );
+}
+
+export const AUDIT_ACTION_LABELS: Record<string, string> = {
+    'auth.login': 'Masuk ke sistem',
+    'auth.logout': 'Keluar dari sistem',
+    'profile.updated': 'Memperbarui profil akun',
+    'profile.password_updated': 'Mengubah kata sandi akun',
+    'user.created': 'Menambahkan pengguna baru',
+    'user.updated': 'Memperbarui data pengguna',
+    'user.deactivated': 'Menonaktifkan akun pengguna',
+    'instansi.created': 'Menambahkan kawasan atau instansi',
+    'instansi.updated': 'Memperbarui data kawasan atau instansi',
+    'divisi.created': 'Menambahkan divisi baru',
+    'divisi.updated': 'Memperbarui data divisi',
+    'tenant.created': 'Menambahkan data tenant',
+    'tenant.updated': 'Memperbarui data tenant',
+    'kavling.created': 'Menambahkan data kavling',
+    'kavling.updated': 'Memperbarui data kavling',
+    'dictionary_template.created': 'Membuat versi templat dokumen baru',
+    'dictionary_template.updated': 'Memperbarui informasi templat dokumen',
+    'dictionary_template.activated': 'Mengaktifkan templat data',
+    'dictionary_template.cloned': 'Menyalin templat ke versi baru',
+    'dictionary_template.deleted': 'Menghapus versi templat dokumen',
+    'dictionary_column.created': 'Menambahkan kolom pada templat dokumen',
+    'dictionary_column.updated': 'Memperbarui kolom pada templat dokumen',
+    'dictionary_column.deleted': 'Menghapus kolom dari templat dokumen',
+    'dictionary_category.created': 'Menambahkan kategori kamus data bisnis',
+    'suggestion.created': 'Menambahkan saran pencocokan',
+    'suggestion.updated': 'Memperbarui aturan kamus saran',
+    'suggestion.approved': 'Menyetujui aturan kamus saran',
+    'suggestion.status_updated': 'Mengubah status aturan kamus saran',
+    'suggestion.deleted': 'Menghapus aturan kamus saran',
+    'submission.created': 'Mengunggah laporan pengajuan baru',
+    'submission.submitted': 'Mengirim pengajuan ke pemeriksaan',
+    'reconciliation.request_evidence': 'Meminta dokumen bukti kepada PIC Divisi',
+    'reconciliation.submit_evidence': 'Mengunggah bukti klarifikasi',
+    'reconciliation.approved': 'Menyetujui baris data untuk diterbitkan',
+    'reconciliation.rejected': 'Menolak baris data pada rekonsiliasi',
+    'reconciliation.corrected': 'Memperbarui nilai data pada rekonsiliasi',
+    'reconciliation.published': 'Menerbitkan data ke data bersama',
+};
+
+const TARGET_TYPE_LABELS: Record<string, string> = {
+    user: 'Pengguna',
+    instansi: 'Kawasan / Instansi',
+    divisi: 'Divisi',
+    tenant: 'Tenant',
+    kavling: 'Kavling',
+    auth: 'Sesi Masuk',
+    profile: 'Profil Akun',
+    dictionary_template: 'Templat Dokumen',
+    data_dictionary_template: 'Templat Dokumen',
+    dictionary_column: 'Kolom Templat',
+    data_dictionary_column: 'Kolom Templat',
+    dictionary_category: 'Kategori Kamus Data',
+    suggestion_dictionary: 'Kamus Saran',
+    import_batch: 'Pengajuan Laporan',
+    submission_row: 'Baris Pengajuan',
+    master_record: 'Data Bersama',
+};
+
+export function formatAuditActionLabel(action: string): string {
+    if (AUDIT_ACTION_LABELS[action]) {
+        return AUDIT_ACTION_LABELS[action];
+    }
+    const normalized = action.replace(/[._]/g, ' ').trim();
+    return normalized ? normalized.charAt(0).toUpperCase() + normalized.slice(1) : 'Aktivitas sistem';
+}
+
+export function formatAuditTargetLabel(targetType: string, targetId?: number | null): string {
+    const label = TARGET_TYPE_LABELS[targetType] ?? targetType.replace(/_/g, ' ');
+    return targetId ? `${label} #${targetId}` : label;
+}
+
+export function formatAuditSummary(log: AuditLog): string {
+    const actor = log.actor?.name ?? 'Sistem';
+    const actionLabel = formatAuditActionLabel(log.action);
+    const target = formatAuditTargetLabel(log.target_type, log.target_id);
+    return `${actor} — ${actionLabel} (${target})`;
+}

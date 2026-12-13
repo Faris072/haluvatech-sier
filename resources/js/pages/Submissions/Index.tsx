@@ -33,9 +33,10 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
 import AppLayout from '@/layouts/AppLayout';
+import { formatNumber, formatPeriodMonth } from '@/lib/format';
+import { getBatchStatusMeta } from '@/lib/status';
 import { cn } from '@/lib/utils';
 import {
-    type BatchStatus,
     type DataDictionaryTemplate,
     type EntityTypeOption,
     formatEntityTypeLabel,
@@ -52,17 +53,6 @@ interface SubmissionsIndexProps {
 }
 
 type SourceTab = 'softfile' | 'hardfile' | 'integration';
-
-const BATCH_STATUS_MAP: Record<
-    BatchStatus,
-    { label: string; variant: 'secondary' | 'warning' | 'success' | 'destructive' }
-> = {
-    draft: { label: 'Draf', variant: 'secondary' },
-    submitted: { label: 'Dikirim', variant: 'warning' },
-    partially_published: { label: 'Terbit Sebagian', variant: 'warning' },
-    published: { label: 'Terpublikasi', variant: 'success' },
-    rejected: { label: 'Ditolak', variant: 'destructive' },
-};
 
 const SOURCE_TYPE_LABELS: Record<ImportBatch['source_type'], string> = {
     csv: 'Softfile CSV',
@@ -727,14 +717,11 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
                                     </TableRow>
                                 ) : (
                                     batches.data.map((batch) => {
-                                        const badge = BATCH_STATUS_MAP[batch.status] ?? {
-                                            label: batch.status,
-                                            variant: 'secondary' as const,
-                                        };
+                                        const badge = getBatchStatusMeta(batch.status);
                                         return (
                                             <TableRow key={batch.id}>
-                                                <TableCell className="font-mono text-xs whitespace-nowrap">
-                                                    {batch.period_month}
+                                                <TableCell className="text-xs whitespace-nowrap">
+                                                    {formatPeriodMonth(batch.period_month)}
                                                 </TableCell>
                                                 <TableCell className="whitespace-nowrap">
                                                     <Badge variant="outline">
@@ -759,13 +746,21 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
                                                     </div>
                                                 </TableCell>
                                                 <TableCell className="text-xs whitespace-nowrap">
-                                                    <span className="font-medium">{batch.total_rows}</span> total •{' '}
-                                                    <span className="text-emerald-700">{batch.valid_rows} valid</span> •{' '}
-                                                    <span className="text-amber-700">
-                                                        {batch.flagged_rows} ditandai
+                                                    <span className="font-medium">
+                                                        {formatNumber(batch.total_rows)}
                                                     </span>{' '}
-                                                    •{' '}
-                                                    <span className="text-primary">{batch.published_rows} terbit</span>
+                                                    total ·{' '}
+                                                    <span className="text-emerald-700">
+                                                        {formatNumber(batch.valid_rows)} lolos validasi
+                                                    </span>{' '}
+                                                    ·{' '}
+                                                    <span className="text-destructive">
+                                                        {formatNumber(batch.flagged_rows)} perlu diperbaiki
+                                                    </span>{' '}
+                                                    ·{' '}
+                                                    <span className="text-emerald-800">
+                                                        {formatNumber(batch.published_rows)} terbit
+                                                    </span>
                                                 </TableCell>
                                                 <TableCell className="whitespace-nowrap">
                                                     <Badge variant={badge.variant}>{badge.label}</Badge>

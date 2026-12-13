@@ -20,6 +20,7 @@ import { Label } from '@/components/ui/label';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
+import { getReconciliationStatusMeta } from '@/lib/status';
 import { cn } from '@/lib/utils';
 import {
     type EntityTypeOption,
@@ -63,26 +64,13 @@ function getRowName(row: SubmissionRow): string {
 }
 
 const STATUS_OPTIONS: { value: ReconciliationStatus; label: string }[] = [
-    { value: 'clean', label: 'Bersih (Clean)' },
+    { value: 'clean', label: 'Tanpa Konflik' },
     { value: 'conflict', label: 'Konflik' },
-    { value: 'needs_evidence', label: 'Butuh Bukti' },
+    { value: 'needs_evidence', label: 'Menunggu Bukti' },
     { value: 'approved', label: 'Disetujui' },
     { value: 'rejected', label: 'Ditolak' },
-    { value: 'published', label: 'Terpublikasi' },
+    { value: 'published', label: 'Terbit' },
 ];
-
-const STATUS_BADGE: Record<
-    ReconciliationStatus,
-    { label: string; variant: 'secondary' | 'warning' | 'success' | 'destructive' | 'outline' }
-> = {
-    pending: { label: 'Menunggu', variant: 'outline' },
-    clean: { label: 'Bersih', variant: 'success' },
-    conflict: { label: 'Konflik', variant: 'warning' },
-    needs_evidence: { label: 'Butuh Bukti', variant: 'warning' },
-    approved: { label: 'Disetujui', variant: 'success' },
-    rejected: { label: 'Ditolak', variant: 'destructive' },
-    published: { label: 'Terpublikasi', variant: 'secondary' },
-};
 
 type ActionType = 'request_evidence' | 'submit_evidence' | 'approve' | 'reject' | 'publish';
 
@@ -93,6 +81,7 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
 
     const [statusFilter, setStatusFilter] = useState(filters?.status ?? 'all');
     const [batchFilter, setBatchFilter] = useState(filters?.batch_id ?? 'all');
+    const [confirmPublishBatchId, setConfirmPublishBatchId] = useState<number | null>(null);
     const [diffRow, setDiffRow] = useState<SubmissionRow | null>(null);
     const [actionTarget, setActionTarget] = useState<{ row: SubmissionRow; type: ActionType } | null>(null);
     const [note, setNote] = useState('');
@@ -184,7 +173,14 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
     };
 
     const publishCleanBatch = (batchId: number) => {
-        router.post(`/reconciliation/batches/${batchId}/publish-clean`, {}, { preserveScroll: true });
+        router.post(
+            `/reconciliation/batches/${batchId}/publish-clean`,
+            {},
+            {
+                preserveScroll: true,
+                onSuccess: () => setConfirmPublishBatchId(null),
+            },
+        );
     };
 
     const actionMeta: Record<ActionType, { title: string; desc: string; noteLabel?: string; required?: boolean }> = {
@@ -275,7 +271,8 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                     <div>
                         <CardTitle>Antrean Rekonsiliasi</CardTitle>
                         <CardDescription>
-                            Periksa duplikasi, anomali nilai, dan publikasikan baris yang telah disetujui ke Master Data.
+                            Periksa duplikasi, anomali nilai, dan publikasikan baris yang telah disetujui ke Master
+                            Data.
                         </CardDescription>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -310,9 +307,9 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                         )}
 
                         {canReconcile && batchFilter !== 'all' && (
-                            <Button size="sm" onClick={() => publishCleanBatch(Number(batchFilter))}>
+                            <Button size="sm" onClick={() => setConfirmPublishBatchId(Number(batchFilter))}>
                                 <Rocket className="size-4" />
-                                Publikasikan Semua Baris Clean
+                                Terbitkan Semua Baris Tanpa Konflik
                             </Button>
                         )}
                     </div>
@@ -341,10 +338,7 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                                 </TableRow>
                             ) : (
                                 rows.data.map((row) => {
-                                    const badge = STATUS_BADGE[row.reconciliation_status] ?? {
-                                        label: row.reconciliation_status,
-                                        variant: 'outline' as const,
-                                    };
+                                    const badge = getReconciliationStatusMeta(row.reconciliation_status);
                                     const anomaly = row.anomaly_type ? ANOMALY_BADGE[row.anomaly_type] : undefined;
                                     const isHighlighted = Boolean(anomaly) || row.reconciliation_status === 'conflict';
                                     return (
@@ -766,6 +760,34 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                             </Button>
                         </DialogFooter>
                     </form>
+                </DialogContent>
+            </Dialog>
+
+            <Dialog
+                open={confirmPublishBatchId !== null}
+                onOpenChange={(open) => !open && setConfirmPublishBatchId(null)}
+            >
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Konfirmasi Terbitkan Semua Baris Tanpa Konflik</DialogTitle>
+                        <DialogDescription>
+                            Seluruh baris berstatus <strong>Tanpa Konflik</strong> pada pengajuan{' '}
+                            <span className="font-mono font-semibold">#{confirmPublishBatchId}</span> akan langsung
+                            diterbitkan ke Data Bersama dan dapat diakses oleh seluruh unit terkait.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={() => setConfirmPublishBatchId(null)}>
+                            Batal
+                        </Button>
+                        <Button
+                            type="button"
+                            onClick={() => confirmPublishBatchId !== null && publishCleanBatch(confirmPublishBatchId)}
+                        >
+                            <Rocket className="size-4" />
+                            Ya, Terbitkan Sekarang
+                        </Button>
+                    </DialogFooter>
                 </DialogContent>
             </Dialog>
         </AppLayout>

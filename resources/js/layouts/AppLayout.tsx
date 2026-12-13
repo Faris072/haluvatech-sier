@@ -16,7 +16,6 @@ import {
     LogOut,
     MapPin,
     Menu,
-    ShieldCheck,
     TableProperties,
     Upload,
     User as UserIcon,
@@ -25,6 +24,7 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 
+import { BrandMark } from '@/components/BrandMark';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
@@ -38,6 +38,7 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Separator } from '@/components/ui/separator';
+import HaluvaAdminShell from '@/layouts/HaluvaAdminShell';
 import { cn } from '@/lib/utils';
 import { ROLE_LABELS, type SharedProps } from '@/types';
 
@@ -78,7 +79,7 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
 
     const user = props.auth?.user;
     const can = props.auth?.can;
-    const appName = props.name || 'Platform Data Bersama SIER';
+    const appName = props.name || 'Sertemu by Haluvatech';
     const toastMessage = typeof flash?.toast === 'string' ? flash.toast : null;
     const statusMessage = typeof props.status === 'string' ? props.status : null;
     const firstErrorMessage = useMemoError(props.errors);
@@ -99,6 +100,10 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
         }, 5000);
         return () => window.clearTimeout(timer);
     }, [floatingAlert?.type, floatingAlert?.message]);
+
+    if (user?.role === 'admin' || user?.role === 'ti') {
+        return <HaluvaAdminShell title={title ?? appName}>{children}</HaluvaAdminShell>;
+    }
 
     const isPicDivisi = user?.role === 'pic_divisi';
     const isPicMaster = user?.role === 'pic_master';
@@ -193,7 +198,7 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
             title: 'Konfigurasi & Referensi',
             items: [
                 {
-                    label: 'Template Dokumen',
+                    label: 'Templat Dokumen',
                     href: '/templates',
                     icon: TableProperties,
                     visible: Boolean(can?.manageTemplates ?? can?.manageDictionary),
@@ -233,13 +238,13 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
             title: 'Riwayat & Audit',
             items: [
                 {
-                    label: 'Riwayat Upload Divisi',
+                    label: 'Riwayat Unggahan Divisi',
                     href: '/division-uploads',
                     icon: History,
                     visible: Boolean(can?.manageDictionary || can?.manageUsers || can?.viewAuditLogs),
                 },
                 {
-                    label: 'Global Log',
+                    label: 'Log Aktivitas',
                     href: '/audit-logs',
                     icon: FileClock,
                     visible: Boolean(can?.viewAuditLogs),
@@ -273,12 +278,10 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
     const sidebarContent = (
         <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
             <div className="flex h-16 items-center gap-3 px-5">
-                <div className="flex size-9 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
-                    <ShieldCheck className="size-5" />
-                </div>
+                <BrandMark size="md" onDark />
                 <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold tracking-tight">SIER Data Hub</p>
-                    <p className="truncate text-xs text-sidebar-foreground/65">Platform Data Bersama</p>
+                    <p className="truncate text-sm font-semibold tracking-tight">Sertemu</p>
+                    <p className="truncate text-xs text-sidebar-foreground/65">by Haluvatech</p>
                 </div>
             </div>
             <Separator className="bg-sidebar-border" />
@@ -376,14 +379,14 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
                             {useTopbarOnly && (
                                 <Link
                                     href={isPicDivisi ? '/submissions' : '/reconciliation'}
-                                    className="flex items-center gap-2.5"
+                                    aria-label="Sertemu by Haluvatech"
+                                    className="flex items-center gap-2"
                                 >
-                                    <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                                        <ShieldCheck className="size-4" />
+                                    <BrandMark size="md" />
+                                    <div className="hidden leading-tight sm:block">
+                                        <span className="block text-sm font-semibold tracking-tight">Sertemu</span>
+                                        <span className="block text-[11px] text-muted-foreground">by Haluvatech</span>
                                     </div>
-                                    <span className="hidden text-sm font-semibold tracking-tight sm:inline">
-                                        SIER Data Hub
-                                    </span>
                                 </Link>
                             )}
 
@@ -451,7 +454,7 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
                                         <DropdownMenuItem asChild>
                                             <Link href="/profile" className="flex w-full items-center gap-2">
                                                 <UserIcon className="size-4" />
-                                                <span>Profil & Password</span>
+                                                <span>Profil &amp; Kata Sandi</span>
                                             </Link>
                                         </DropdownMenuItem>
                                         <DropdownMenuSeparator />
@@ -492,9 +495,7 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
                     )}
                 </header>
 
-                <main className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">
-                    {children}
-                </main>
+                <main className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">{children}</main>
 
                 {floatingAlert && dismissedMsg !== floatingAlert.message && (
                     <div className="fixed top-4 right-4 z-[200] w-full max-w-sm animate-in fade-in slide-in-from-top-2">

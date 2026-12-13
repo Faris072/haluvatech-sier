@@ -47,14 +47,19 @@ func (f *SendRemindersForm) Rules() validation.Rules {
 }
 
 type RecapDivisionSummary struct {
-	DivisiID         int64  `json:"divisi_id"`
-	DivisiCode       string `json:"divisi_code"`
-	DivisiName       string `json:"divisi_name"`
-	SubmittedBatches int    `json:"submitted_batches"`
-	TotalRows        int    `json:"total_rows"`
-	PublishedRows    int    `json:"published_rows"`
-	ConflictRows     int    `json:"conflict_rows"`
-	IsComplete       bool   `json:"is_complete"`
+	DivisiID              int64  `json:"divisi_id"`
+	DivisiCode            string `json:"divisi_code"`
+	DivisiName            string `json:"divisi_name"`
+	SubmittedBatches      int    `json:"submitted_batches"`
+	DraftBatches          int    `json:"draft_batches"`
+	DraftBatchID          *int64 `json:"draft_batch_id,omitempty"`
+	TotalRows             int    `json:"total_rows"`
+	ValidationFlaggedRows int    `json:"validation_flagged_rows"`
+	PublishedRows         int    `json:"published_rows"`
+	ConflictRows          int    `json:"conflict_rows"`
+	NeedsEvidenceRows     int    `json:"needs_evidence_rows"`
+	PendingReviewRows     int    `json:"pending_review_rows"`
+	IsComplete            bool   `json:"is_complete"`
 }
 
 type RecapSummary struct {
@@ -435,19 +440,32 @@ func BuildRecapSummary(ctx context.Context, periodMonth string, instansiID *int6
 	}
 
 	batchDivisi := make(map[int64]int64, len(batches))
+	batchIsDraft := make(map[int64]bool, len(batches))
 	batchIDs := make([]any, 0, len(batches))
 	submittedBatchesByDivisi := make(map[int64]int)
+	draftBatchesByDivisi := make(map[int64]int)
+	draftBatchIDByDivisi := make(map[int64]int64)
 	for _, b := range batches {
 		batchDivisi[b.ID] = b.DivisiID
+		batchIsDraft[b.ID] = b.Status == models.BatchDraft
 		batchIDs = append(batchIDs, b.ID)
 		if b.Status != models.BatchDraft {
 			submittedBatchesByDivisi[b.DivisiID]++
+		} else {
+			draftBatchesByDivisi[b.DivisiID]++
+			if prev, exists := draftBatchIDByDivisi[b.DivisiID]; !exists || b.ID > prev {
+				draftBatchIDByDivisi[b.DivisiID] = b.ID
+			}
 		}
 	}
 
 	totalRowsByDivisi := make(map[int64]int)
+	validationFlaggedByDivisi := make(map[int64]int)
 	publishedRowsByDivisi := make(map[int64]int)
-	pendingOrDisputedByDivisi := make(map[int64]int)
+	conflictRowsByDivisi := make(map[int64]int)
+	needsEvidenceByDivisi := make(map[int64]int)
+	pendingReviewByDivisi := make(map[int64]int)
+	unresolvedByDivisi := make(map[int64]int)
 
 	if len(batchIDs) > 0 {
 		rows, err := model.Query[models.SubmissionRow]().WhereIn("batch_id", batchIDs).Get(ctx)
@@ -457,13 +475,29 @@ func BuildRecapSummary(ctx context.Context, periodMonth string, instansiID *int6
 		for _, row := range rows {
 			divID := batchDivisi[row.BatchID]
 			totalRowsByDivisi[divID]++
+			if row.ValidationStatus == models.RowFlagged {
+				validationFlaggedByDivisi[divID]++
+			}
+			if batchIsDraft[row.BatchID] {
+				// Draft rows have not been submitted for reconciliation yet;
+				// do not count draft validation issues as reconciliation conflicts.
+				unresolvedByDivisi[divID]++
+				continue
+			}
 			switch row.ReconciliationStatus {
 			case models.ReconcilePublished:
 				publishedRowsByDivisi[divID]++
 			case models.ReconcileRejected:
 				// Rejected rows do not block period completion.
+			case models.ReconcileConflict:
+				conflictRowsByDivisi[divID]++
+				unresolvedByDivisi[divID]++
+			case models.ReconcileNeedsEvidence:
+				needsEvidenceByDivisi[divID]++
+				unresolvedByDivisi[divID]++
 			default:
-				pendingOrDisputedByDivisi[divID]++
+				pendingReviewByDivisi[divID]++
+				unresolvedByDivisi[divID]++
 			}
 		}
 	}
@@ -472,20 +506,30 @@ func BuildRecapSummary(ctx context.Context, periodMonth string, instansiID *int6
 	overallComplete := len(divisis) > 0
 	for _, d := range divisis {
 		submitted := submittedBatchesByDivisi[d.ID]
-		pending := pendingOrDisputedByDivisi[d.ID]
-		complete := submitted > 0 && pending == 0
+		unresolved := unresolvedByDivisi[d.ID]
+		complete := submitted > 0 && unresolved == 0
 		if !complete {
 			overallComplete = false
 		}
+		var draftBatchID *int64
+		if id, ok := draftBatchIDByDivisi[d.ID]; ok {
+			idCopy := id
+			draftBatchID = &idCopy
+		}
 		divisions = append(divisions, RecapDivisionSummary{
-			DivisiID:         d.ID,
-			DivisiCode:       d.Code,
-			DivisiName:       d.Name,
-			SubmittedBatches: submitted,
-			TotalRows:        totalRowsByDivisi[d.ID],
-			PublishedRows:    publishedRowsByDivisi[d.ID],
-			ConflictRows:     pending,
-			IsComplete:       complete,
+			DivisiID:              d.ID,
+			DivisiCode:            d.Code,
+			DivisiName:            d.Name,
+			SubmittedBatches:      submitted,
+			DraftBatches:          draftBatchesByDivisi[d.ID],
+			DraftBatchID:          draftBatchID,
+			TotalRows:             totalRowsByDivisi[d.ID],
+			ValidationFlaggedRows: validationFlaggedByDivisi[d.ID],
+			PublishedRows:         publishedRowsByDivisi[d.ID],
+			ConflictRows:          conflictRowsByDivisi[d.ID],
+			NeedsEvidenceRows:     needsEvidenceByDivisi[d.ID],
+			PendingReviewRows:     pendingReviewByDivisi[d.ID],
+			IsComplete:            complete,
 		})
 	}
 

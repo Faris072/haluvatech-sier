@@ -2,6 +2,9 @@ package dashboard
 
 import (
 	"context"
+	"regexp"
+	"slices"
+	"strings"
 
 	"go.laravel.com/auth"
 	"go.laravel.com/date"
@@ -13,6 +16,12 @@ import (
 	"app/handlers/recap"
 	"app/models"
 )
+
+var dashboardPeriodPattern = regexp.MustCompile(`^\d{4}-\d{2}$`)
+
+type DashboardFilters struct {
+	PeriodMonth string `json:"period_month"`
+}
 
 func Show(r *web.Request) *web.Response {
 	instansiCount, err := model.Query[models.Instansi]().WhereEq("is_active", true).Count(r)
@@ -45,6 +54,19 @@ func Show(r *web.Request) *web.Response {
 	}
 
 	currentMonth := date.Now(r).Format("2006-01")
+	selectedPeriod := currentMonth
+	if filters, err := r.Query[DashboardFilters](); err == nil {
+		trimmed := strings.TrimSpace(filters.PeriodMonth)
+		if dashboardPeriodPattern.MatchString(trimmed) {
+			selectedPeriod = trimmed
+		}
+	}
+
+	availablePeriods, err := loadAvailablePeriods(r, user, currentMonth, selectedPeriod)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	masterCounts := map[string]int{
 		models.EntityTenant:   0,
 		models.EntityAset:     0,
@@ -52,26 +74,33 @@ func Show(r *web.Request) *web.Response {
 		models.EntityUtilitas: 0,
 	}
 	periodStatus := map[string]any{
-		"period_month": currentMonth,
+		"period_month": selectedPeriod,
 		"status_label": "Belum lengkap",
 		"is_complete":  false,
 	}
+	var divisions []recap.RecapDivisionSummary
 
 	if user != nil && (user.IsAdminOrTI() || user.InstansiID != nil) {
 		var instansiID *int64
 		if !user.IsAdminOrTI() {
 			instansiID = user.InstansiID
 		}
-		summary, err := recap.BuildRecapSummary(r, currentMonth, instansiID)
+		summary, err := recap.BuildRecapSummary(r, selectedPeriod, instansiID)
 		if err != nil {
 			return web.Fail(err)
 		}
 		masterCounts = summary.Counts
 		periodStatus["status_label"] = summary.StatusLabel
 		periodStatus["is_complete"] = summary.IsComplete
+		divisions = summary.Divisions
 	}
 
-	reconciliationCounts, err := loadReconciliationCounts(r, user)
+	reconciliationCounts, err := loadReconciliationCounts(r, user, selectedPeriod)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	submissionStats, err := loadSubmissionStats(r, user, selectedPeriod)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -81,16 +110,28 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	totalPublishedMasters := 0
+	for _, c := range masterCounts {
+		totalPublishedMasters += c
+	}
+
 	return inertia.Render("Dashboard", inertia.Props{
 		"stats": map[string]int{
-			"instansi_count":     instansiCount,
-			"divisi_count":       divisiCount,
-			"active_users_count": activeUsersCount,
+			"instansi_count":          instansiCount,
+			"divisi_count":            divisiCount,
+			"active_users_count":      activeUsersCount,
+			"total_batches":           submissionStats["total_batches"],
+			"submitted_batches":       submissionStats["submitted_batches"],
+			"draft_batches":           submissionStats["draft_batches"],
+			"total_published_masters": totalPublishedMasters,
 		},
 		"recent_audit_logs":     recentAuditLogs,
 		"master_counts":         masterCounts,
 		"reconciliation_counts": reconciliationCounts,
 		"period_status":         periodStatus,
+		"selected_period":       selectedPeriod,
+		"available_periods":     availablePeriods,
+		"divisions":             divisions,
 		"reminders":             reminders,
 	})
 }
@@ -133,7 +174,7 @@ func canAccessReminder(user *models.User, reminder models.PeriodReminder) bool {
 	return false
 }
 
-func loadReconciliationCounts(ctx context.Context, user *models.User) (map[string]int, error) {
+func loadReconciliationCounts(ctx context.Context, user *models.User, periodMonth string) (map[string]int, error) {
 	counts := map[string]int{
 		models.ReconcileClean:         0,
 		models.ReconcileConflict:      0,
@@ -145,6 +186,9 @@ func loadReconciliationCounts(ctx context.Context, user *models.User) (map[strin
 	}
 
 	batchQuery := model.Query[models.ImportBatch]()
+	if periodMonth != "" {
+		batchQuery = batchQuery.WhereEq("period_month", periodMonth)
+	}
 	if !user.IsAdminOrTI() {
 		if user.HasRole(models.RolePicDivisi) {
 			if user.DivisiID == nil {
@@ -216,4 +260,86 @@ func loadUnreadReminders(ctx context.Context, user *models.User) ([]models.Perio
 	}
 
 	return q.Get(ctx)
+}
+
+func loadSubmissionStats(ctx context.Context, user *models.User, periodMonth string) (map[string]int, error) {
+	stats := map[string]int{
+		"total_batches":     0,
+		"submitted_batches": 0,
+		"draft_batches":     0,
+	}
+	if user == nil {
+		return stats, nil
+	}
+
+	q := model.Query[models.ImportBatch]()
+	if periodMonth != "" {
+		q = q.WhereEq("period_month", periodMonth)
+	}
+	if !user.IsAdminOrTI() {
+		if user.HasRole(models.RolePicDivisi) {
+			if user.DivisiID == nil {
+				return stats, nil
+			}
+			q = q.WhereEq("divisi_id", *user.DivisiID)
+		} else if user.InstansiID != nil {
+			q = q.WhereEq("instansi_id", *user.InstansiID)
+		} else {
+			return stats, nil
+		}
+	}
+
+	batches, err := q.Get(ctx)
+	if err != nil {
+		return stats, err
+	}
+
+	stats["total_batches"] = len(batches)
+	for _, b := range batches {
+		if b.Status == models.BatchDraft {
+			stats["draft_batches"]++
+		} else {
+			stats["submitted_batches"]++
+		}
+	}
+
+	return stats, nil
+}
+
+func loadAvailablePeriods(ctx context.Context, user *models.User, currentMonth, selectedPeriod string) ([]string, error) {
+	seen := map[string]struct{}{
+		currentMonth: {},
+	}
+	if selectedPeriod != "" {
+		seen[selectedPeriod] = struct{}{}
+	}
+
+	if user != nil {
+		q := model.Query[models.ImportBatch]()
+		if !user.IsAdminOrTI() {
+			if user.HasRole(models.RolePicDivisi) && user.DivisiID != nil {
+				q = q.WhereEq("divisi_id", *user.DivisiID)
+			} else if user.InstansiID != nil {
+				q = q.WhereEq("instansi_id", *user.InstansiID)
+			}
+		}
+		batches, err := q.OrderByDesc("period_month").Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range batches {
+			if dashboardPeriodPattern.MatchString(b.PeriodMonth) {
+				seen[b.PeriodMonth] = struct{}{}
+			}
+		}
+	}
+
+	periods := make([]string, 0, len(seen))
+	for p := range seen {
+		periods = append(periods, p)
+	}
+	slices.SortFunc(periods, func(a, b string) int {
+		return strings.Compare(b, a)
+	})
+	return periods, nil
 }
