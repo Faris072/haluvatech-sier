@@ -1,11 +1,17 @@
 import {
     Badge as HaluvaBadge,
+    Button as HaluvaButton,
     Card as HaluvaCard,
     DataGrid as HaluvaDataGrid,
+    DataGridEmptyRow,
+    DataGridSearch,
+    DataGridTitle,
+    DataGridToolbar,
     Text as HaluvaText,
 } from '@haluvatech/design-system/react';
 import { Head } from '@inertiajs/react';
-import { Check, KeyRound, Minus, ShieldCheck } from 'lucide-react';
+import { Check, Minus, ShieldCheck } from 'lucide-react';
+import { useMemo, useState } from 'react';
 
 import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import AppLayout from '@/layouts/AppLayout';
@@ -153,6 +159,15 @@ const ROLE_ORDER: Role[] = ['ti', 'admin', 'pic_master', 'pic_divisi'];
 
 export default function Roles({ roles }: RolesPageProps) {
     const roleList = roles && roles.length > 0 ? roles : DEFAULT_ROLE_SUMMARIES;
+    const [search, setSearch] = useState('');
+
+    const filteredMatrix = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        if (!q) return CAPABILITY_MATRIX;
+        return CAPABILITY_MATRIX.filter(
+            (r) => r.label.toLowerCase().includes(q) || r.scope.toLowerCase().includes(q),
+        );
+    }, [search]);
 
     return (
         <AppLayout title="Peran dan Hak Akses">
@@ -220,30 +235,56 @@ export default function Roles({ roles }: RolesPageProps) {
                 })}
             </div>
 
-            <div className="space-y-2.5">
-                <HaluvaText as="h3" variant="label" className="flex items-center gap-2 font-semibold">
-                    <KeyRound className="size-4 text-[var(--haluva-action)]" />
-                    Matriks Kewenangan
-                </HaluvaText>
-                <HaluvaDataGrid label="Matriks Kewenangan Peran">
-                    <thead>
-                        <tr>
-                            <th scope="col">Fitur / Kewenangan</th>
-                            {ROLE_ORDER.map((r) => (
-                                <th key={r} scope="col" className="haluva-data-grid__center">
-                                    {ROLE_LABELS[r]}
-                                </th>
-                            ))}
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {CAPABILITY_MATRIX.map((row) => (
+            <HaluvaDataGrid
+                label="Matriks Kewenangan Peran"
+                toolbar={
+                    <DataGridToolbar
+                        left={
+                            <DataGridTitle
+                                title="Matriks kewenangan"
+                                count={`${filteredMatrix.length} fitur`}
+                            />
+                        }
+                        right={
+                            <DataGridSearch
+                                value={search}
+                                onChange={setSearch}
+                                placeholder="Cari fitur atau rute..."
+                                tooltip="Cari data"
+                                clearLabel="Hapus pencarian"
+                            />
+                        }
+                    />
+                }
+            >
+                <thead>
+                    <tr>
+                        <th scope="col">Fitur / kewenangan</th>
+                        {ROLE_ORDER.map((r) => (
+                            <th key={r} scope="col" className="haluva-data-grid__center">
+                                {ROLE_LABELS[r]}
+                            </th>
+                        ))}
+                    </tr>
+                </thead>
+                <tbody>
+                    {filteredMatrix.length === 0 ? (
+                        <DataGridEmptyRow
+                            colSpan={1 + ROLE_ORDER.length}
+                            title="Fitur tidak ditemukan"
+                            description="Coba gunakan kata kunci lain."
+                            action={
+                                <HaluvaButton variant="secondary" size="sm" onClick={() => setSearch('')}>
+                                    Hapus filter
+                                </HaluvaButton>
+                            }
+                        />
+                    ) : (
+                        filteredMatrix.map((row) => (
                             <tr key={row.key}>
                                 <td>
-                                    <div className="font-medium">{row.label}</div>
-                                    <div className="font-mono text-[11px] text-[var(--haluva-muted-text)]">
-                                        {row.scope}
-                                    </div>
+                                    <span className="haluva-data-grid__cell-primary">{row.label}</span>
+                                    <span className="haluva-data-grid__cell-secondary font-mono">{row.scope}</span>
                                 </td>
                                 {ROLE_ORDER.map((r) => (
                                     <td key={r} className="haluva-data-grid__center">
@@ -258,10 +299,10 @@ export default function Roles({ roles }: RolesPageProps) {
                                     </td>
                                 ))}
                             </tr>
-                        ))}
-                    </tbody>
-                </HaluvaDataGrid>
-            </div>
+                        ))
+                    )}
+                </tbody>
+            </HaluvaDataGrid>
         </AppLayout>
     );
 }

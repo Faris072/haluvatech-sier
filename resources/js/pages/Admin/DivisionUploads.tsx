@@ -1,23 +1,49 @@
 import {
     Badge as HaluvaBadge,
     Button as HaluvaButton,
-    Card as HaluvaCard,
     DataGrid as HaluvaDataGrid,
-    EmptyState as HaluvaEmptyState,
-    Input as HaluvaInput,
-    Text as HaluvaText,
+    DataGridActiveFilters,
+    DataGridColumnVisibility,
+    DataGridEmptyRow,
+    DataGridFilter,
+    DataGridPagination,
+    DataGridSearch,
+    DataGridSort,
+    DataGridSortHeader,
+    DataGridTitle,
+    DataGridToolbar,
+    type DataGridActiveFilterChip,
+    type DataGridColumnOption,
+    type DataGridFilterGroup,
+    type DataGridSortOption,
+    type DataGridSortState,
+    useDataGridColumnVisibility,
 } from '@haluvatech/design-system/react';
 import { Head, router } from '@inertiajs/react';
-import { FileSpreadsheet, Search } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
+import { FileSpreadsheet } from 'lucide-react';
+import { useMemo, useState } from 'react';
 
 import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
-import { Pagination } from '@/components/Pagination';
-import { SearchableSelect } from '@/components/ui/searchable-select';
 import AppLayout from '@/layouts/AppLayout';
 import { formatNumber, formatPeriodMonth } from '@/lib/format';
 import { getBatchStatusMeta } from '@/lib/status';
 import { type Divisi, formatEntityTypeLabel, type ImportBatch, type Instansi, type Paginator } from '@/types';
+
+const UPLOAD_COLUMNS: DataGridColumnOption[] = [
+    { id: 'period', label: 'Periode', hideable: false },
+    { id: 'org', label: 'Kawasan & divisi', hideable: false },
+    { id: 'template', label: 'Templat', hideable: true },
+    { id: 'file', label: 'Berkas', hideable: true },
+    { id: 'uploader', label: 'Pengunggah', hideable: true },
+    { id: 'rows', label: 'Ringkasan baris', hideable: true },
+    { id: 'status', label: 'Status', hideable: true },
+];
+const UPLOAD_DEFAULT_COLS = UPLOAD_COLUMNS.map((c) => c.id);
+const UPLOAD_SORT_OPTIONS: DataGridSortOption[] = [
+    { key: 'period', label: 'Periode', ascLabel: 'Terlama', descLabel: 'Terbaru' },
+    { key: 'rows', label: 'Total baris', ascLabel: 'Terkecil', descLabel: 'Terbesar' },
+    { key: 'status', label: 'Status', ascLabel: 'A–Z', descLabel: 'Z–A' },
+];
 
 interface DivisionUploadsProps {
     batches: Paginator<ImportBatch>;
@@ -49,14 +75,23 @@ function mapBatchBadgeVariant(status: string): {
 }
 
 export default function DivisionUploads({ batches, instansis = [], divisis = [], filters }: DivisionUploadsProps) {
-    const [instansiId, setInstansiId] = useState(filters?.instansi_id ?? 'all');
-    const [divisiId, setDivisiId] = useState(filters?.divisi_id ?? 'all');
-    const [status, setStatus] = useState(filters?.status ?? 'all');
+    const [instansiId, setInstansiId] = useState(filters?.instansi_id || 'all');
+    const [divisiId, setDivisiId] = useState(filters?.divisi_id || 'all');
+    const [status, setStatus] = useState(filters?.status || 'all');
     const [search, setSearch] = useState(filters?.search ?? '');
+    const [sort, setSort] = useState<DataGridSortState | null>(null);
+    const [visibleCols, setVisibleCols] = useDataGridColumnVisibility('sier:uploads:cols', UPLOAD_DEFAULT_COLS);
 
+    const visibleSet = useMemo(() => new Set(visibleCols), [visibleCols]);
     const hasActiveFilters = Boolean(instansiId !== 'all' || divisiId !== 'all' || status !== 'all' || search);
 
-    const applyFilters = (nextInstansi: string, nextDivisi: string, nextStatus: string, nextSearch: string) => {
+    const applyFilters = (
+        nextInstansi: string,
+        nextDivisi: string,
+        nextStatus: string,
+        nextSearch: string,
+        nextPage?: number,
+    ) => {
         router.get(
             '/division-uploads',
             {
@@ -64,18 +99,84 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
                 divisi_id: nextDivisi !== 'all' ? nextDivisi : undefined,
                 status: nextStatus !== 'all' ? nextStatus : undefined,
                 search: nextSearch || undefined,
+                page: nextPage && nextPage > 1 ? nextPage : undefined,
             },
             { preserveState: true, replace: true },
         );
     };
 
-    const handleSearch = (e: FormEvent) => {
-        e.preventDefault();
-        applyFilters(instansiId, divisiId, status, search);
-    };
+    const filteredDivisis = useMemo(
+        () => (instansiId !== 'all' ? divisis.filter((d) => String(d.instansi_id) === instansiId) : divisis),
+        [divisis, instansiId],
+    );
 
-    const filteredDivisis =
-        instansiId !== 'all' ? divisis.filter((d) => String(d.instansi_id) === instansiId) : divisis;
+    const filterGroups = useMemo<DataGridFilterGroup[]>(() => {
+        const groups: DataGridFilterGroup[] = [];
+        if (instansis.length > 0) {
+            groups.push({
+                key: 'instansi_id',
+                label: 'Kawasan / Instansi',
+                searchable: instansis.length > 6,
+                options: instansis.map((ins) => ({ value: String(ins.id), label: `${ins.code} — ${ins.name}` })),
+            });
+        }
+        if (filteredDivisis.length > 0) {
+            groups.push({
+                key: 'divisi_id',
+                label: 'Divisi',
+                searchable: filteredDivisis.length > 6,
+                options: filteredDivisis.map((d) => ({ value: String(d.id), label: `${d.code} — ${d.name}` })),
+            });
+        }
+        groups.push({
+            key: 'status',
+            label: 'Status',
+            options: STATUS_OPTIONS,
+        });
+        return groups;
+    }, [instansis, filteredDivisis]);
+
+    const activeFilterChips = useMemo<DataGridActiveFilterChip[]>(() => {
+        const chips: DataGridActiveFilterChip[] = [];
+        if (instansiId !== 'all') {
+            const ins = instansis.find((i) => String(i.id) === instansiId);
+            chips.push({
+                key: `ins:${instansiId}`,
+                groupKey: 'instansi_id',
+                groupLabel: 'Kawasan',
+                label: ins ? `${ins.code} — ${ins.name}` : `#${instansiId}`,
+            });
+        }
+        if (divisiId !== 'all') {
+            const d = divisis.find((x) => String(x.id) === divisiId);
+            chips.push({
+                key: `div:${divisiId}`,
+                groupKey: 'divisi_id',
+                groupLabel: 'Divisi',
+                label: d ? `${d.code} — ${d.name}` : `#${divisiId}`,
+            });
+        }
+        if (status !== 'all') {
+            const st = STATUS_OPTIONS.find((s) => s.value === status);
+            chips.push({
+                key: `st:${status}`,
+                groupKey: 'status',
+                groupLabel: 'Status',
+                label: st?.label ?? status,
+            });
+        }
+        return chips;
+    }, [instansiId, divisiId, status, instansis, divisis]);
+
+    const sortedRows = useMemo(() => {
+        if (!sort) return batches.data;
+        const mul = sort.direction === 'asc' ? 1 : -1;
+        return [...batches.data].sort((a, b) => {
+            if (sort.key === 'rows') return (a.total_rows - b.total_rows) * mul;
+            if (sort.key === 'status') return a.status.localeCompare(b.status) * mul;
+            return a.period_month.localeCompare(b.period_month) * mul;
+        });
+    }, [batches.data, sort]);
 
     return (
         <AppLayout title="Riwayat Unggahan Divisi">
@@ -86,186 +187,266 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
                 description="Pantau seluruh riwayat pengajuan dan unggahan berkas dari setiap divisi lintas periode."
             />
 
-            {/* Filter & Search Toolbar */}
-            <div className="flex flex-wrap items-center gap-2">
-                {instansis.length > 0 && (
-                    <SearchableSelect
-                        value={instansiId}
-                        onValueChange={(val) => {
-                            setInstansiId(val);
-                            setDivisiId('all');
-                            applyFilters(val, 'all', status, search);
+            <HaluvaDataGrid
+                label="Daftar Riwayat Unggahan Divisi"
+                toolbar={
+                    <DataGridToolbar
+                        left={
+                            <DataGridTitle
+                                title="Daftar unggahan"
+                                count={`${formatNumber(batches.total)} unggahan`}
+                            />
+                        }
+                        right={
+                            <>
+                                <DataGridFilter
+                                    groups={filterGroups}
+                                    value={{
+                                        instansi_id: instansiId === 'all' ? '' : instansiId,
+                                        divisi_id: divisiId === 'all' ? '' : divisiId,
+                                        status: status === 'all' ? '' : status,
+                                    }}
+                                    onChange={(next) => {
+                                        const ni =
+                                            typeof next.instansi_id === 'string' && next.instansi_id
+                                                ? next.instansi_id
+                                                : 'all';
+                                        const nd =
+                                            ni !== instansiId
+                                                ? 'all'
+                                                : typeof next.divisi_id === 'string' && next.divisi_id
+                                                  ? next.divisi_id
+                                                  : 'all';
+                                        const ns =
+                                            typeof next.status === 'string' && next.status ? next.status : 'all';
+                                        setInstansiId(ni);
+                                        setDivisiId(nd);
+                                        setStatus(ns);
+                                        applyFilters(ni, nd, ns, search);
+                                    }}
+                                    onReset={() => {
+                                        setInstansiId('all');
+                                        setDivisiId('all');
+                                        setStatus('all');
+                                        applyFilters('all', 'all', 'all', search);
+                                    }}
+                                    labels={{
+                                        tooltip: 'Filter data',
+                                        title: 'Filter unggahan',
+                                        all: 'Semua',
+                                        reset: 'Atur ulang',
+                                    }}
+                                />
+                                <DataGridColumnVisibility
+                                    columns={UPLOAD_COLUMNS}
+                                    visibleColumns={visibleCols}
+                                    onChange={setVisibleCols}
+                                    defaultVisibleColumns={UPLOAD_DEFAULT_COLS}
+                                    labels={{
+                                        tooltip: 'Atur kolom',
+                                        title: 'Atur kolom',
+                                        showAll: 'Tampilkan semua',
+                                        reset: 'Kembali ke bawaan',
+                                    }}
+                                />
+                                <DataGridSort
+                                    options={UPLOAD_SORT_OPTIONS}
+                                    value={sort}
+                                    onChange={setSort}
+                                    labels={{
+                                        tooltip: 'Urutkan data',
+                                        title: 'Urutkan berdasarkan',
+                                        reset: 'Kembalikan bawaan',
+                                    }}
+                                />
+                                <DataGridSearch
+                                    value={search}
+                                    onChange={(val) => {
+                                        setSearch(val);
+                                        applyFilters(instansiId, divisiId, status, val);
+                                    }}
+                                    debounceMs={300}
+                                    placeholder="Cari berkas atau periode..."
+                                    tooltip="Cari data"
+                                    clearLabel="Hapus pencarian"
+                                />
+                            </>
+                        }
+                    />
+                }
+                activeFilters={
+                    <DataGridActiveFilters
+                        chips={activeFilterChips}
+                        onRemove={(chip) => {
+                            if (chip.groupKey === 'instansi_id') {
+                                setInstansiId('all');
+                                setDivisiId('all');
+                                applyFilters('all', 'all', status, search);
+                            } else if (chip.groupKey === 'divisi_id') {
+                                setDivisiId('all');
+                                applyFilters(instansiId, 'all', status, search);
+                            } else if (chip.groupKey === 'status') {
+                                setStatus('all');
+                                applyFilters(instansiId, divisiId, 'all', search);
+                            }
                         }}
-                        pinnedOptions={[{ value: 'all', label: 'Semua Kawasan / Instansi' }]}
-                        options={instansis.map((ins) => ({
-                            value: String(ins.id),
-                            label: `${ins.code} — ${ins.name}`,
-                        }))}
-                        searchEndpoint="/lookups/instansis"
-                        placeholder="Semua Kawasan / Instansi"
-                        className="w-52"
-                    />
-                )}
-
-                {filteredDivisis.length > 0 && (
-                    <SearchableSelect
-                        value={divisiId}
-                        onValueChange={(val) => {
-                            setDivisiId(val);
-                            applyFilters(instansiId, val, status, search);
-                        }}
-                        pinnedOptions={[{ value: 'all', label: 'Semua Divisi' }]}
-                        options={filteredDivisis.map((div) => ({
-                            value: String(div.id),
-                            label: `${div.code} — ${div.name}`,
-                        }))}
-                        searchEndpoint="/lookups/divisis"
-                        searchParams={{ instansi_id: instansiId !== 'all' ? instansiId : undefined }}
-                        placeholder="Semua Divisi"
-                        className="w-48"
-                    />
-                )}
-
-                <SearchableSelect
-                    value={status}
-                    onValueChange={(val) => {
-                        setStatus(val);
-                        applyFilters(instansiId, divisiId, val, search);
-                    }}
-                    pinnedOptions={[{ value: 'all', label: 'Semua Status' }]}
-                    options={STATUS_OPTIONS}
-                    placeholder="Semua Status"
-                    className="w-44"
-                />
-
-                <form onSubmit={handleSearch} className="flex items-center gap-2">
-                    <HaluvaInput
-                        value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                        placeholder="Cari berkas atau periode..."
-                        aria-label="Cari berkas atau periode"
-                        leading={<Search />}
-                        fieldClassName="w-52"
-                    />
-                    <HaluvaButton type="submit" variant="secondary" size="md">
-                        Cari
-                    </HaluvaButton>
-                </form>
-
-                {hasActiveFilters && (
-                    <HaluvaButton
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
+                        onReset={() => {
                             setInstansiId('all');
                             setDivisiId('all');
                             setStatus('all');
-                            setSearch('');
-                            applyFilters('all', 'all', 'all', '');
+                            applyFilters('all', 'all', 'all', search);
                         }}
-                    >
-                        Reset Filter
-                    </HaluvaButton>
-                )}
-            </div>
-
-            {batches.data.length === 0 ? (
-                <HaluvaCard>
-                    <HaluvaEmptyState
-                        title={hasActiveFilters ? 'Pencarian tidak ditemukan' : 'Belum ada riwayat unggahan'}
-                        description={
-                            hasActiveFilters
-                                ? 'Tidak ada riwayat unggahan yang cocok dengan pencarian atau filter yang dipilih.'
-                                : 'Riwayat unggahan dari setiap divisi akan tampil di sini.'
-                        }
+                        resetLabel="Hapus filter"
                     />
-                </HaluvaCard>
-            ) : (
-                <HaluvaDataGrid
-                    label="Daftar Riwayat Unggahan Divisi"
-                    footer={
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                            <HaluvaText as="span" variant="caption" muted>
-                                Menampilkan {formatNumber(batches.data.length)} dari {formatNumber(batches.total)}{' '}
-                                unggahan
-                            </HaluvaText>
-                            <Pagination paginator={batches} />
-                        </div>
-                    }
-                >
-                    <thead>
-                        <tr>
-                            <th scope="col">Periode</th>
-                            <th scope="col">Kawasan &amp; Divisi</th>
-                            <th scope="col">Templat</th>
-                            <th scope="col">Berkas</th>
-                            <th scope="col">Pengunggah</th>
-                            <th scope="col">Ringkasan Baris</th>
-                            <th scope="col">Status</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {batches.data.map((batch) => {
+                }
+                footer={
+                    <DataGridPagination
+                        page={batches.current_page}
+                        pageSize={batches.per_page || 15}
+                        totalItems={batches.total}
+                        onPageChange={(p) => applyFilters(instansiId, divisiId, status, search, p)}
+                        labels={{
+                            summary: ({ from, to, total }) =>
+                                `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} unggahan`,
+                            previous: 'Halaman sebelumnya',
+                            next: 'Halaman berikutnya',
+                            navigation: 'Navigasi halaman unggahan',
+                        }}
+                    />
+                }
+            >
+                <thead>
+                    <tr>
+                        {visibleSet.has('period') && (
+                            <DataGridSortHeader sortKey="period" sort={sort} onSortChange={setSort}>
+                                Periode
+                            </DataGridSortHeader>
+                        )}
+                        {visibleSet.has('org') && <th scope="col">Kawasan &amp; divisi</th>}
+                        {visibleSet.has('template') && <th scope="col">Templat</th>}
+                        {visibleSet.has('file') && <th scope="col">Berkas</th>}
+                        {visibleSet.has('uploader') && <th scope="col">Pengunggah</th>}
+                        {visibleSet.has('rows') && (
+                            <DataGridSortHeader sortKey="rows" sort={sort} onSortChange={setSort}>
+                                Ringkasan baris
+                            </DataGridSortHeader>
+                        )}
+                        {visibleSet.has('status') && (
+                            <DataGridSortHeader sortKey="status" sort={sort} onSortChange={setSort}>
+                                Status
+                            </DataGridSortHeader>
+                        )}
+                    </tr>
+                </thead>
+                <tbody>
+                    {sortedRows.length === 0 ? (
+                        <DataGridEmptyRow
+                            colSpan={Math.max(1, visibleCols.length)}
+                            title={hasActiveFilters ? 'Unggahan tidak ditemukan' : 'Belum ada riwayat unggahan'}
+                            description={
+                                hasActiveFilters
+                                    ? 'Coba gunakan kata kunci lain atau ubah filter.'
+                                    : 'Riwayat unggahan dari setiap divisi akan tampil di sini.'
+                            }
+                            action={
+                                hasActiveFilters ? (
+                                    <HaluvaButton
+                                        variant="secondary"
+                                        size="sm"
+                                        onClick={() => {
+                                            setInstansiId('all');
+                                            setDivisiId('all');
+                                            setStatus('all');
+                                            setSearch('');
+                                            applyFilters('all', 'all', 'all', '');
+                                        }}
+                                    >
+                                        Hapus filter
+                                    </HaluvaButton>
+                                ) : undefined
+                            }
+                        />
+                    ) : (
+                        sortedRows.map((batch) => {
                             const meta = getBatchStatusMeta(batch.status);
                             const badgeStyle = mapBatchBadgeVariant(batch.status);
                             return (
                                 <tr key={batch.id}>
-                                    <td className="text-xs whitespace-nowrap">
-                                        {formatPeriodMonth(batch.period_month)}
-                                    </td>
-                                    <td className="text-xs">
-                                        <div className="font-medium">
-                                            {batch.instansi ? `${batch.instansi.code} — ${batch.instansi.name}` : '—'}
-                                        </div>
-                                        <div className="text-[var(--haluva-muted-text)]">
-                                            {batch.divisi ? `${batch.divisi.code} — ${batch.divisi.name}` : '—'}
-                                        </div>
-                                    </td>
-                                    <td className="whitespace-nowrap">
-                                        <HaluvaBadge variant="neutral">
-                                            {batch.template?.name ?? formatEntityTypeLabel(batch.entity_type)}
-                                        </HaluvaBadge>
-                                    </td>
-                                    <td>
-                                        <div className="flex items-center gap-1.5 font-medium">
-                                            <FileSpreadsheet className="size-3.5 shrink-0 text-[var(--haluva-muted-text)]" />
-                                            <span className="max-w-xs truncate">
-                                                {batch.file_name || 'Input Form Standar'}
-                                            </span>
-                                        </div>
-                                    </td>
-                                    <td className="text-xs text-[var(--haluva-muted-text)]">
-                                        {batch.uploader?.name ?? '—'}
-                                    </td>
-                                    <td className="text-xs">
-                                        <div>
-                                            <span className="font-medium">{formatNumber(batch.total_rows)}</span> total
-                                            ·{' '}
-                                            <span className="text-emerald-800">
-                                                {formatNumber(batch.published_rows)} terbit
-                                            </span>
-                                        </div>
-                                        <div className="text-[11px] text-[var(--haluva-muted-text)]">
-                                            <span className="text-emerald-700">
-                                                {formatNumber(batch.valid_rows)} lolos
-                                            </span>{' '}
-                                            ·{' '}
-                                            <span className="text-[var(--haluva-danger-text)]">
-                                                {formatNumber(batch.flagged_rows)} perbaikan
-                                            </span>
-                                        </div>
-                                    </td>
-                                    <td className="whitespace-nowrap">
-                                        <HaluvaBadge variant={badgeStyle.variant} appearance={badgeStyle.appearance}>
-                                            {meta.label}
-                                        </HaluvaBadge>
-                                    </td>
+                                    {visibleSet.has('period') && (
+                                        <td className="text-xs whitespace-nowrap">
+                                            {formatPeriodMonth(batch.period_month)}
+                                        </td>
+                                    )}
+                                    {visibleSet.has('org') && (
+                                        <td className="text-xs">
+                                            <div className="font-medium">
+                                                {batch.instansi
+                                                    ? `${batch.instansi.code} — ${batch.instansi.name}`
+                                                    : '—'}
+                                            </div>
+                                            <div className="text-[var(--haluva-muted-text)]">
+                                                {batch.divisi ? `${batch.divisi.code} — ${batch.divisi.name}` : '—'}
+                                            </div>
+                                        </td>
+                                    )}
+                                    {visibleSet.has('template') && (
+                                        <td className="whitespace-nowrap">
+                                            <HaluvaBadge variant="neutral">
+                                                {batch.template?.name ?? formatEntityTypeLabel(batch.entity_type)}
+                                            </HaluvaBadge>
+                                        </td>
+                                    )}
+                                    {visibleSet.has('file') && (
+                                        <td>
+                                            <div className="flex items-center gap-1.5 font-medium">
+                                                <FileSpreadsheet className="size-3.5 shrink-0 text-[var(--haluva-muted-text)]" />
+                                                <span className="max-w-xs truncate">
+                                                    {batch.file_name || 'Input Form Standar'}
+                                                </span>
+                                            </div>
+                                        </td>
+                                    )}
+                                    {visibleSet.has('uploader') && (
+                                        <td className="text-xs text-[var(--haluva-muted-text)]">
+                                            {batch.uploader?.name ?? '—'}
+                                        </td>
+                                    )}
+                                    {visibleSet.has('rows') && (
+                                        <td className="text-xs tabular-nums">
+                                            <div>
+                                                <span className="font-medium">{formatNumber(batch.total_rows)}</span>{' '}
+                                                total ·{' '}
+                                                <span className="text-emerald-800">
+                                                    {formatNumber(batch.published_rows)} terbit
+                                                </span>
+                                            </div>
+                                            <div className="text-[11px] text-[var(--haluva-muted-text)]">
+                                                <span className="text-emerald-700">
+                                                    {formatNumber(batch.valid_rows)} lolos
+                                                </span>{' '}
+                                                ·{' '}
+                                                <span className="text-[var(--haluva-danger-text)]">
+                                                    {formatNumber(batch.flagged_rows)} perbaikan
+                                                </span>
+                                            </div>
+                                        </td>
+                                    )}
+                                    {visibleSet.has('status') && (
+                                        <td className="whitespace-nowrap">
+                                            <HaluvaBadge
+                                                variant={badgeStyle.variant}
+                                                appearance={badgeStyle.appearance}
+                                            >
+                                                {meta.label}
+                                            </HaluvaBadge>
+                                        </td>
+                                    )}
                                 </tr>
                             );
-                        })}
-                    </tbody>
-                </HaluvaDataGrid>
-            )}
+                        })
+                    )}
+                </tbody>
+            </HaluvaDataGrid>
         </AppLayout>
     );
 }

@@ -1,15 +1,18 @@
 import {
     Badge as HaluvaBadge,
     Button as HaluvaButton,
-    Card as HaluvaCard,
     DataGrid as HaluvaDataGrid,
-    EmptyState as HaluvaEmptyState,
-    Input as HaluvaInput,
-    Text as HaluvaText,
+    DataGridColumnVisibility,
+    DataGridEmptyRow,
+    DataGridPagination,
+    DataGridSearch,
+    DataGridTabs,
+    DataGridToolbar,
+    type DataGridColumnOption,
 } from '@haluvatech/design-system/react';
 import { Head, router, usePage } from '@inertiajs/react';
 import { Lock, Search } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useMemo, useState } from 'react';
 
 import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import { Pagination } from '@/components/Pagination';
@@ -165,14 +168,34 @@ export default function Index({
     const [search, setSearch] = useState(filters?.search ?? '');
     const [selected, setSelected] = useState<MasterRecord | null>(null);
 
+    const dynamicColOptions = useMemo<DataGridColumnOption[]>(
+        () =>
+            dynamicColumns.map((col, idx) => ({
+                id: col.column_key,
+                label: col.display_label,
+                hideable: idx > 0,
+            })),
+        [dynamicColumns],
+    );
+    const [hiddenCols, setHiddenCols] = useState<string[]>([]);
+    const visibleDynamicColumns = useMemo(
+        () => dynamicColumns.filter((c) => !hiddenCols.includes(c.column_key)),
+        [dynamicColumns, hiddenCols],
+    );
+    const visibleColIds = useMemo(
+        () => visibleDynamicColumns.map((c) => c.column_key),
+        [visibleDynamicColumns],
+    );
+
     const hasSearch = Boolean(filters?.search);
 
-    const applyFilter = (nextEntity: string, nextSearch: string) => {
+    const applyFilter = (nextEntity: string, nextSearch: string, nextPage?: number) => {
         router.get(
             '/master-data',
             {
                 entity_type: nextEntity,
                 search: nextSearch || undefined,
+                page: nextPage && nextPage > 1 ? nextPage : undefined,
             },
             { preserveState: true, replace: true },
         );
@@ -273,119 +296,142 @@ export default function Index({
                     }
                 />
 
-                {/* Category tabs + Search toolbar */}
-                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                    {entityOptions.length > 1 ? (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                            {entityOptions.map((opt) => {
-                                const count = entityCounts?.[opt.value];
-                                const isCurrent = entityType === opt.value;
-                                return (
-                                    <HaluvaButton
-                                        key={opt.value}
-                                        variant={isCurrent ? 'primary' : 'secondary'}
-                                        size="sm"
-                                        onClick={() => {
-                                            setEntityType(opt.value);
-                                            applyFilter(opt.value, search);
+                <HaluvaDataGrid
+                    label="Daftar Data Terbit"
+                    toolbar={
+                        <DataGridToolbar
+                            left={
+                                entityOptions.length > 1 ? (
+                                    <DataGridTabs
+                                        ariaLabel="Pilih kategori templat data terbit"
+                                        value={entityType}
+                                        tabMaxWidth={140}
+                                        maxWidth="min(100%, 520px)"
+                                        labels={{
+                                            scrollLeft: 'Geser tab ke kiri',
+                                            scrollRight: 'Geser tab ke kanan',
                                         }}
-                                    >
-                                        <span>{opt.label}</span>
-                                        {typeof count === 'number' && (
-                                            <span
-                                                className={`rounded-full px-1.5 py-0.5 text-[11px] leading-none font-semibold ${
-                                                    isCurrent
-                                                        ? 'bg-white/20 text-white'
-                                                        : count > 0
-                                                          ? 'bg-[var(--haluva-success-surface)] text-[var(--haluva-success-text)]'
-                                                          : 'bg-[var(--haluva-badge-surface)] text-[var(--haluva-muted-text)]'
-                                                }`}
-                                            >
-                                                {formatNumber(count)}
-                                            </span>
-                                        )}
-                                    </HaluvaButton>
-                                );
-                            })}
-                        </div>
-                    ) : (
-                        <div />
-                    )}
-
-                    <form onSubmit={handleSearch} className="flex shrink-0 items-center gap-2">
-                        <HaluvaInput
-                            value={search}
-                            onChange={(e) => setSearch(e.target.value)}
-                            placeholder="Cari kode atau nama..."
-                            aria-label="Cari data terbit"
-                            leading={<Search />}
-                            fieldClassName="w-full sm:w-64"
-                        />
-                        <HaluvaButton type="submit" variant="secondary" size="md">
-                            Cari
-                        </HaluvaButton>
-                        {hasSearch && (
-                            <HaluvaButton
-                                type="button"
-                                variant="ghost"
-                                size="md"
-                                onClick={() => {
-                                    setSearch('');
-                                    applyFilter(entityType, '');
-                                }}
-                            >
-                                Reset
-                            </HaluvaButton>
-                        )}
-                    </form>
-                </div>
-
-                {records.data.length === 0 ? (
-                    <HaluvaCard>
-                        <HaluvaEmptyState
-                            title={hasSearch ? 'Pencarian tidak ditemukan' : 'Belum ada data terbit'}
-                            description={
-                                hasSearch
-                                    ? `Tidak ada data yang cocok dengan kata kunci "${filters?.search}".`
-                                    : 'Belum ada data terbit untuk kategori atau templat yang dipilih.'
+                                        onChange={(val) => {
+                                            setEntityType(val);
+                                            setHiddenCols([]);
+                                            applyFilter(val, search);
+                                        }}
+                                        tabs={entityOptions.map((opt) => {
+                                            const matchedTpl = templates?.find((t) => t.entity_type === opt.value);
+                                            const isActiveTpl = Boolean(matchedTpl?.is_active);
+                                            return {
+                                                value: opt.value,
+                                                label: opt.label,
+                                                dot: isActiveTpl ? 'success' : undefined,
+                                                tooltip: isActiveTpl ? `${opt.label} · Templat aktif` : opt.label,
+                                                count: entityCounts?.[opt.value],
+                                            };
+                                        })}
+                                    />
+                                ) : undefined
+                            }
+                            right={
+                                <>
+                                    {hasDynamicColumns && dynamicColOptions.length > 1 && (
+                                        <DataGridColumnVisibility
+                                            columns={dynamicColOptions}
+                                            visibleColumns={visibleColIds}
+                                            defaultVisibleColumns={dynamicColOptions.map((c) => c.id)}
+                                            onChange={(next) => {
+                                                const nextSet = new Set(next);
+                                                setHiddenCols(
+                                                    dynamicColOptions
+                                                        .filter((c) => !nextSet.has(c.id))
+                                                        .map((c) => c.id),
+                                                );
+                                            }}
+                                            labels={{
+                                                tooltip: 'Atur kolom',
+                                                title: 'Atur kolom',
+                                                showAll: 'Tampilkan semua',
+                                                reset: 'Kembali ke bawaan',
+                                                searchPlaceholder: 'Cari kolom...',
+                                            }}
+                                        />
+                                    )}
+                                    <DataGridSearch
+                                        value={search}
+                                        onChange={(val) => {
+                                            setSearch(val);
+                                            applyFilter(entityType, val);
+                                        }}
+                                        debounceMs={300}
+                                        placeholder="Cari kode atau nama..."
+                                        tooltip="Cari data"
+                                        clearLabel="Hapus pencarian"
+                                    />
+                                </>
                             }
                         />
-                    </HaluvaCard>
-                ) : (
-                    <HaluvaDataGrid
-                        label="Daftar Data Terbit"
-                        footer={
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                <HaluvaText as="span" variant="caption" muted>
-                                    Menampilkan {formatNumber(records.data.length)} dari {formatNumber(records.total)}{' '}
-                                    data terbit
-                                </HaluvaText>
-                                <Pagination paginator={records} />
-                            </div>
-                        }
-                    >
-                        <thead>
-                            <tr>
-                                {hasDynamicColumns ? (
-                                    dynamicColumns.map((col) => (
-                                        <th key={col.id} scope="col">
-                                            {col.display_label}
-                                            {col.is_sensitive && <Lock className="ml-1 inline size-3 text-amber-600" />}
-                                        </th>
-                                    ))
-                                ) : (
-                                    <>
-                                        <th scope="col">Kode Data</th>
-                                        <th scope="col">Nama</th>
-                                    </>
-                                )}
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {records.data.map((rec) => (
+                    }
+                    footer={
+                        <DataGridPagination
+                            page={records.current_page}
+                            pageSize={records.per_page || 15}
+                            totalItems={records.total}
+                            onPageChange={(nextPage) => applyFilter(entityType, search, nextPage)}
+                            labels={{
+                                summary: ({ from, to, total }) =>
+                                    `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} data terbit`,
+                                previous: 'Halaman sebelumnya',
+                                next: 'Halaman berikutnya',
+                                navigation: 'Navigasi halaman data terbit',
+                            }}
+                        />
+                    }
+                >
+                    <thead>
+                        <tr>
+                            {hasDynamicColumns ? (
+                                visibleDynamicColumns.map((col) => (
+                                    <th key={col.id} scope="col">
+                                        {col.display_label}
+                                        {col.is_sensitive && <Lock className="ml-1 inline size-3 text-amber-600" />}
+                                    </th>
+                                ))
+                            ) : (
+                                <>
+                                    <th scope="col">Kode data</th>
+                                    <th scope="col">Nama</th>
+                                </>
+                            )}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {records.data.length === 0 ? (
+                            <DataGridEmptyRow
+                                colSpan={hasDynamicColumns ? Math.max(1, visibleDynamicColumns.length) : 2}
+                                title={hasSearch ? 'Data tidak ditemukan' : 'Belum ada data terbit'}
+                                description={
+                                    hasSearch
+                                        ? `Tidak ada data yang cocok dengan kata kunci "${filters?.search}".`
+                                        : 'Belum ada data terbit untuk kategori atau templat yang dipilih.'
+                                }
+                                action={
+                                    hasSearch ? (
+                                        <HaluvaButton
+                                            variant="secondary"
+                                            size="sm"
+                                            onClick={() => {
+                                                setSearch('');
+                                                applyFilter(entityType, '');
+                                            }}
+                                        >
+                                            Hapus filter
+                                        </HaluvaButton>
+                                    ) : undefined
+                                }
+                            />
+                        ) : (
+                            records.data.map((rec) => (
                                 <tr key={rec.id} className="cursor-pointer" onClick={() => setSelected(rec)}>
                                     {hasDynamicColumns ? (
-                                        dynamicColumns.map((col) => {
+                                        visibleDynamicColumns.map((col) => {
                                             const rawVal = col.is_sensitive
                                                 ? rec.sensitive_attributes?.[col.column_key]
                                                 : rec.attributes?.[col.column_key];
@@ -420,10 +466,10 @@ export default function Index({
                                         </>
                                     )}
                                 </tr>
-                            ))}
-                        </tbody>
-                    </HaluvaDataGrid>
-                )}
+                            ))
+                        )}
+                    </tbody>
+                </HaluvaDataGrid>
 
                 {detailModal}
             </AppLayout>
