@@ -282,6 +282,27 @@ export interface ImportBatch {
     template?: DataDictionaryTemplate | null;
 }
 
+export type ColumnDetectionMethod = 'exact' | 'dictionary' | 'typo' | 'abbreviation' | 'similar' | 'none';
+
+export interface ColumnCandidate {
+    column_key: string;
+    display_label: string;
+    confidence: number;
+    method: ColumnDetectionMethod;
+}
+
+export interface ColumnDetection {
+    header: string;
+    method: ColumnDetectionMethod;
+    column_key?: string;
+    display_label?: string;
+    confidence: number;
+    reason: string;
+    auto_apply: boolean;
+    ambiguous: boolean;
+    candidates?: ColumnCandidate[];
+}
+
 export interface FieldDiff {
     column_key: string;
     label: string;

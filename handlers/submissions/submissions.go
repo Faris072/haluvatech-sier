@@ -701,11 +701,18 @@ func Show(r *web.Request) *web.Response {
 
 	entityTypes, _ := loadEntityTypeOptions(r)
 
+	var detections []actions.ColumnDetection
+	if batch.Status == models.BatchDraft && batch.SourceHeaders != nil {
+		instansiID := batch.InstansiID
+		detections = actions.DetectColumns(r, batch.EntityType, &instansiID, batch.SourceHeaders.V, cols)
+	}
+
 	return inertia.Render("Submissions/Show", inertia.Props{
-		"batch":       batch,
-		"columns":     cols,
-		"rows":        rows,
-		"entityTypes": entityTypes,
+		"batch":            batch,
+		"columns":          cols,
+		"rows":             rows,
+		"entityTypes":      entityTypes,
+		"columnDetections": detections,
 	})
 }
 
@@ -739,13 +746,16 @@ func UpdateMapping(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if form.SaveSuggestions {
-		saveMappedSuggestions(r, models.CurrentUser(r), batch, cleaned)
-	}
-
 	cols, err := loadTemplateColumns(r, batch.TemplateID)
 	if err != nil {
 		return web.Fail(err)
+	}
+
+	proposed := 0
+	if form.SaveSuggestions {
+		if proposed, err = proposeKamusEntries(r, batch, cleaned, cols); err != nil {
+			return web.Fail(err)
+		}
 	}
 
 	if err := actions.ValidateBatchRows(r, &batch, cols); err != nil {
@@ -760,7 +770,11 @@ func UpdateMapping(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", "Pemetaan kolom berhasil disimpan. Lanjut ke tahap konfirmasi nilai.")
+	toast := "Pemetaan kolom berhasil disimpan. Lanjut ke tahap konfirmasi nilai."
+	if proposed > 0 {
+		toast += fmt.Sprintf(" %d usulan Kamus menunggu persetujuan admin.", proposed)
+	}
+	inertia.Flash(r, "toast", toast)
 
 	return web.Back()
 }
@@ -875,7 +889,6 @@ func AISuggest(r *web.Request) *web.Response {
 		return web.Back()
 	}
 
-	replacer := strings.NewReplacer(" ", "_", "-", "_")
 	var totalConf float64
 	reasonParts := make([]string, 0, len(suggestions))
 
@@ -884,7 +897,7 @@ func AISuggest(r *web.Request) *web.Response {
 		totalConf += s.Confidence
 		reasonParts = append(reasonParts, fmt.Sprintf("%s -> %s (%.0f%%: %s)", s.SourceHeader, s.TargetColumnKey, s.Confidence*100, s.Reason))
 
-		term := replacer.Replace(strings.ToLower(strings.TrimSpace(s.SourceHeader)))
+		term := actions.NormalizeTerm(s.SourceHeader)
 		if term == "" {
 			continue
 		}
@@ -1138,33 +1151,58 @@ func loadTemplateColumns(ctx context.Context, templateID int64) ([]models.DataDi
 		Get(ctx)
 }
 
-func saveMappedSuggestions(ctx context.Context, actor *models.User, batch models.ImportBatch, mapping map[string]string) {
-	var approverID *int64
-	if actor != nil {
-		approverID = &actor.ID
+// proposeKamusEntries records each header the user confirmed under a
+// non-standard name as a pending Kamus entry. Only an admin approval makes it
+// part of the Kamus, so until then the next upload still analyses the header.
+func proposeKamusEntries(ctx context.Context, batch models.ImportBatch, mapping map[string]string, cols []models.DataDictionaryColumn) (int, error) {
+	standardNames := make(map[string]bool, len(cols)*2)
+	validCols := make(map[string]bool, len(cols))
+	for _, col := range cols {
+		validCols[col.ColumnKey] = true
+		standardNames[actions.NormalizeTerm(col.ColumnKey)] = true
+		standardNames[actions.NormalizeTerm(col.DisplayLabel)] = true
 	}
-	replacer := strings.NewReplacer(" ", "_", "-", "_")
-	for src, target := range mapping {
-		term := replacer.Replace(strings.ToLower(strings.TrimSpace(src)))
-		if term == "" || term == target {
-			continue
+
+	proposed := 0
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		for src, target := range mapping {
+			term := actions.NormalizeTerm(src)
+			if term == "" || !validCols[target] || standardNames[term] {
+				continue
+			}
+
+			exists, err := model.Query[models.SuggestionDictionary]().
+				WhereEq("entity_type", batch.EntityType).
+				WhereEq("source_term", term).
+				WhereEq("target_column_key", target).
+				WhereEq("scope", models.SuggestionScopeColumn).
+				WhereGroup(func(b *model.Builder[models.SuggestionDictionary]) *model.Builder[models.SuggestionDictionary] {
+					return b.WhereEq("instansi_id", batch.InstansiID).OrWhereRaw("instansi_id IS NULL")
+				}).
+				Exists(ctx)
+			if err != nil {
+				return err
+			}
+			if exists {
+				continue
+			}
+
+			instansiID := batch.InstansiID
+			rawTerms := db.NewJSON([]string{strings.TrimSpace(src)})
+			if err := model.Create(ctx, &models.SuggestionDictionary{
+				EntityType:      batch.EntityType,
+				SourceTerm:      term,
+				RawTerms:        &rawTerms,
+				TargetColumnKey: target,
+				InstansiID:      &instansiID,
+				Scope:           models.SuggestionScopeColumn,
+				Status:          models.SuggestionPending,
+			}); err != nil {
+				return err
+			}
+			proposed++
 		}
-		count, err := model.Query[models.SuggestionDictionary]().
-			WhereEq("entity_type", batch.EntityType).
-			WhereEq("source_term", term).
-			WhereEq("target_column_key", target).
-			Count(ctx)
-		if err != nil || count > 0 {
-			continue
-		}
-		instansiID := batch.InstansiID
-		_ = model.Create(ctx, &models.SuggestionDictionary{
-			EntityType:      batch.EntityType,
-			SourceTerm:      term,
-			TargetColumnKey: target,
-			InstansiID:      &instansiID,
-			Status:          models.SuggestionApproved,
-			ApprovedBy:      approverID,
-		})
-	}
+		return nil
+	})
+	return proposed, err
 }

@@ -89,11 +89,14 @@ const STATUS_SELECT_OPTIONS: SearchableSelectOption[] = STATUS_OPTIONS.map((opt)
     label: opt.label,
 }));
 
+const PENDING_STATUS_META = { value: 'pending', label: 'Menunggu Persetujuan', variant: 'warning' as const };
+
 function getStatusMeta(status: string) {
+    if (status === 'pending') return PENDING_STATUS_META;
     return (
         STATUS_OPTIONS.find((s) => s.value === status) ?? {
             value: status,
-            label: status === 'pending' ? 'Menunggu' : status,
+            label: status,
             variant: 'neutral' as const,
         }
     );
@@ -298,7 +301,7 @@ export default function Index({ templates, suggestions, categories, activeColumn
             {
                 key: 'status',
                 label: 'Status',
-                options: STATUS_OPTIONS.map((s) => ({ value: s.value, label: s.label })),
+                options: [PENDING_STATUS_META, ...STATUS_OPTIONS].map((s) => ({ value: s.value, label: s.label })),
             },
             {
                 key: 'scope',
