@@ -1,0 +1,368 @@
+import '@haluvatech/design-system/styles.css';
+import '../../css/haluva-pilot.css';
+
+import {
+    AppShell,
+    Badge as HaluvaBadge,
+    Button as HaluvaButton,
+    NavItem,
+    Separator,
+    Text,
+} from '@haluvatech/design-system/react';
+import { Link, router, usePage } from '@inertiajs/react';
+import {
+    BarChart3,
+    BookOpen,
+    Building2,
+    ChevronDown,
+    Database,
+    FileClock,
+    GitCompareArrows,
+    History,
+    Layers,
+    LayoutDashboard,
+    LogOut,
+    type LucideIcon,
+    MapPin,
+    Menu,
+    ShieldCheck,
+    TableProperties,
+    User as UserIcon,
+    Users,
+    X,
+} from 'lucide-react';
+import { type MouseEvent, type ReactNode, useState } from 'react';
+
+import { Avatar, AvatarFallback } from '@/components/ui/avatar';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuLabel,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { ROLE_LABELS, type SharedProps } from '@/types';
+
+interface HaluvaDashboardShellProps {
+    title: string;
+    children: ReactNode;
+}
+
+interface NavEntry {
+    label: string;
+    href: string;
+    icon: LucideIcon;
+    visible: boolean;
+}
+
+function getInitials(name?: string | null): string {
+    if (!name) return 'U';
+    return name
+        .split(' ')
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((part) => part[0]?.toUpperCase() ?? '')
+        .join('');
+}
+
+export default function HaluvaDashboardShell({ title, children }: HaluvaDashboardShellProps) {
+    const { url, props, flash } = usePage<SharedProps>();
+    const [mobileOpen, setMobileOpen] = useState(false);
+
+    const user = props.auth?.user;
+    const can = props.auth?.can;
+    const toastMessage = typeof flash?.toast === 'string' ? flash.toast : null;
+    const statusMessage = typeof props.status === 'string' ? props.status : null;
+
+    const navGroups: { title: string; items: NavEntry[] }[] = [
+        {
+            title: 'Utama',
+            items: [
+                {
+                    label: 'Dashboard',
+                    href: '/dashboard',
+                    icon: LayoutDashboard,
+                    visible: true,
+                },
+            ],
+        },
+        {
+            title: 'Alur & Data Utama',
+            items: [
+                {
+                    label: 'Alur Pengajuan & Terbit',
+                    href: '/submissions/status',
+                    icon: GitCompareArrows,
+                    visible: Boolean(can?.viewSubmissionFlow ?? (can?.submitData || can?.reconcileData)),
+                },
+                {
+                    label: 'Master Data',
+                    href: '/master-data',
+                    icon: Database,
+                    visible: Boolean(can?.viewMasterData),
+                },
+                {
+                    label: 'Rekapitulasi',
+                    href: '/recap',
+                    icon: BarChart3,
+                    visible: Boolean(can?.viewRecap),
+                },
+            ],
+        },
+        {
+            title: 'Konfigurasi & Referensi',
+            items: [
+                {
+                    label: 'Templat Dokumen',
+                    href: '/templates',
+                    icon: TableProperties,
+                    visible: Boolean(can?.manageTemplates ?? can?.manageDictionary),
+                },
+                {
+                    label: 'Kamus Data & Saran',
+                    href: '/dictionary',
+                    icon: BookOpen,
+                    visible: Boolean(can?.manageDictionary),
+                },
+            ],
+        },
+        {
+            title: 'Organisasi & Entitas',
+            items: [
+                {
+                    label: 'Divisi',
+                    href: '/divisis',
+                    icon: Layers,
+                    visible: Boolean(can?.manageOrgs ?? can?.manageDivisi),
+                },
+                {
+                    label: 'Tenant',
+                    href: '/tenants',
+                    icon: Building2,
+                    visible: Boolean(can?.manageOrgs ?? can?.manageDivisi),
+                },
+                {
+                    label: 'Kavling',
+                    href: '/kavlings',
+                    icon: MapPin,
+                    visible: Boolean(can?.manageOrgs ?? can?.manageDivisi),
+                },
+            ],
+        },
+        {
+            title: 'Riwayat & Audit',
+            items: [
+                {
+                    label: 'Riwayat Unggahan Divisi',
+                    href: '/division-uploads',
+                    icon: History,
+                    visible: Boolean(can?.manageDictionary || can?.manageUsers || can?.viewAuditLogs),
+                },
+                {
+                    label: 'Log Aktivitas',
+                    href: '/audit-logs',
+                    icon: FileClock,
+                    visible: Boolean(can?.viewAuditLogs),
+                },
+            ],
+        },
+        {
+            title: 'Akses',
+            items: [
+                {
+                    label: 'Pengguna',
+                    href: '/users',
+                    icon: Users,
+                    visible: Boolean(can?.manageUsers),
+                },
+            ],
+        },
+    ];
+
+    const isActive = (href: string) => {
+        if (href === '/submissions/status') {
+            return url.startsWith('/submissions') || url.startsWith('/reconciliation');
+        }
+        return url === href || url.startsWith(`${href}/`) || url.startsWith(`${href}?`);
+    };
+
+    const handleNavClick = (href: string) => (e: MouseEvent<HTMLAnchorElement>) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        setMobileOpen(false);
+        router.visit(href);
+    };
+
+    const brandNode = (
+        <Link href="/dashboard" className="flex items-center gap-2.5 text-decoration-none">
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--haluva-action)] text-white shadow-xs">
+                <ShieldCheck className="size-4" />
+            </div>
+            <div className="min-w-0 leading-tight">
+                <Text as="div" variant="label" className="truncate font-semibold">
+                    SIER Data Hub
+                </Text>
+                <Text as="div" variant="caption" muted className="truncate">
+                    Platform Data Bersama
+                </Text>
+            </div>
+        </Link>
+    );
+
+    const renderNavList = () => (
+        <div className="flex h-full flex-col justify-between gap-4">
+            <div className="space-y-4">
+                {navGroups.map((group) => {
+                    const visibleItems = group.items.filter((i) => i.visible);
+                    if (visibleItems.length === 0) return null;
+                    return (
+                        <div key={group.title} className="space-y-1">
+                            <Text
+                                as="div"
+                                variant="caption"
+                                muted
+                                className="px-2 pb-0.5 text-[11px] font-semibold tracking-wider uppercase"
+                            >
+                                {group.title}
+                            </Text>
+                            <div className="space-y-0.5">
+                                {visibleItems.map((item) => {
+                                    const Icon = item.icon;
+                                    return (
+                                        <NavItem
+                                            key={item.href}
+                                            href={item.href}
+                                            active={isActive(item.href)}
+                                            icon={<Icon className="size-4" />}
+                                            onClick={handleNavClick(item.href)}
+                                        >
+                                            {item.label}
+                                        </NavItem>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    );
+                })}
+            </div>
+
+            {user && (
+                <div className="pt-2">
+                    <Separator className="mb-3" />
+                    <div className="rounded-lg border border-[var(--haluva-border)] bg-[var(--haluva-surface)] p-2.5">
+                        <Text as="p" variant="caption" className="truncate font-medium">
+                            {user.instansi?.name ?? 'PT Surabaya Industrial Estate Rungkut'}
+                        </Text>
+                        <Text as="p" variant="caption" muted className="mt-0.5 truncate">
+                            {user.divisi ? `${user.divisi.code} — ${user.divisi.name}` : 'Lintas Divisi'}
+                        </Text>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+
+    const headingNode = (
+        <div className="flex items-center gap-3">
+            <HaluvaButton
+                variant="ghost"
+                size="sm"
+                className="lg:hidden"
+                onClick={() => setMobileOpen(true)}
+                aria-label="Buka menu navigasi"
+            >
+                <Menu className="size-4" />
+            </HaluvaButton>
+            <Text as="h1" variant="title" className="truncate font-semibold">
+                {title}
+            </Text>
+        </div>
+    );
+
+    const actionsNode = user ? (
+        <div className="flex items-center gap-2.5">
+            <HaluvaBadge variant="success" className="hidden sm:inline-flex">
+                {ROLE_LABELS[user.role] ?? user.role}
+            </HaluvaBadge>
+
+            <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                    <button
+                        type="button"
+                        className="flex items-center gap-2 rounded-lg border border-[var(--haluva-border)] bg-[var(--haluva-surface)] px-2 py-1 text-sm transition-colors hover:bg-[var(--haluva-hover-surface)]"
+                    >
+                        <Avatar className="size-6">
+                            <AvatarFallback className="bg-[var(--haluva-nav-active-surface)] text-[11px] font-semibold text-[var(--haluva-action)]">
+                                {getInitials(user.name)}
+                            </AvatarFallback>
+                        </Avatar>
+                        <span className="hidden max-w-32 truncate text-xs font-medium md:inline">{user.name}</span>
+                        <ChevronDown className="size-3.5 text-[var(--haluva-muted-text)]" />
+                    </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-56">
+                    <DropdownMenuLabel>
+                        <div className="flex flex-col">
+                            <span className="truncate font-medium">{user.name}</span>
+                            <span className="truncate text-xs font-normal text-muted-foreground">{user.email}</span>
+                        </div>
+                    </DropdownMenuLabel>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem asChild>
+                        <Link href="/profile" className="flex w-full items-center gap-2">
+                            <UserIcon className="size-4" />
+                            <span>Profil &amp; Kata Sandi</span>
+                        </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem variant="destructive" onClick={() => router.post('/logout')}>
+                        <LogOut className="size-4" />
+                        <span>Keluar</span>
+                    </DropdownMenuItem>
+                </DropdownMenuContent>
+            </DropdownMenu>
+        </div>
+    ) : null;
+
+    return (
+        <div className="haluva-theme haluva-sier-theme min-h-screen">
+            {mobileOpen && (
+                <div className="fixed inset-0 z-50 flex lg:hidden">
+                    <div className="fixed inset-0 bg-black/40" onClick={() => setMobileOpen(false)} />
+                    <aside className="relative z-10 flex w-72 max-w-[85vw] flex-col border-r border-[var(--haluva-border)] bg-[var(--haluva-shell-surface)] p-4">
+                        <div className="mb-4 flex items-center justify-between">
+                            {brandNode}
+                            <HaluvaButton
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setMobileOpen(false)}
+                                aria-label="Tutup menu"
+                            >
+                                <X className="size-4" />
+                            </HaluvaButton>
+                        </div>
+                        <div className="flex-1 overflow-y-auto">{renderNavList()}</div>
+                    </aside>
+                </div>
+            )}
+
+            <AppShell
+                variant="inset"
+                brand={brandNode}
+                navigation={renderNavList()}
+                heading={headingNode}
+                actions={actionsNode}
+            >
+                <div className="mx-auto max-w-6xl space-y-5">
+                    {(toastMessage || statusMessage) && (
+                        <div className="rounded-lg border border-[var(--haluva-success-text)]/20 bg-[var(--haluva-success-surface)] px-3.5 py-2.5 text-sm text-[var(--haluva-success-text)]">
+                            {toastMessage ?? statusMessage}
+                        </div>
+                    )}
+                    {children}
+                </div>
+            </AppShell>
+        </div>
+    );
+}
