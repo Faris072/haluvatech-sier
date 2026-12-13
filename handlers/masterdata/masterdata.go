@@ -35,9 +35,9 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	templates, err := model.Query[models.DataDictionaryTemplate]().
+	allTemplates, err := model.Query[models.DataDictionaryTemplate]().
 		With("columns").
-		WhereEq("is_active", true).
+		OrderByDesc("is_active").
 		OrderBy("entity_type").
 		OrderByDesc("version").
 		OrderByDesc("id").
@@ -49,8 +49,8 @@ func Index(r *web.Request) *web.Response {
 	var activeTemplates []models.DataDictionaryTemplate
 	seenEntity := make(map[string]bool)
 	var activeTemplate *models.DataDictionaryTemplate
-	for i := range templates {
-		tpl := templates[i]
+	for i := range allTemplates {
+		tpl := allTemplates[i]
 		if seenEntity[tpl.EntityType] {
 			continue
 		}
@@ -68,12 +68,16 @@ func Index(r *web.Request) *web.Response {
 		}
 	}
 
-	if activeTemplate == nil && len(activeTemplates) > 0 {
+	if activeTemplate == nil && filters.EntityType == "" && len(activeTemplates) > 0 {
 		copyTpl := activeTemplates[0]
 		activeTemplate = &copyTpl
 		filters.EntityType = copyTpl.EntityType
-	} else if !slices.Contains(entityTypes, filters.EntityType) {
-		if len(entityTypes) > 0 {
+	} else if filters.EntityType == "" || (!slices.Contains(entityTypes, filters.EntityType) && activeTemplate == nil) {
+		if len(activeTemplates) > 0 {
+			copyTpl := activeTemplates[0]
+			activeTemplate = &copyTpl
+			filters.EntityType = copyTpl.EntityType
+		} else if len(entityTypes) > 0 {
 			filters.EntityType = entityTypes[0]
 		} else {
 			filters.EntityType = models.EntityTenant

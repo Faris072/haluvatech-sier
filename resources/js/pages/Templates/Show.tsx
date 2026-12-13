@@ -1,11 +1,18 @@
+import {
+    Badge as HaluvaBadge,
+    Button as HaluvaButton,
+    Card as HaluvaCard,
+    Checkbox as HaluvaCheckbox,
+    DataGrid as HaluvaDataGrid,
+    EmptyState as HaluvaEmptyState,
+    Text as HaluvaText,
+} from '@haluvatech/design-system/react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import { ArrowLeft, Copy, Pencil, Plus, Power, Search, TableProperties, Trash2 } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
     Dialog,
@@ -19,7 +26,6 @@ import { IconTooltip } from '@/components/ui/icon-tooltip';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
 import { formatDateTime } from '@/lib/format';
 import {
@@ -71,11 +77,6 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
         }
         return out;
     }, [entityTypes, template.entity_type]);
-
-    const instansiOptions = useMemo<SearchableSelectOption[]>(
-        () => instansis.map((ins) => ({ value: String(ins.id), label: `${ins.code} — ${ins.name}` })),
-        [instansis],
-    );
 
     const divisiOptions = useMemo<SearchableSelectOption[]>(
         () => divisis.map((d) => ({ value: String(d.id), label: `${d.code} — ${d.name}` })),
@@ -341,325 +342,347 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
         <AppLayout title={`Detail Versi — ${template.name}`}>
             <Head title={`Detail Versi v${template.version} — ${template.name}`} />
 
-            <div className="space-y-6">
+            <div className="space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                    <Button asChild variant="ghost" size="sm" className="-ml-2">
-                        <Link href="/templates">
-                            <ArrowLeft className="size-4" />
-                            Kembali ke Template Dokumen
-                        </Link>
-                    </Button>
+                    <Link href="/templates" className="no-underline">
+                        <HaluvaButton variant="ghost" size="sm">
+                            <ArrowLeft className="size-3.5" />
+                            Kembali ke Templat Dokumen
+                        </HaluvaButton>
+                    </Link>
 
                     {otherVersions.length > 1 && (
                         <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs text-muted-foreground">Versi lain:</span>
+                            <HaluvaText as="span" variant="caption" muted>
+                                Versi lain:
+                            </HaluvaText>
                             {otherVersions.map((ver) => (
-                                <Button
-                                    key={ver.id}
-                                    asChild
-                                    size="sm"
-                                    variant={ver.id === template.id ? 'default' : 'outline'}
-                                    className="h-7 px-2.5 text-xs"
-                                >
-                                    <Link href={`/templates/${ver.id}`}>
+                                <Link key={ver.id} href={`/templates/${ver.id}`} className="no-underline">
+                                    <HaluvaButton size="sm" variant={ver.id === template.id ? 'primary' : 'secondary'}>
                                         v{ver.version}
                                         {ver.is_active ? ' (Aktif)' : ''}
-                                    </Link>
-                                </Button>
+                                    </HaluvaButton>
+                                </Link>
                             ))}
                         </div>
                     )}
                 </div>
 
-                <Card>
-                    <CardHeader className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                        <div className="space-y-2">
-                            <div className="flex flex-wrap items-center gap-2">
-                                <Badge variant="secondary" className="font-mono">
-                                    v{template.version}
-                                </Badge>
-                                <CardTitle className="text-xl">{template.name}</CardTitle>
-                                <Badge variant={template.is_active ? 'success' : 'secondary'}>
-                                    {template.is_active ? 'Aktif' : 'Arsip'}
-                                </Badge>
+                <HaluvaCard
+                    header={
+                        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                            <div className="space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <HaluvaBadge variant="neutral" className="font-mono">
+                                        v{template.version}
+                                    </HaluvaBadge>
+                                    <HaluvaText as="h2" variant="title" className="font-semibold">
+                                        {template.name}
+                                    </HaluvaText>
+                                    <HaluvaBadge variant={template.is_active ? 'success' : 'neutral'}>
+                                        {template.is_active ? 'Aktif' : 'Arsip'}
+                                    </HaluvaBadge>
+                                </div>
+                                <HaluvaText as="p" variant="caption" muted>
+                                    {template.description?.trim()
+                                        ? template.description
+                                        : 'Tidak ada catatan perubahan untuk versi templat ini.'}{' '}
+                                    · Diperbarui {formatDateTime(template.updated_at || template.created_at)}
+                                </HaluvaText>
                             </div>
-                            <CardDescription>
-                                {template.description?.trim()
-                                    ? template.description
-                                    : 'Tidak ada catatan perubahan untuk versi templat ini.'}{' '}
-                                · Diperbarui {formatDateTime(template.updated_at || template.created_at)}
-                            </CardDescription>
-                        </div>
 
-                        <div className="flex flex-wrap items-center gap-2">
-                            {!template.is_active && (
-                                <Button variant="default" size="sm" onClick={openActivateVersion}>
-                                    <Power className="size-4" />
-                                    Aktifkan Versi Ini
-                                </Button>
-                            )}
-                            <Button variant="outline" size="sm" onClick={openCloneVersion}>
-                                <Copy className="size-4" />
-                                Salin ke Versi Baru
-                            </Button>
-                            <Button variant="outline" size="sm" onClick={openEditVersion}>
-                                <Pencil className="size-4" />
-                                Edit Versi
-                            </Button>
-                            {!template.is_active && (
-                                <Button variant="destructive" size="sm" onClick={() => setDeleteVersionOpen(true)}>
-                                    <Trash2 className="size-4" />
-                                    Hapus
-                                </Button>
-                            )}
+                            <div className="flex flex-wrap items-center gap-2">
+                                {!template.is_active && (
+                                    <HaluvaButton variant="primary" size="md" onClick={openActivateVersion}>
+                                        <Power className="size-3.5" />
+                                        Aktifkan Versi Ini
+                                    </HaluvaButton>
+                                )}
+                                <HaluvaButton variant="secondary" size="md" onClick={openCloneVersion}>
+                                    <Copy className="size-3.5" />
+                                    Salin ke Versi Baru
+                                </HaluvaButton>
+                                <HaluvaButton variant="secondary" size="md" onClick={openEditVersion}>
+                                    <Pencil className="size-3.5" />
+                                    Edit Versi
+                                </HaluvaButton>
+                                {!template.is_active && (
+                                    <HaluvaButton
+                                        variant="destructive"
+                                        size="md"
+                                        onClick={() => setDeleteVersionOpen(true)}
+                                    >
+                                        <Trash2 className="size-3.5" />
+                                        Hapus
+                                    </HaluvaButton>
+                                )}
+                            </div>
                         </div>
-                    </CardHeader>
-
-                    {columns.length > 0 && (
-                        <CardContent className="border-t pt-4">
-                            <p className="mb-2 text-xs font-medium text-muted-foreground">
+                    }
+                >
+                    {columns.length > 0 ? (
+                        <div>
+                            <HaluvaText as="p" variant="caption" muted className="mb-2 font-medium">
                                 Pratinjau Kolom ({columns.length} kolom)
-                            </p>
+                            </HaluvaText>
                             <div className="flex gap-2 overflow-x-auto pb-1">
                                 {columns.map((col, idx) => (
                                     <div
                                         key={col.id}
-                                        className="flex shrink-0 flex-col gap-0.5 rounded-md border bg-muted/30 px-3 py-2 text-xs"
+                                        className="flex shrink-0 flex-col gap-0.5 rounded-lg border border-[var(--haluva-border)] bg-[var(--haluva-shell-surface)] px-3 py-2 text-xs"
                                     >
                                         <div className="flex items-center gap-1.5">
-                                            <span className="font-mono text-[10px] text-muted-foreground">
+                                            <span className="font-mono text-[10px] text-[var(--haluva-muted-text)]">
                                                 #{col.sort_order || idx + 1}
                                             </span>
-                                            <span className="font-medium text-foreground">
+                                            <span className="font-medium text-[var(--haluva-text-color)]">
                                                 {col.display_label}
-                                                {col.is_required && <span className="ml-0.5 text-destructive">*</span>}
+                                                {col.is_required && <span className="ml-0.5 text-red-600">*</span>}
                                             </span>
                                             {col.is_unique_key && (
-                                                <Badge variant="default" className="h-4 px-1 text-[10px]">
-                                                    KEY
-                                                </Badge>
+                                                <HaluvaBadge variant="info" className="text-[10px]">
+                                                    KUNCI
+                                                </HaluvaBadge>
                                             )}
                                         </div>
-                                        <span className="font-mono text-[11px] text-muted-foreground">
+                                        <span className="font-mono text-[11px] text-[var(--haluva-muted-text)]">
                                             {col.column_key} · {col.data_type}
                                         </span>
                                     </div>
                                 ))}
                             </div>
-                        </CardContent>
-                    )}
-                </Card>
-
-                <Card>
-                    <CardHeader className="space-y-4">
-                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                            <div>
-                                <CardTitle className="flex items-center gap-2 text-base">
-                                    <TableProperties className="size-4 text-primary" />
-                                    Pengaturan Kolom Templat Dokumen
-                                </CardTitle>
-                                <CardDescription>
-                                    Definisikan kode kolom, nama kolom, tipe data, aturan validasi, dan urutan kolom
-                                    untuk versi ini.
-                                </CardDescription>
-                            </div>
-                            <Button size="sm" onClick={openAddColumn}>
-                                <Plus className="size-4" />
-                                Tambah Kolom
-                            </Button>
                         </div>
+                    ) : (
+                        <HaluvaText as="p" variant="caption" muted>
+                            Belum ada kolom yang didefinisikan pada versi ini. Tambahkan kolom di bawah untuk menyusun
+                            struktur dokumen.
+                        </HaluvaText>
+                    )}
+                </HaluvaCard>
 
-                        {columns.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-2">
-                                <div className="relative w-full sm:w-64">
-                                    <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground" />
-                                    <Input
-                                        value={colSearch}
-                                        onChange={(e) => setColSearch(e.target.value)}
-                                        placeholder="Cari kode atau nama kolom..."
-                                        className="pl-9"
-                                    />
-                                </div>
-                                <SearchableSelect
-                                    value={colTypeFilter}
-                                    onValueChange={setColTypeFilter}
-                                    pinnedOptions={[{ value: 'all', label: 'Semua Tipe Data' }]}
-                                    options={DATA_TYPE_OPTIONS}
-                                    placeholder="Semua Tipe Data"
-                                    className="w-44"
+                {/* Column Header & Toolbar */}
+                <div className="space-y-3">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                            <HaluvaText as="h3" variant="label" className="flex items-center gap-2 font-semibold">
+                                <TableProperties className="size-4 text-[var(--haluva-action)]" />
+                                Pengaturan Kolom Templat Dokumen
+                            </HaluvaText>
+                            <HaluvaText as="p" variant="caption" muted>
+                                Definisikan kode kolom, nama kolom, tipe data, aturan validasi, dan urutan kolom.
+                            </HaluvaText>
+                        </div>
+                        <HaluvaButton variant="primary" size="md" onClick={openAddColumn}>
+                            <Plus className="size-3.5" />
+                            Tambah Kolom
+                        </HaluvaButton>
+                    </div>
+
+                    {columns.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-2">
+                            <div className="relative w-full sm:w-64">
+                                <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-[var(--haluva-muted-text)]" />
+                                <input
+                                    value={colSearch}
+                                    onChange={(e) => setColSearch(e.target.value)}
+                                    placeholder="Cari kode atau nama kolom..."
+                                    className="haluva-control pl-8"
                                 />
-                                <SearchableSelect
-                                    value={colRuleFilter}
-                                    onValueChange={setColRuleFilter}
-                                    pinnedOptions={[{ value: 'all', label: 'Semua Aturan' }]}
-                                    options={[
-                                        { value: 'required', label: 'Wajib Diisi' },
-                                        { value: 'optional', label: 'Opsional' },
-                                        { value: 'unique', label: 'Kunci Unik' },
-                                        { value: 'sensitive', label: 'Data Sensitif' },
-                                    ]}
-                                    placeholder="Semua Aturan"
-                                    className="w-44"
-                                />
-                                {(colSearch || colTypeFilter !== 'all' || colRuleFilter !== 'all') && (
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => {
-                                            setColSearch('');
-                                            setColTypeFilter('all');
-                                            setColRuleFilter('all');
-                                        }}
-                                    >
-                                        Reset Filter
-                                    </Button>
-                                )}
                             </div>
-                        )}
-                    </CardHeader>
+                            <SearchableSelect
+                                value={colTypeFilter}
+                                onValueChange={setColTypeFilter}
+                                pinnedOptions={[{ value: 'all', label: 'Semua Tipe Data' }]}
+                                options={DATA_TYPE_OPTIONS}
+                                placeholder="Semua Tipe Data"
+                                className="w-44"
+                            />
+                            <SearchableSelect
+                                value={colRuleFilter}
+                                onValueChange={setColRuleFilter}
+                                pinnedOptions={[{ value: 'all', label: 'Semua Aturan' }]}
+                                options={[
+                                    { value: 'required', label: 'Wajib Diisi' },
+                                    { value: 'optional', label: 'Opsional' },
+                                    { value: 'unique', label: 'Kunci Unik' },
+                                    { value: 'sensitive', label: 'Data Sensitif' },
+                                ]}
+                                placeholder="Semua Aturan"
+                                className="w-44"
+                            />
+                            {(colSearch || colTypeFilter !== 'all' || colRuleFilter !== 'all') && (
+                                <HaluvaButton
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => {
+                                        setColSearch('');
+                                        setColTypeFilter('all');
+                                        setColRuleFilter('all');
+                                    }}
+                                >
+                                    Reset Filter
+                                </HaluvaButton>
+                            )}
+                        </div>
+                    )}
 
-                    <CardContent className="p-0">
-                        <Table>
-                            <TableHeader>
-                                <TableRow>
-                                    <TableHead className="w-20">Urutan</TableHead>
-                                    <TableHead>Kode Kolom</TableHead>
-                                    <TableHead>Nama Kolom</TableHead>
-                                    <TableHead>Tipe &amp; Validasi</TableHead>
-                                    <TableHead>Aturan</TableHead>
-                                    <TableHead>Divisi &amp; Relasi</TableHead>
-                                    <TableHead className="text-right">Aksi</TableHead>
-                                </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                                {filteredColumns.length === 0 ? (
-                                    <TableRow>
-                                        <TableCell colSpan={7} className="py-12 text-center text-muted-foreground">
-                                            {columns.length === 0 ? (
-                                                <>
-                                                    Belum ada kolom yang diatur pada versi templat ini. Klik{' '}
-                                                    <span className="font-medium text-foreground">Tambah Kolom</span>{' '}
-                                                    untuk mulai menyusun struktur dokumen.
-                                                </>
-                                            ) : (
-                                                'Tidak ada kolom yang cocok dengan pencarian atau filter.'
-                                            )}
-                                        </TableCell>
-                                    </TableRow>
-                                ) : (
-                                    filteredColumns.map((col) => (
-                                        <TableRow key={col.id}>
-                                            <TableCell className="font-mono text-xs text-muted-foreground">
-                                                #{col.sort_order}
-                                            </TableCell>
-                                            <TableCell className="font-mono text-xs">
-                                                <div className="flex flex-wrap items-center gap-1.5">
-                                                    <span>{col.column_key}</span>
-                                                    {col.is_system_default && (
-                                                        <Badge variant="outline" className="font-sans text-[10px]">
-                                                            Default Sistem
-                                                        </Badge>
-                                                    )}
-                                                    {(col.is_system_default ||
-                                                        ['divisi', 'kavling', 'tenant'].includes(col.column_key)) && (
-                                                        <Badge
-                                                            variant="secondary"
-                                                            className="font-sans text-[10px]"
-                                                            title="Nilai di luar Master Data akan di-highlight untuk review PIC Master"
-                                                        >
-                                                            Validasi Master Data
-                                                        </Badge>
-                                                    )}
-                                                </div>
-                                            </TableCell>
-                                            <TableCell className="font-medium">{col.display_label}</TableCell>
-                                            <TableCell>
-                                                <div className="flex flex-col items-start gap-1">
-                                                    <Badge variant="outline">{col.data_type}</Badge>
-                                                    {col.validation_rules?.enum_values?.length ? (
-                                                        <span className="text-xs text-muted-foreground">
-                                                            Enum: {col.validation_rules.enum_values.join(', ')}
-                                                        </span>
-                                                    ) : null}
-                                                    {(col.validation_rules?.min !== undefined &&
-                                                        col.validation_rules?.min !== null) ||
-                                                    (col.validation_rules?.max !== undefined &&
-                                                        col.validation_rules?.max !== null) ? (
-                                                        <span className="text-xs text-muted-foreground">
-                                                            {col.validation_rules?.min !== undefined &&
-                                                            col.validation_rules?.min !== null
-                                                                ? `Min: ${col.validation_rules.min}`
-                                                                : ''}
-                                                            {col.validation_rules?.min !== undefined &&
-                                                            col.validation_rules?.min !== null &&
-                                                            col.validation_rules?.max !== undefined &&
-                                                            col.validation_rules?.max !== null
-                                                                ? ' · '
-                                                                : ''}
-                                                            {col.validation_rules?.max !== undefined &&
-                                                            col.validation_rules?.max !== null
-                                                                ? `Max: ${col.validation_rules.max}`
-                                                                : ''}
-                                                        </span>
-                                                    ) : null}
-                                                </div>
-                                            </TableCell>
-                                            <TableCell>
-                                                <div className="flex flex-wrap gap-1">
-                                                    {col.is_required && <Badge variant="secondary">Wajib</Badge>}
-                                                    {col.is_unique_key && <Badge variant="default">Kunci Unik</Badge>}
-                                                    {col.is_sensitive && <Badge variant="warning">Sensitif</Badge>}
-                                                    {!col.is_required && !col.is_unique_key && !col.is_sensitive && (
-                                                        <span className="text-xs text-muted-foreground">Opsional</span>
-                                                    )}
-                                                </div>
-                                            </TableCell>
-                                            <TableCell className="text-xs text-muted-foreground">
-                                                <div className="flex flex-col gap-0.5">
-                                                    <span>
-                                                        {col.owner_divisi
-                                                            ? `${col.owner_divisi.code} — ${col.owner_divisi.name}`
-                                                            : 'Umum'}
+                    {filteredColumns.length === 0 ? (
+                        <HaluvaCard>
+                            <HaluvaEmptyState
+                                title={columns.length === 0 ? 'Belum ada kolom' : 'Kolom tidak ditemukan'}
+                                description={
+                                    columns.length === 0
+                                        ? 'Belum ada kolom yang diatur pada versi templat ini. Tambahkan kolom untuk menyusun struktur dokumen.'
+                                        : 'Tidak ada kolom yang cocok dengan pencarian atau filter yang dipilih.'
+                                }
+                                action={
+                                    columns.length === 0 ? (
+                                        <HaluvaButton variant="primary" size="md" onClick={openAddColumn}>
+                                            <Plus className="size-3.5" />
+                                            Tambah Kolom
+                                        </HaluvaButton>
+                                    ) : undefined
+                                }
+                            />
+                        </HaluvaCard>
+                    ) : (
+                        <HaluvaDataGrid
+                            label="Daftar Kolom Templat Dokumen"
+                            footer={
+                                <HaluvaText as="span" variant="caption" muted>
+                                    Menampilkan {filteredColumns.length} dari {columns.length} kolom
+                                </HaluvaText>
+                            }
+                        >
+                            <thead>
+                                <tr>
+                                    <th scope="col" className="w-16">
+                                        Urutan
+                                    </th>
+                                    <th scope="col">Kode Kolom</th>
+                                    <th scope="col">Nama Kolom</th>
+                                    <th scope="col">Tipe &amp; Validasi</th>
+                                    <th scope="col">Aturan</th>
+                                    <th scope="col">Divisi &amp; Relasi</th>
+                                    <th scope="col" className="text-right">
+                                        Aksi
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {filteredColumns.map((col) => (
+                                    <tr key={col.id}>
+                                        <td className="font-mono text-xs text-[var(--haluva-muted-text)]">
+                                            #{col.sort_order}
+                                        </td>
+                                        <td className="font-mono text-xs">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                <span>{col.column_key}</span>
+                                                {col.is_system_default && (
+                                                    <HaluvaBadge variant="neutral" className="font-sans text-[10px]">
+                                                        Bawaan Sistem
+                                                    </HaluvaBadge>
+                                                )}
+                                                {(col.is_system_default ||
+                                                    ['divisi', 'kavling', 'tenant'].includes(col.column_key)) && (
+                                                    <HaluvaBadge variant="info" className="font-sans text-[10px]">
+                                                        Validasi Referensi
+                                                    </HaluvaBadge>
+                                                )}
+                                            </div>
+                                        </td>
+                                        <td className="font-medium">{col.display_label}</td>
+                                        <td>
+                                            <div className="flex flex-col items-start gap-1">
+                                                <HaluvaBadge variant="neutral">{col.data_type}</HaluvaBadge>
+                                                {col.validation_rules?.enum_values?.length ? (
+                                                    <span className="text-xs text-[var(--haluva-muted-text)]">
+                                                        Pilihan: {col.validation_rules.enum_values.join(', ')}
                                                     </span>
-                                                    {col.relation_target && (
-                                                        <span className="text-primary">
-                                                            Relasi: {formatFormatLabel(col.relation_target)}
-                                                        </span>
-                                                    )}
-                                                </div>
-                                            </TableCell>
-                                            <TableCell className="text-right">
-                                                <div className="flex justify-end gap-1">
-                                                    <IconTooltip label="Edit kolom">
-                                                        <Button
-                                                            variant="ghost"
-                                                            size="icon"
-                                                            onClick={() => openEditColumn(col)}
-                                                            aria-label={`Edit kolom ${col.column_key}`}
-                                                        >
-                                                            <Pencil className="size-4" />
-                                                        </Button>
-                                                    </IconTooltip>
-                                                    <IconTooltip label="Hapus kolom">
-                                                        <Button
-                                                            variant="ghost"
-                                                            size="icon"
-                                                            onClick={() => setDeletingColumn(col)}
-                                                            aria-label={`Hapus kolom ${col.column_key}`}
-                                                        >
-                                                            <Trash2 className="size-4 text-destructive" />
-                                                        </Button>
-                                                    </IconTooltip>
-                                                </div>
-                                            </TableCell>
-                                        </TableRow>
-                                    ))
-                                )}
-                            </TableBody>
-                        </Table>
-                    </CardContent>
-                </Card>
+                                                ) : null}
+                                                {(col.validation_rules?.min !== undefined &&
+                                                    col.validation_rules?.min !== null) ||
+                                                (col.validation_rules?.max !== undefined &&
+                                                    col.validation_rules?.max !== null) ? (
+                                                    <span className="text-xs text-[var(--haluva-muted-text)]">
+                                                        {col.validation_rules?.min !== undefined &&
+                                                        col.validation_rules?.min !== null
+                                                            ? `Min: ${col.validation_rules.min}`
+                                                            : ''}
+                                                        {col.validation_rules?.min !== undefined &&
+                                                        col.validation_rules?.min !== null &&
+                                                        col.validation_rules?.max !== undefined &&
+                                                        col.validation_rules?.max !== null
+                                                            ? ' · '
+                                                            : ''}
+                                                        {col.validation_rules?.max !== undefined &&
+                                                        col.validation_rules?.max !== null
+                                                            ? `Maks: ${col.validation_rules.max}`
+                                                            : ''}
+                                                    </span>
+                                                ) : null}
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <div className="flex flex-wrap gap-1">
+                                                {col.is_required && <HaluvaBadge variant="neutral">Wajib</HaluvaBadge>}
+                                                {col.is_unique_key && (
+                                                    <HaluvaBadge variant="info">Kunci Unik</HaluvaBadge>
+                                                )}
+                                                {col.is_sensitive && (
+                                                    <HaluvaBadge variant="warning">Sensitif</HaluvaBadge>
+                                                )}
+                                                {!col.is_required && !col.is_unique_key && !col.is_sensitive && (
+                                                    <span className="text-xs text-[var(--haluva-muted-text)]">
+                                                        Opsional
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </td>
+                                        <td className="text-xs text-[var(--haluva-muted-text)]">
+                                            <div className="flex flex-col gap-0.5">
+                                                <span>
+                                                    {col.owner_divisi
+                                                        ? `${col.owner_divisi.code} — ${col.owner_divisi.name}`
+                                                        : 'Umum'}
+                                                </span>
+                                                {col.relation_target && (
+                                                    <span className="text-[var(--haluva-action)]">
+                                                        Relasi: {formatFormatLabel(col.relation_target)}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </td>
+                                        <td className="text-right whitespace-nowrap">
+                                            <div className="flex justify-end gap-1">
+                                                <IconTooltip label="Edit kolom">
+                                                    <HaluvaButton
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        onClick={() => openEditColumn(col)}
+                                                        aria-label={`Edit kolom ${col.column_key}`}
+                                                    >
+                                                        <Pencil className="size-3.5" />
+                                                    </HaluvaButton>
+                                                </IconTooltip>
+                                                <IconTooltip label="Hapus kolom">
+                                                    <HaluvaButton
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        onClick={() => setDeletingColumn(col)}
+                                                        aria-label={`Hapus kolom ${col.column_key}`}
+                                                    >
+                                                        <Trash2 className="size-3.5 text-[var(--haluva-danger-text)]" />
+                                                    </HaluvaButton>
+                                                </IconTooltip>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </HaluvaDataGrid>
+                    )}
+                </div>
             </div>
 
             <Dialog open={editVersionOpen} onOpenChange={setEditVersionOpen}>
@@ -971,31 +994,26 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
                             </AlertDescription>
                         </Alert>
                     )}
-                    <div className="flex items-start gap-2.5 rounded-md border bg-muted/30 p-3">
-                        <Checkbox
-                            id="confirm-activate-show"
-                            checked={activateConfirmed}
-                            onCheckedChange={(checked) => setActivateConfirmed(checked === true)}
-                        />
-                        <Label htmlFor="confirm-activate-show" className="cursor-pointer text-xs leading-relaxed">
-                            Saya memahami bahwa versi templat aktif sebelumnya akan diarsipkan dan versi ini akan
-                            digunakan sebagai standar aktif untuk pengajuan berikutnya.
-                        </Label>
-                    </div>
+                    <HaluvaCheckbox
+                        variant="card"
+                        checked={activateConfirmed}
+                        onChange={(e) => setActivateConfirmed(e.target.checked)}
+                        label="Konfirmasi pergantian versi aktif"
+                        description="Saya memahami bahwa versi templat aktif sebelumnya akan diarsipkan dan versi ini digunakan sebagai standar aktif untuk pengajuan berikutnya."
+                    />
                     <DialogFooter>
-                        <Button
-                            type="button"
-                            variant="outline"
+                        <HaluvaButton
+                            variant="secondary"
                             onClick={() => {
                                 setActivateVersionOpen(false);
                                 setActivateConfirmed(false);
                             }}
                         >
                             Batal
-                        </Button>
-                        <Button type="button" disabled={!activateConfirmed} onClick={confirmActivateVersion}>
+                        </HaluvaButton>
+                        <HaluvaButton variant="primary" disabled={!activateConfirmed} onClick={confirmActivateVersion}>
                             Ya, Aktifkan Versi Ini
-                        </Button>
+                        </HaluvaButton>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
