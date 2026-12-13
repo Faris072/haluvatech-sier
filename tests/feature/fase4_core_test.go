@@ -64,19 +64,21 @@ func TestFase4StrictRBACAndRoleLoginRedirects(t *testing.T) {
 		t.Fatalf("create row: %v", err)
 	}
 
-	// Admin & TI cannot submit data, submit evidence, or reconcile/publish.
-	for _, sysUser := range []models.User{admin, ti} {
-		client.ActingAs(&sysUser).Get("/submissions").AssertForbidden()
-		client.ActingAs(&sysUser).Post("/submissions/form", url.Values{
-			"entity_type":  {models.EntityTenant},
-			"period_month": {"2026-12"},
-		}).AssertForbidden()
-		client.ActingAs(&sysUser).Get("/reconciliation").AssertForbidden()
-		client.ActingAs(&sysUser).Post(fmt.Sprintf("/reconciliation/rows/%d/publish", row.ID), nil).AssertForbidden()
-		client.ActingAs(&sysUser).Post(fmt.Sprintf("/reconciliation/rows/%d/evidence", row.ID), url.Values{
-			"evidence_note": {"note"},
-		}).AssertForbidden()
-	}
+	// Admin cannot submit data, submit evidence, or reconcile/publish.
+	client.ActingAs(&admin).Get("/submissions").AssertForbidden()
+	client.ActingAs(&admin).Post("/submissions/form", url.Values{
+		"entity_type":  {models.EntityTenant},
+		"period_month": {"2026-12"},
+	}).AssertForbidden()
+	client.ActingAs(&admin).Get("/reconciliation").AssertForbidden()
+	client.ActingAs(&admin).Post(fmt.Sprintf("/reconciliation/rows/%d/publish", row.ID), nil).AssertForbidden()
+	client.ActingAs(&admin).Post(fmt.Sprintf("/reconciliation/rows/%d/evidence", row.ID), url.Values{
+		"evidence_note": {"note"},
+	}).AssertForbidden()
+
+	// Superadmin TI can access everything (admin, submissions, and reconciliation).
+	client.ActingAs(&ti).Get("/submissions").AssertOK()
+	client.ActingAs(&ti).Get("/reconciliation").AssertOK()
 
 	// PIC Divisi can access submissions & submit evidence, cannot publish.
 	client.ActingAs(&picDivisi).Get("/submissions").AssertOK()

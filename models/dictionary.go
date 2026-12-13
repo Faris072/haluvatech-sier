@@ -101,6 +101,7 @@ type DataDictionaryColumn struct {
 	IsRequired      bool                     `json:"is_required" db:",default"`
 	IsUniqueKey     bool                     `json:"is_unique_key" db:",default"`
 	IsSensitive     bool                     `json:"is_sensitive" db:",default"`
+	IsSystemDefault bool                     `json:"is_system_default" db:",default"`
 	ValidationRules *db.JSON[map[string]any] `json:"validation_rules"`
 	OwnerDivisiID   *int64                   `json:"owner_divisi_id"`
 	RelationTarget  *string                  `json:"relation_target"`

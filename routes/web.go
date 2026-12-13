@@ -14,6 +14,7 @@ import (
 	"app/handlers/dictionary"
 	"app/handlers/divisis"
 	"app/handlers/instansis"
+	"app/handlers/kavlings"
 	"app/handlers/lookups"
 	"app/handlers/masterdata"
 	"app/handlers/profile"
@@ -23,6 +24,7 @@ import (
 	"app/handlers/sessions"
 	"app/handlers/submissions"
 	"app/handlers/templates"
+	"app/handlers/tenants"
 	"app/handlers/users"
 	"app/handlers/welcome"
 )
@@ -54,6 +56,16 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Put("/divisis/{divisi}", divisis.Update).Name("divisis.update")
 		route.Delete("/divisis/{divisi}", divisis.Destroy).Name("divisis.destroy")
 
+		route.Get("/tenants", tenants.Index).Name("tenants.index")
+		route.Post("/tenants", tenants.Store).Name("tenants.store")
+		route.Put("/tenants/{tenant}", tenants.Update).Name("tenants.update")
+		route.Delete("/tenants/{tenant}", tenants.Destroy).Name("tenants.destroy")
+
+		route.Get("/kavlings", kavlings.Index).Name("kavlings.index")
+		route.Post("/kavlings", kavlings.Store).Name("kavlings.store")
+		route.Put("/kavlings/{kavling}", kavlings.Update).Name("kavlings.update")
+		route.Delete("/kavlings/{kavling}", kavlings.Destroy).Name("kavlings.destroy")
+
 		route.Get("/users", users.Index).Name("users.index")
 		route.Post("/users", users.Store).Name("users.store")
 		route.Put("/users/{user}", users.Update).Name("users.update")
@@ -61,7 +73,6 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 		route.Get("/audit-logs", auditlogs.Index).Name("auditlogs.index")
 		route.Get("/division-uploads", adminviews.DivisionUploads).Name("divisionuploads.index")
-		route.Get("/roles", adminviews.Roles).Name("roles.index")
 
 		route.Get("/lookups/instansis", lookups.Instansis)
 		route.Get("/lookups/divisis", lookups.Divisis)
@@ -70,6 +81,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 		route.Get("/templates", templates.Index).Name("templates.index")
 		route.Post("/templates", templates.StoreTemplate)
+		route.Get("/templates/{template}", templates.Show).Name("templates.show")
 		route.Put("/templates/{template}", templates.UpdateTemplate)
 		route.Delete("/templates/{template}", templates.DestroyTemplate)
 		route.Post("/templates/{template}/activate", templates.ActivateTemplate)

@@ -1,6 +1,7 @@
 package masterdata
 
 import (
+	"cmp"
 	"slices"
 
 	"go.laravel.com/auth"
@@ -34,7 +35,44 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if !slices.Contains(entityTypes, filters.EntityType) {
+	templates, err := model.Query[models.DataDictionaryTemplate]().
+		With("columns").
+		WhereEq("is_active", true).
+		OrderBy("entity_type").
+		OrderByDesc("version").
+		OrderByDesc("id").
+		Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	var activeTemplates []models.DataDictionaryTemplate
+	seenEntity := make(map[string]bool)
+	var activeTemplate *models.DataDictionaryTemplate
+	for i := range templates {
+		tpl := templates[i]
+		if seenEntity[tpl.EntityType] {
+			continue
+		}
+		seenEntity[tpl.EntityType] = true
+		slices.SortFunc(tpl.Columns, func(a, b models.DataDictionaryColumn) int {
+			if c := cmp.Compare(a.SortOrder, b.SortOrder); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.ID, b.ID)
+		})
+		activeTemplates = append(activeTemplates, tpl)
+		if tpl.EntityType == filters.EntityType {
+			copyTpl := tpl
+			activeTemplate = &copyTpl
+		}
+	}
+
+	if activeTemplate == nil && len(activeTemplates) > 0 {
+		copyTpl := activeTemplates[0]
+		activeTemplate = &copyTpl
+		filters.EntityType = copyTpl.EntityType
+	} else if !slices.Contains(entityTypes, filters.EntityType) {
 		if len(entityTypes) > 0 {
 			filters.EntityType = entityTypes[0]
 		} else {
@@ -72,8 +110,10 @@ func Index(r *web.Request) *web.Response {
 	})
 
 	return inertia.Render("MasterData/Index", inertia.Props{
-		"records":     masked,
-		"entityTypes": entityTypes,
-		"filters":     filters,
+		"records":        masked,
+		"entityTypes":    entityTypes,
+		"templates":      activeTemplates,
+		"activeTemplate": activeTemplate,
+		"filters":        filters,
 	})
 }

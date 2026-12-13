@@ -10,10 +10,10 @@ import {
     FileSpreadsheet,
     GitCompareArrows,
     History,
-    KeyRound,
     Layers,
     LayoutDashboard,
     LogOut,
+    MapPin,
     Menu,
     ShieldCheck,
     TableProperties,
@@ -171,21 +171,33 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
                     icon: History,
                     visible: Boolean(can?.manageDictionary || can?.manageUsers || can?.viewAuditLogs),
                 },
+                {
+                    label: 'Alur Pengajuan & Terbit',
+                    href: '/submissions/status',
+                    icon: GitCompareArrows,
+                    visible: Boolean(can?.viewSubmissionFlow ?? (can?.submitData || can?.reconcileData)),
+                },
             ],
         },
         {
             title: 'Organisasi',
             items: [
                 {
-                    label: 'Kawasan / Instansi',
-                    href: '/instansis',
-                    icon: Building2,
-                    visible: Boolean(can?.manageOrgs ?? can?.manageInstansi),
-                },
-                {
                     label: 'Divisi',
                     href: '/divisis',
                     icon: Layers,
+                    visible: Boolean(can?.manageOrgs ?? can?.manageDivisi),
+                },
+                {
+                    label: 'Tenant',
+                    href: '/tenants',
+                    icon: Building2,
+                    visible: Boolean(can?.manageOrgs ?? can?.manageDivisi),
+                },
+                {
+                    label: 'Kavling',
+                    href: '/kavlings',
+                    icon: MapPin,
                     visible: Boolean(can?.manageOrgs ?? can?.manageDivisi),
                 },
             ],
@@ -200,12 +212,6 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
                     visible: Boolean(can?.manageUsers),
                 },
                 {
-                    label: 'Manajemen Role',
-                    href: '/roles',
-                    icon: KeyRound,
-                    visible: Boolean(can?.manageUsers),
-                },
-                {
                     label: 'Audit Log',
                     href: '/audit-logs',
                     icon: FileClock,
@@ -216,11 +222,8 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
     ];
 
     const isActive = (href: string) => {
-        if (href === '/submissions') {
-            return url === '/submissions' || url.startsWith('/submissions?');
-        }
         if (href === '/submissions/status') {
-            return url.startsWith('/submissions/status');
+            return url.startsWith('/submissions') || url.startsWith('/reconciliation');
         }
         return url === href || url.startsWith(`${href}/`) || url.startsWith(`${href}?`);
     };

@@ -3,6 +3,7 @@ import { AlertTriangle, Check, Eye, FileQuestion, FileText, Lock, Pencil, Rocket
 import { type FormEvent, useState } from 'react';
 
 import { Pagination } from '@/components/Pagination';
+import SubmissionFlowTabs from '@/components/SubmissionFlowTabs';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -46,7 +47,7 @@ const ANOMALY_BADGE: Record<string, { label: string; variant: 'warning' | 'destr
     master_conflict: { label: 'Konflik Master', variant: 'warning' },
     master_fuzzy: { label: 'Kemiripan Master', variant: 'warning' },
     value_anomaly: { label: 'Anomali Nilai', variant: 'destructive' },
-    unregistered_ref: { label: 'Kavling / Tempat Tidak Terdaftar di Master Data', variant: 'destructive' },
+    unregistered_ref: { label: 'Tidak Terdaftar di Master Data (Divisi/Kavling/Tenant)', variant: 'destructive' },
 };
 
 function getRowCode(row: SubmissionRow): string {
@@ -220,6 +221,8 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
         <AppLayout title="Rekonsiliasi Data">
             <Head title="Rekonsiliasi Data" />
 
+            <SubmissionFlowTabs active="reconciliation" />
+
             {batches.length > 0 && (
                 <Card>
                     <CardHeader className="py-4">
@@ -350,7 +353,7 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                                             className={cn(
                                                 isHighlighted &&
                                                     (anomaly?.variant === 'destructive'
-                                                        ? 'bg-destructive/5'
+                                                        ? 'border-l-4 border-l-destructive bg-destructive/10'
                                                         : 'bg-amber-50/60 dark:bg-amber-950/20'),
                                             )}
                                         >
@@ -515,6 +518,13 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                                   : 'Rincian nilai terpetakan untuk baris pengajuan ini.'}
                         </DialogDescription>
                     </DialogHeader>
+
+                    {diffRow?.anomaly_type === 'unregistered_ref' && (
+                        <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                            Nilai pada kolom referensi Master Data (Divisi / Kavling / Tenant) tidak ditemukan di
+                            pilihan Master Data. Silakan review dan validasi sesuai SOP PIC Master.
+                        </div>
+                    )}
 
                     {diffRow && (
                         <div className="max-h-96 space-y-3 overflow-y-auto text-sm">

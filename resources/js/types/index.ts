@@ -30,6 +30,28 @@ export interface Divisi {
     instansi?: Instansi | null;
 }
 
+export interface Tenant {
+    id: number;
+    instansi_id?: number | null;
+    code?: string | null;
+    name: string;
+    is_active: boolean;
+    created_at: string;
+    updated_at: string;
+    instansi?: Instansi | null;
+}
+
+export interface Kavling {
+    id: number;
+    instansi_id?: number | null;
+    code: string;
+    name?: string | null;
+    is_active: boolean;
+    created_at: string;
+    updated_at: string;
+    instansi?: Instansi | null;
+}
+
 export interface User {
     id: number;
     name: string;
@@ -92,6 +114,7 @@ export interface AuthCapabilities {
     viewMasterData: boolean;
     submitData: boolean;
     reconcileData: boolean;
+    viewSubmissionFlow?: boolean;
     viewRecap: boolean;
 }
 
@@ -160,6 +183,7 @@ export interface DataDictionaryColumn {
     is_required: boolean;
     is_unique_key: boolean;
     is_sensitive: boolean;
+    is_system_default?: boolean;
     validation_rules?: ValidationRules | null;
     owner_divisi_id?: number | null;
     relation_target?: EntityType | null;

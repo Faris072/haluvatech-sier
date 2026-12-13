@@ -1,4 +1,4 @@
-import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import {
     Copy,
     Download,
@@ -15,6 +15,7 @@ import {
 import { type DragEvent, type FormEvent, useMemo, useRef, useState } from 'react';
 
 import { Pagination } from '@/components/Pagination';
+import SubmissionFlowTabs from '@/components/SubmissionFlowTabs';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -40,6 +41,7 @@ import {
     formatEntityTypeLabel,
     type ImportBatch,
     type Paginator,
+    type SharedProps,
 } from '@/types';
 
 interface SubmissionsIndexProps {
@@ -97,6 +99,8 @@ function buildSamplePayload(template?: DataDictionaryTemplate): string {
 }
 
 export default function Index({ batches, templates, entityTypes, view }: SubmissionsIndexProps) {
+    const { props } = usePage<SharedProps>();
+    const canSubmit = Boolean(props.auth?.can?.submitData);
     const isStatusView = view === 'status';
     const activeTemplates = useMemo(() => {
         const active = templates.filter((t) => t.is_active);
@@ -340,6 +344,8 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
     return (
         <AppLayout title={pageTitle}>
             <Head title={pageTitle} />
+
+            <SubmissionFlowTabs active={isStatusView ? 'status' : 'upload'} />
 
             {!isStatusView ? (
                 <Card id="upload">
@@ -690,12 +696,14 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
                                 Pantau status validasi, rekonsiliasi, dan publikasi setiap laporan yang telah diunggah.
                             </CardDescription>
                         </div>
-                        <Button size="sm" asChild>
-                            <Link href="/submissions">
-                                <Upload className="size-4" />
-                                Upload Baru
-                            </Link>
-                        </Button>
+                        {canSubmit && (
+                            <Button size="sm" asChild>
+                                <Link href="/submissions">
+                                    <Upload className="size-4" />
+                                    Upload Baru
+                                </Link>
+                            </Button>
+                        )}
                     </CardHeader>
 
                     <CardContent>

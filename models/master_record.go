@@ -17,6 +17,9 @@ type MasterRecord struct {
 	ID                  int64                    `json:"id"`
 	InstansiID          int64                    `json:"instansi_id"`
 	OwnerDivisiID       *int64                   `json:"owner_divisi_id"`
+	TemplateID          *int64                   `json:"template_id"`
+	TenantID            *int64                   `json:"tenant_id"`
+	KavlingID           *int64                   `json:"kavling_id"`
 	EntityType          EntityType               `json:"entity_type"`
 	MasterCode          string                   `json:"master_code"`
 	Name                string                   `json:"name"`

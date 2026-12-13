@@ -171,3 +171,98 @@ func TestFase4DownloadTemplateManualMultiRowAndStatusView(t *testing.T) {
 		t.Fatalf("expected 2 rows in multi-row manual batch, got %d", batch.TotalRows)
 	}
 }
+
+func TestTemplateVersioningDetailAndCloneColumns(t *testing.T) {
+	client := tests.New(t)
+	instansi := client.Create(factories.Instansi)
+	admin := client.Create(factories.User.State(factories.AsAdmin), func(u *models.User) {
+		u.InstansiID = &instansi.ID
+	})
+
+	v1 := models.DataDictionaryTemplate{
+		EntityType: "kontrak",
+		Version:    1,
+		Name:       "Template Kontrak v1",
+		InstansiID: &instansi.ID,
+		IsActive:   true,
+	}
+	if err := model.Create(client.Context(), &v1); err != nil {
+		t.Fatalf("create v1: %v", err)
+	}
+
+	col := models.DataDictionaryColumn{
+		TemplateID:   v1.ID,
+		ColumnKey:    "nomor_kontrak",
+		DisplayLabel: "Nomor Kontrak",
+		DataType:     models.ColumnTypeString,
+		IsRequired:   true,
+		IsUniqueKey:  true,
+		SortOrder:    1,
+	}
+	if err := model.Create(client.Context(), &col); err != nil {
+		t.Fatalf("create v1 column: %v", err)
+	}
+
+	client.ActingAs(&admin).
+		Get(fmt.Sprintf("/templates/%d", v1.ID)).
+		AssertOK().
+		AssertInertia("Templates/Show")
+
+	client.ActingAs(&admin).
+		From("/templates").
+		Post("/templates", url.Values{
+			"entity_type":        {"kontrak"},
+			"name":               {"Template Kontrak v2"},
+			"instansi_id":        {fmt.Sprintf("%d", instansi.ID)},
+			"source_template_id": {fmt.Sprintf("%d", v1.ID)},
+		}).
+		AssertRedirectBackWithoutErrors()
+
+	v2, err := model.Query[models.DataDictionaryTemplate]().
+		WhereEq("entity_type", "kontrak").
+		WhereEq("version", 2).
+		First(client.Context())
+	if err != nil {
+		t.Fatalf("find cloned v2: %v", err)
+	}
+
+	client.AssertDatabaseHas("data_dictionary_columns", db.Values{
+		"template_id":   v2.ID,
+		"column_key":    "nomor_kontrak",
+		"display_label": "Nomor Kontrak",
+		"is_required":   true,
+		"is_unique_key": true,
+	})
+
+	client.ActingAs(&admin).
+		Get(fmt.Sprintf("/templates/%d", v2.ID)).
+		AssertOK().
+		AssertInertia("Templates/Show")
+
+	// Creating a fresh version without source_template_id must auto-seed divisi, kavling, tenant (nullable).
+	client.ActingAs(&admin).
+		From("/templates").
+		Post("/templates", url.Values{
+			"entity_type": {"aset"},
+			"name":        {"Template Aset v1"},
+			"instansi_id": {fmt.Sprintf("%d", instansi.ID)},
+		}).
+		AssertRedirectBackWithoutErrors()
+
+	asetV1, err := model.Query[models.DataDictionaryTemplate]().
+		WhereEq("name", "Template Aset v1").
+		WhereEq("version", 3).
+		First(client.Context())
+	if err != nil {
+		t.Fatalf("find aset v1: %v", err)
+	}
+
+	for _, key := range []string{"divisi", "kavling", "tenant"} {
+		client.AssertDatabaseHas("data_dictionary_columns", db.Values{
+			"template_id":       asetV1.ID,
+			"column_key":        key,
+			"is_required":       false,
+			"is_system_default": true,
+		})
+	}
+}

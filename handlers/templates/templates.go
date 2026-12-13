@@ -1,6 +1,7 @@
 package templates
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -31,10 +32,11 @@ type TemplateFilters struct {
 }
 
 type StoreTemplateForm struct {
-	EntityType  string  `json:"entity_type"`
-	Name        string  `json:"name"`
-	Description *string `json:"description"`
-	InstansiID  *int64  `json:"instansi_id"`
+	EntityType       string  `json:"entity_type"`
+	Name             string  `json:"name"`
+	Description      *string `json:"description"`
+	InstansiID       *int64  `json:"instansi_id"`
+	SourceTemplateID *int64  `json:"source_template_id"`
 }
 
 func (StoreTemplateForm) Authorize(r *web.Request) error {
@@ -46,6 +48,7 @@ func (f *StoreTemplateForm) Rules() validation.Rules {
 		rule.Field(&f.EntityType, rule.Required, rule.Max(32)),
 		rule.Field(&f.Name, rule.Required, rule.Max(255)),
 		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
+		rule.Field(&f.SourceTemplateID, model.Exists[models.DataDictionaryTemplate]()),
 	)
 }
 
@@ -94,9 +97,12 @@ func Index(r *web.Request) *web.Response {
 	if filters.EntityType != "" {
 		tplQuery = tplQuery.WhereEq("entity_type", filters.EntityType)
 	}
-	templates, err := tplQuery.OrderBy("entity_type").OrderByDesc("version").Get(r)
+	templates, err := tplQuery.OrderByDesc("is_active").OrderByDesc("version").OrderByDesc("id").Get(r)
 	if err != nil {
 		return web.Fail(err)
+	}
+	for i := range templates {
+		sortColumns(templates[i].Columns)
 	}
 
 	instansis, err := model.Query[models.Instansi]().OrderBy("code").OrderBy("id").Get(r)
@@ -130,6 +136,62 @@ func Index(r *web.Request) *web.Response {
 	})
 }
 
+func Show(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, policies.ManageDictionary()); err != nil {
+		return web.Fail(err)
+	}
+
+	routeTpl, err := model.FromRoute[models.DataDictionaryTemplate](r, "template")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	tpl, err := model.Query[models.DataDictionaryTemplate]().
+		With("instansi", "creator", "columns", "columns.owner_divisi").
+		WhereEq("id", routeTpl.ID).
+		First(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	sortColumns(tpl.Columns)
+
+	otherVersionsQuery := model.Query[models.DataDictionaryTemplate]().
+		With("instansi").
+		WhereEq("entity_type", tpl.EntityType)
+	if tpl.InstansiID == nil {
+		otherVersionsQuery = otherVersionsQuery.WhereNull("instansi_id")
+	} else {
+		otherVersionsQuery = otherVersionsQuery.WhereEq("instansi_id", *tpl.InstansiID)
+	}
+	otherVersions, err := otherVersionsQuery.OrderByDesc("version").Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	entityTypes, err := actions.LoadEntityTypes(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	instansis, err := model.Query[models.Instansi]().OrderBy("code").OrderBy("id").Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	divisis, err := model.Query[models.Divisi]().OrderBy("code").OrderBy("id").Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("Templates/Show", inertia.Props{
+		"template":      tpl,
+		"otherVersions": otherVersions,
+		"instansis":     instansis,
+		"divisis":       divisis,
+		"entityTypes":   entityTypes,
+	})
+}
+
 func StoreTemplate(r *web.Request) *web.Response {
 	form, err := r.Validate[StoreTemplateForm]()
 	if err != nil {
@@ -137,13 +199,7 @@ func StoreTemplate(r *web.Request) *web.Response {
 	}
 
 	entityType := normalizeKey(form.EntityType)
-	verQuery := model.Query[models.DataDictionaryTemplate]().WhereEq("entity_type", entityType)
-	if form.InstansiID == nil {
-		verQuery = verQuery.WhereNull("instansi_id")
-	} else {
-		verQuery = verQuery.WhereEq("instansi_id", *form.InstansiID)
-	}
-	existing, err := verQuery.OrderByDesc("version").Limit(1).Get(r)
+	existing, err := model.Query[models.DataDictionaryTemplate]().OrderByDesc("version").Limit(1).Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -168,7 +224,77 @@ func StoreTemplate(r *web.Request) *web.Response {
 		IsActive:    false,
 		CreatedBy:   createdBy,
 	}
-	if err := model.Create(r, &tpl); err != nil {
+	err = db.Transaction(r, func(ctx context.Context) error {
+		if err := model.Create(ctx, &tpl); err != nil {
+			return err
+		}
+		if form.SourceTemplateID != nil {
+			sourceCols, err := model.Query[models.DataDictionaryColumn]().
+				WhereEq("template_id", *form.SourceTemplateID).
+				OrderBy("sort_order").
+				OrderBy("id").
+				Get(ctx)
+			if err != nil {
+				return err
+			}
+			for _, src := range sourceCols {
+				clone := models.DataDictionaryColumn{
+					TemplateID:      tpl.ID,
+					ColumnKey:       src.ColumnKey,
+					DisplayLabel:    src.DisplayLabel,
+					DataType:        src.DataType,
+					IsRequired:      src.IsRequired,
+					IsUniqueKey:     src.IsUniqueKey,
+					IsSensitive:     src.IsSensitive,
+					IsSystemDefault: src.IsSystemDefault,
+					ValidationRules: src.ValidationRules,
+					OwnerDivisiID:   src.OwnerDivisiID,
+					RelationTarget:  src.RelationTarget,
+					SortOrder:       src.SortOrder,
+				}
+				if err := model.Create(ctx, &clone); err != nil {
+					return err
+				}
+			}
+		} else {
+			defaultColumns := []models.DataDictionaryColumn{
+				{
+					TemplateID:      tpl.ID,
+					ColumnKey:       "divisi",
+					DisplayLabel:    "Divisi",
+					DataType:        models.ColumnTypeString,
+					IsRequired:      false,
+					IsSystemDefault: true,
+					SortOrder:       1,
+				},
+				{
+					TemplateID:      tpl.ID,
+					ColumnKey:       "kavling",
+					DisplayLabel:    "Kavling",
+					DataType:        models.ColumnTypeString,
+					IsRequired:      false,
+					IsSystemDefault: true,
+					SortOrder:       2,
+				},
+				{
+					TemplateID:      tpl.ID,
+					ColumnKey:       "tenant",
+					DisplayLabel:    "Tenant",
+					DataType:        models.ColumnTypeString,
+					IsRequired:      false,
+					IsSystemDefault: true,
+					SortOrder:       3,
+				},
+			}
+			for i := range defaultColumns {
+				if err := model.Create(ctx, &defaultColumns[i]); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		return web.Fail(err)
 	}
 
@@ -195,13 +321,9 @@ func ActivateTemplate(r *web.Request) *web.Response {
 	}
 
 	err = db.Transaction(r, func(ctx context.Context) error {
-		deactivateQuery := model.Query[models.DataDictionaryTemplate]().WhereEq("entity_type", tpl.EntityType)
-		if tpl.InstansiID == nil {
-			deactivateQuery = deactivateQuery.WhereNull("instansi_id")
-		} else {
-			deactivateQuery = deactivateQuery.WhereEq("instansi_id", *tpl.InstansiID)
-		}
-		if _, err := deactivateQuery.Update(ctx, db.Values{"is_active": false}); err != nil {
+		if _, err := model.Query[models.DataDictionaryTemplate]().
+			Where("id", "!=", tpl.ID).
+			Update(ctx, db.Values{"is_active": false}); err != nil {
 			return err
 		}
 
@@ -298,7 +420,7 @@ func DestroyTemplate(r *web.Request) *web.Response {
 
 	inertia.Flash(r, "toast", "Template Format berhasil dihapus.")
 
-	return web.Back()
+	return web.RedirectRoute("templates.index")
 }
 
 func StoreColumn(r *web.Request) *web.Response {
@@ -453,6 +575,15 @@ func wrapJSON(m map[string]any) *db.JSON[map[string]any] {
 	}
 	wrapped := db.NewJSON(m)
 	return &wrapped
+}
+
+func sortColumns(cols []models.DataDictionaryColumn) {
+	slices.SortFunc(cols, func(a, b models.DataDictionaryColumn) int {
+		if c := cmp.Compare(a.SortOrder, b.SortOrder); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
 }
 
 func columnSnapshot(col *models.DataDictionaryColumn) map[string]any {

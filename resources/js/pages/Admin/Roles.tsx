@@ -11,7 +11,8 @@ interface RoleSummaryItem {
     role: Role;
     label: string;
     description: string;
-    routes: string[];
+    routes?: string[];
+    permissions?: string[];
     user_count?: number;
 }
 
@@ -132,37 +133,59 @@ export default function Roles({ roles }: RolesPageProps) {
             <Head title="Manajemen Role" />
 
             <div className="grid gap-4 md:grid-cols-2">
-                {roleList.map((item) => (
-                    <Card key={item.role}>
-                        <CardHeader className="pb-3">
-                            <div className="flex items-center justify-between gap-2">
-                                <CardTitle className="flex items-center gap-2 text-base">
-                                    <ShieldCheck className="size-4 text-primary" />
-                                    {item.label}
-                                </CardTitle>
-                                <div className="flex items-center gap-2">
-                                    {typeof item.user_count === 'number' && (
-                                        <Badge variant="secondary">{item.user_count} pengguna</Badge>
-                                    )}
-                                    <Badge variant="outline" className="font-mono text-xs">
-                                        {item.role}
-                                    </Badge>
+                {roleList.map((item) => {
+                    const fallback = DEFAULT_ROLE_SUMMARIES.find((d) => d.role === item.role);
+                    const routes = item.routes && item.routes.length > 0 ? item.routes : (fallback?.routes ?? []);
+                    const permissions = item.permissions ?? [];
+
+                    return (
+                        <Card key={item.role}>
+                            <CardHeader className="pb-3">
+                                <div className="flex items-center justify-between gap-2">
+                                    <CardTitle className="flex items-center gap-2 text-base">
+                                        <ShieldCheck className="size-4 text-primary" />
+                                        {item.label}
+                                    </CardTitle>
+                                    <div className="flex items-center gap-2">
+                                        {typeof item.user_count === 'number' && (
+                                            <Badge variant="secondary">{item.user_count} pengguna</Badge>
+                                        )}
+                                        <Badge variant="outline" className="font-mono text-xs">
+                                            {item.role}
+                                        </Badge>
+                                    </div>
                                 </div>
-                            </div>
-                            <CardDescription>{item.description}</CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            <p className="mb-2 text-xs font-medium text-muted-foreground">Cakupan Rute Utama:</p>
-                            <div className="flex flex-wrap gap-1.5">
-                                {item.routes.map((route) => (
-                                    <Badge key={route} variant="secondary" className="font-mono text-[11px]">
-                                        {route}
-                                    </Badge>
-                                ))}
-                            </div>
-                        </CardContent>
-                    </Card>
-                ))}
+                                <CardDescription>{item.description}</CardDescription>
+                            </CardHeader>
+                            <CardContent className="space-y-3">
+                                {routes.length > 0 && (
+                                    <div>
+                                        <p className="mb-2 text-xs font-medium text-muted-foreground">Cakupan Rute Utama:</p>
+                                        <div className="flex flex-wrap gap-1.5">
+                                            {routes.map((route) => (
+                                                <Badge key={route} variant="secondary" className="font-mono text-[11px]">
+                                                    {route}
+                                                </Badge>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+                                {permissions.length > 0 && (
+                                    <div>
+                                        <p className="mb-2 text-xs font-medium text-muted-foreground">Hak Akses:</p>
+                                        <div className="flex flex-wrap gap-1.5">
+                                            {permissions.map((perm) => (
+                                                <Badge key={perm} variant="outline" className="font-mono text-[11px]">
+                                                    {perm}
+                                                </Badge>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+                            </CardContent>
+                        </Card>
+                    );
+                })}
             </div>
 
             <Card>

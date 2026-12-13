@@ -1,0 +1,4 @@
+kode_aset,nama_aset,kode_lokasi,kode_tenant,nilai_perolehan,tanggal_perolehan
+AST-001,Gudang Logistik Blok K-08,K-08,TEN-001,2500000000,2024-03-15
+AST-002,Bangunan Pabrik K-09,K-09,TEN-002,4200000000,2024-07-01
+AST-003,Pos Keamanan Utama K-10,K-10,,350000000,2025-01-10

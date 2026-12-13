@@ -114,6 +114,9 @@ type SubmissionRow struct {
 	AnomalyType          *string                  `json:"anomaly_type"`
 	PublishedMasterID    *int64                   `json:"published_master_id"`
 	PublishedAt          *time.Time               `json:"published_at"`
+	TenantID             *int64                   `json:"tenant_id"`
+	DivisiID             *int64                   `json:"divisi_id"`
+	KavlingID            *int64                   `json:"kavling_id"`
 	HasSensitive         bool                     `json:"has_sensitive" db:"-"`
 	CreatedAt            time.Time                `json:"created_at"`
 	UpdatedAt            time.Time                `json:"updated_at"`

@@ -1,4 +1,4 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import {
     AlertTriangle,
     ArrowLeft,
@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
+import SubmissionFlowTabs from '@/components/SubmissionFlowTabs';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -27,6 +28,7 @@ import {
     type EntityTypeOption,
     formatEntityTypeLabel,
     type ImportBatch,
+    type SharedProps,
     type SubmissionRow,
 } from '@/types';
 
@@ -78,7 +80,10 @@ function buildInitialRowEdits(rows: SubmissionRow[]): Record<number, Record<stri
 }
 
 export default function Show({ batch, columns, rows, entityTypes }: SubmissionsShowProps) {
+    const { props } = usePage<SharedProps>();
+    const canSubmit = Boolean(props.auth?.can?.submitData);
     const isDraft = batch.status === 'draft';
+    const isEditable = isDraft && canSubmit;
     const headers = useMemo(() => {
         if (batch.source_headers && batch.source_headers.length > 0) {
             return batch.source_headers;
@@ -252,6 +257,8 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
         <AppLayout title={`Wizard Pengajuan #${batch.id}`}>
             <Head title={`Wizard Pengajuan #${batch.id}`} />
 
+            <SubmissionFlowTabs active="status" />
+
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <Button variant="outline" size="sm" asChild>
                     <Link href="/submissions/status">
@@ -376,7 +383,7 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
                                 (kanan).
                             </CardDescription>
                         </div>
-                        {isDraft && (
+                        {isEditable && (
                             <div className="flex flex-wrap items-center gap-2">
                                 <Button
                                     size="sm"
@@ -447,7 +454,7 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
                                                         />
                                                         <div className="min-w-0 flex-1">
                                                             <SearchableSelect
-                                                                disabled={!isDraft}
+                                                                disabled={!isEditable}
                                                                 value={targetKey || 'ignore'}
                                                                 onValueChange={(val) =>
                                                                     setMapping((prev) => ({
@@ -524,7 +531,7 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
                                 >
                                     Bermasalah ({batch.flagged_rows})
                                 </Button>
-                                {isDraft && (
+                                {isEditable && (
                                     <>
                                         <Button size="sm" variant="secondary" onClick={acceptAllValueSuggestions}>
                                             <Sparkles className="size-4" />
@@ -587,7 +594,7 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
                                                         </Badge>
                                                     )}
                                                 </div>
-                                                {isDraft && (
+                                                {isEditable && (
                                                     <Button
                                                         type="button"
                                                         variant="outline"
@@ -652,7 +659,7 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
                                                                         <div className="flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50/70 px-2 py-1 dark:border-emerald-900/40 dark:bg-emerald-950/20">
                                                                             <Plus className="size-3 shrink-0 text-emerald-600" />
                                                                             <Input
-                                                                                disabled={!isDraft}
+                                                                                disabled={!isEditable}
                                                                                 className="h-7 border-0 bg-transparent px-1 font-mono text-xs shadow-none focus-visible:ring-0"
                                                                                 value={editedVal}
                                                                                 onChange={(e) =>
@@ -675,7 +682,7 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
                                                             ) : (
                                                                 <div className="md:col-span-9">
                                                                     <Input
-                                                                        disabled={!isDraft}
+                                                                        disabled={!isEditable}
                                                                         className="h-8 font-mono text-xs"
                                                                         placeholder={
                                                                             col?.is_required
@@ -770,7 +777,7 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
                                 Kembali ke Review Value
                             </Button>
 
-                            {isDraft && (
+                            {isEditable && (
                                 <Button
                                     onClick={submitToReconciliation}
                                     disabled={submittingBatch || batch.total_rows === 0 || batch.flagged_rows > 0}

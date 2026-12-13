@@ -91,10 +91,8 @@ func (f *CorrectRowForm) Rules() validation.Rules {
 }
 
 func Index(r *web.Request) *web.Response {
-	if err := auth.Authorize(r, policies.ReconcileData()); err != nil {
-		if err2 := auth.Authorize(r, policies.SubmitData()); err2 != nil {
-			return web.Fail(err2)
-		}
+	if err := auth.Authorize(r, policies.ViewSubmissionFlow()); err != nil {
+		return web.Fail(err)
 	}
 
 	filters, err := r.Query[ReconciliationFilters]()
@@ -449,6 +447,8 @@ func accessibleBatches(r *web.Request, user *models.User) ([]models.ImportBatch,
 	query := model.Query[models.ImportBatch]().With("divisi", "instansi")
 	if user == nil {
 		query = query.WhereEq("id", -1)
+	} else if user.IsAdminOrTI() {
+		// Admin (view-only) and Superadmin TI can access all batches across instansi and divisi.
 	} else if user.HasRole(models.RolePicMaster) {
 		if user.InstansiID != nil {
 			query = query.WhereEq("instansi_id", *user.InstansiID)

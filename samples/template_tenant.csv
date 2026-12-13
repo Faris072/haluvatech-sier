@@ -1,0 +1,4 @@
+kode_tenant,nama_tenant,npwp,status_sewa,luas_sewa_m2
+TEN-001,PT Contoh D,01.234.567.8-901.000,Aktif,4500
+TEN-002,PT Sinar Makmur Abadi,02.345.678.9-012.000,Aktif,3200
+TEN-003,CV Nusantara Teknik,03.456.789.0-123.000,Proses,1500

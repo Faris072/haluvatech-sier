@@ -18,4 +18,7 @@ var All = []db.Migration{
 	{Name: "2026_12_10_000010_add_category_to_instansis", Run: addCategoryToInstansis},
 	{Name: "2026_12_10_000011_create_dictionary_categories_table", Run: createDictionaryCategoriesTable},
 	{Name: "2026_12_11_000012_add_wizard_and_value_dictionary_support", Run: addWizardAndValueDictionarySupport},
+	{Name: "2026_12_13_000013_add_system_default_columns_and_hybrid_master_tables", Run: addSystemDefaultColumnsAndHybridMasterTables},
+	{Name: "2026_12_13_000014_ensure_single_active_template", Run: ensureSingleActiveTemplate},
+	{Name: "2026_12_13_000015_renumber_template_versions", Run: renumberTemplateVersions},
 }

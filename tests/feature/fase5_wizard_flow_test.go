@@ -154,16 +154,14 @@ func TestFase5WizardFlowValueDictionaryAndUnregisteredRef(t *testing.T) {
 		AssertRedirectContains("/submissions/")
 }
 
-func TestFase5AdminDivisionUploadsAndRolesRBAC(t *testing.T) {
+func TestFase5AdminDivisionUploadsAndStaticRolesRBAC(t *testing.T) {
 	client := tests.New(t)
 	admin := client.Create(factories.User.State(factories.AsAdmin))
 	picDivisi := client.Create(factories.User)
 
 	client.ActingAs(&picDivisi).Get("/division-uploads").AssertForbidden()
-	client.ActingAs(&picDivisi).Get("/roles").AssertForbidden()
-
 	client.ActingAs(&admin).Get("/division-uploads").AssertOK().AssertInertia("Admin/DivisionUploads")
-	client.ActingAs(&admin).Get("/roles").AssertOK().AssertInertia("Admin/Roles")
+	client.ActingAs(&admin).Get("/roles").AssertNotFound()
 }
 
 func TestFase5ParseXLSXSkipsBannerRows(t *testing.T) {

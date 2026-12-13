@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
 import {
+    type DataDictionaryTemplate,
     type EntityType,
     type EntityTypeOption,
     formatEntityTypeLabel,
@@ -29,6 +30,8 @@ import {
 interface MasterDataIndexProps {
     records: Paginator<MasterRecord>;
     entityTypes?: (string | EntityTypeOption)[];
+    templates?: DataDictionaryTemplate[];
+    activeTemplate?: DataDictionaryTemplate | null;
     filters?: {
         entity_type?: EntityType;
         search?: string;
@@ -42,15 +45,24 @@ const DEFAULT_ENTITY_TYPES: EntityTypeOption[] = [
     { value: 'utilitas', label: 'Utilitas' },
 ];
 
-export default function Index({ records, entityTypes, filters }: MasterDataIndexProps) {
+export default function Index({ records, entityTypes, templates, activeTemplate, filters }: MasterDataIndexProps) {
     const { props } = usePage<SharedProps>();
     const canViewSensitive = Boolean(props.auth?.user?.can_view_sensitive);
     const entityOptions: EntityTypeOption[] =
-        entityTypes && entityTypes.length > 0
-            ? entityTypes.map((item) =>
-                  typeof item === 'string' ? { value: item, label: formatEntityTypeLabel(item) } : item,
-              )
-            : DEFAULT_ENTITY_TYPES;
+        templates && templates.length > 0
+            ? templates.map((tpl) => ({
+                  value: tpl.entity_type,
+                  label: `${tpl.name} (v${tpl.version})`,
+              }))
+            : entityTypes && entityTypes.length > 0
+              ? entityTypes.map((item) =>
+                    typeof item === 'string' ? { value: item, label: formatEntityTypeLabel(item) } : item,
+                )
+              : DEFAULT_ENTITY_TYPES;
+
+    const dynamicColumns = activeTemplate?.columns ?? [];
+    const hasDynamicColumns = dynamicColumns.length > 0;
+    const tableColSpan = hasDynamicColumns ? dynamicColumns.length : 2;
 
     const [entityType, setEntityType] = useState<string>(filters?.entity_type ?? entityOptions[0]?.value ?? 'tenant');
     const [search, setSearch] = useState(filters?.search ?? '');
@@ -82,24 +94,28 @@ export default function Index({ records, entityTypes, filters }: MasterDataIndex
                         <div>
                             <CardTitle>Daftar Master Data</CardTitle>
                             <CardDescription>
-                                Telusuri data master kanonikal yang telah terpublikasi dan terverifikasi lintas divisi.
+                                {activeTemplate
+                                    ? `${activeTemplate.name} (v${activeTemplate.version})${activeTemplate.description ? ` — ${activeTemplate.description}` : ''}`
+                                    : 'Telusuri data master kanonikal yang telah terpublikasi dan terverifikasi lintas divisi.'}
                             </CardDescription>
                         </div>
-                        <div className="flex flex-wrap gap-2">
-                            {entityOptions.map((opt) => (
-                                <Button
-                                    key={opt.value}
-                                    variant={entityType === opt.value ? 'default' : 'outline'}
-                                    size="sm"
-                                    onClick={() => {
-                                        setEntityType(opt.value);
-                                        applyFilter(opt.value, search);
-                                    }}
-                                >
-                                    {opt.label}
-                                </Button>
-                            ))}
-                        </div>
+                        {entityOptions.length > 1 && (
+                            <div className="flex flex-wrap gap-2">
+                                {entityOptions.map((opt) => (
+                                    <Button
+                                        key={opt.value}
+                                        variant={entityType === opt.value ? 'default' : 'outline'}
+                                        size="sm"
+                                        onClick={() => {
+                                            setEntityType(opt.value);
+                                            applyFilter(opt.value, search);
+                                        }}
+                                    >
+                                        {opt.label}
+                                    </Button>
+                                ))}
+                            </div>
+                        )}
                     </div>
 
                     <form onSubmit={handleSearch} className="flex shrink-0 items-center gap-2">
@@ -122,64 +138,76 @@ export default function Index({ records, entityTypes, filters }: MasterDataIndex
                     <Table>
                         <TableHeader>
                             <TableRow>
-                                <TableHead className="whitespace-nowrap">Kode Master</TableHead>
-                                <TableHead>Nama</TableHead>
-                                <TableHead>Divisi Pemilik</TableHead>
-                                <TableHead className="whitespace-nowrap">Status</TableHead>
-                                <TableHead className="whitespace-nowrap">Atribut Sensitif</TableHead>
-                                <TableHead className="w-24 text-right whitespace-nowrap">Detail</TableHead>
+                                {hasDynamicColumns ? (
+                                    dynamicColumns.map((col) => (
+                                        <TableHead key={col.id} className="whitespace-nowrap">
+                                            {col.display_label}
+                                            {col.is_sensitive && (
+                                                <Lock className="ml-1 inline size-3 text-amber-600" />
+                                            )}
+                                        </TableHead>
+                                    ))
+                                ) : (
+                                    <>
+                                        <TableHead className="whitespace-nowrap">Kode Master</TableHead>
+                                        <TableHead>Nama</TableHead>
+                                    </>
+                                )}
                             </TableRow>
                         </TableHeader>
                         <TableBody>
                             {records.data.length === 0 ? (
                                 <TableRow>
-                                    <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
-                                        Belum ada master data terpublikasi untuk kategori ini.
+                                    <TableCell colSpan={tableColSpan} className="py-8 text-center text-muted-foreground">
+                                        Belum ada master data terpublikasi untuk template ini.
                                     </TableCell>
                                 </TableRow>
                             ) : (
                                 records.data.map((rec) => (
-                                    <TableRow key={rec.id}>
-                                        <TableCell className="font-mono text-xs whitespace-nowrap">
-                                            {rec.master_code}
-                                        </TableCell>
-                                        <TableCell className="max-w-xs truncate font-medium">{rec.name}</TableCell>
-                                        <TableCell className="max-w-xs truncate text-sm text-muted-foreground">
-                                            {rec.owner_divisi
-                                                ? `${rec.owner_divisi.code} — ${rec.owner_divisi.name}`
-                                                : '—'}
-                                        </TableCell>
-                                        <TableCell className="whitespace-nowrap">
-                                            <Badge variant={rec.status === 'published' ? 'success' : 'secondary'}>
-                                                {rec.status === 'published' ? 'Terpublikasi' : 'Diarsipkan'}
-                                            </Badge>
-                                        </TableCell>
-                                        <TableCell className="whitespace-nowrap">
-                                            {rec.has_sensitive || rec.sensitive_attributes ? (
-                                                canViewSensitive ? (
-                                                    <Badge variant="warning">Terbuka</Badge>
-                                                ) : (
-                                                    <Badge variant="outline" className="gap-1">
-                                                        <Lock className="size-3" />
-                                                        Tersamar
-                                                    </Badge>
-                                                )
-                                            ) : (
-                                                <span className="text-xs text-muted-foreground">—</span>
-                                            )}
-                                        </TableCell>
-                                        <TableCell className="text-right whitespace-nowrap">
-                                            <Button
-                                                variant="outline"
-                                                size="sm"
-                                                className="shrink-0 whitespace-nowrap"
-                                                onClick={() => setSelected(rec)}
-                                                aria-label={`Lihat detail ${rec.name}`}
-                                            >
-                                                <Eye className="size-3.5" />
-                                                <span>Detail</span>
-                                            </Button>
-                                        </TableCell>
+                                    <TableRow key={rec.id} className="cursor-pointer" onClick={() => setSelected(rec)}>
+                                        {hasDynamicColumns ? (
+                                            dynamicColumns.map((col) => {
+                                                const rawVal = col.is_sensitive
+                                                    ? rec.sensitive_attributes?.[col.column_key]
+                                                    : rec.attributes?.[col.column_key];
+                                                return (
+                                                    <TableCell
+                                                        key={col.id}
+                                                        className={
+                                                            col.is_unique_key
+                                                                ? 'font-mono text-xs whitespace-nowrap'
+                                                                : 'max-w-xs truncate text-sm'
+                                                        }
+                                                    >
+                                                        {col.is_sensitive ? (
+                                                            canViewSensitive ? (
+                                                                rawVal !== undefined && rawVal !== null && rawVal !== '' ? (
+                                                                    String(rawVal)
+                                                                ) : (
+                                                                    '—'
+                                                                )
+                                                            ) : (
+                                                                <Badge variant="outline" className="gap-1">
+                                                                    <Lock className="size-3" />
+                                                                    Tersamar
+                                                                </Badge>
+                                                            )
+                                                        ) : rawVal !== undefined && rawVal !== null && rawVal !== '' ? (
+                                                            String(rawVal)
+                                                        ) : (
+                                                            '—'
+                                                        )}
+                                                    </TableCell>
+                                                );
+                                            })
+                                        ) : (
+                                            <>
+                                                <TableCell className="font-mono text-xs whitespace-nowrap">
+                                                    {rec.master_code}
+                                                </TableCell>
+                                                <TableCell className="max-w-xs truncate font-medium">{rec.name}</TableCell>
+                                            </>
+                                        )}
                                     </TableRow>
                                 ))
                             )}

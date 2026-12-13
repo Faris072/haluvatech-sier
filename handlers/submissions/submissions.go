@@ -194,7 +194,11 @@ func Status(r *web.Request) *web.Response {
 }
 
 func renderIndex(r *web.Request, view string) *web.Response {
-	if err := auth.Authorize(r, policies.SubmitData()); err != nil {
+	ability := policies.SubmitData()
+	if view == "status" {
+		ability = policies.ViewSubmissionFlow()
+	}
+	if err := auth.Authorize(r, ability); err != nil {
 		return web.Fail(err)
 	}
 

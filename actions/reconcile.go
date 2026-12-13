@@ -147,11 +147,14 @@ func SuggestRowValues(ctx context.Context, batch *models.ImportBatch) error {
 }
 
 func isReferenceColumn(col models.DataDictionaryColumn) bool {
+	if col.IsSystemDefault {
+		return true
+	}
 	if col.RelationTarget != nil && strings.TrimSpace(*col.RelationTarget) != "" {
 		return true
 	}
 	switch strings.ToLower(strings.TrimSpace(col.ColumnKey)) {
-	case "kavling", "kode_kavling", "kode_lokasi", "lokasi":
+	case "divisi", "kode_divisi", "kavling", "kode_kavling", "kode_lokasi", "lokasi", "tenant", "kode_tenant":
 		return true
 	default:
 		return false
@@ -185,6 +188,19 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 		WhereEq("instansi_id", batch.InstansiID).
 		WhereEq("status", models.MasterPublished).
 		Get(ctx)
+	if err != nil {
+		return err
+	}
+
+	divisis, err := model.Query[models.Divisi]().WhereEq("is_active", true).Get(ctx)
+	if err != nil {
+		return err
+	}
+	kavlings, err := model.Query[models.Kavling]().WhereEq("is_active", true).Get(ctx)
+	if err != nil {
+		return err
+	}
+	tenants, err := model.Query[models.Tenant]().WhereEq("is_active", true).Get(ctx)
 	if err != nil {
 		return err
 	}
@@ -237,6 +253,9 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 			recStatus     = models.ReconcileClean
 			simScore      float64
 			diffs         []models.FieldDiff
+			tenantID      *int64
+			divisiID      *int64
+			kavlingID     *int64
 		)
 
 		if existing, ok := byCode[codeKey]; ok {
@@ -344,7 +363,7 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 			}
 		}
 
-		// Unregistered reference check (kavling, kode_kavling, kode_lokasi, lokasi, or RelationTarget).
+		// Unregistered reference check (divisi, kavling, tenant, lokasi, or RelationTarget).
 		if anomalyType == nil {
 			var normData, sensData map[string]any
 			if row.NormalizedData != nil {
@@ -357,21 +376,62 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 				if !isReferenceColumn(col) {
 					continue
 				}
+				colKey := strings.ToLower(strings.TrimSpace(col.ColumnKey))
+				// Skip self-identifying unique key when submitting new master records of that same entity type.
+				if col.IsUniqueKey && (colKey == "kode_tenant" && batch.EntityType == models.EntityTenant) {
+					continue
+				}
 				val := strings.TrimSpace(lookupRowValue(normData, sensData, col.ColumnKey))
 				if val == "" {
 					continue
 				}
 				lVal := strings.ToLower(val)
 				found := false
-				for _, m := range allPublishedMasters {
-					if col.RelationTarget != nil && *col.RelationTarget != "" && m.EntityType != *col.RelationTarget {
-						continue
+
+				switch colKey {
+				case "divisi", "kode_divisi":
+					for _, d := range divisis {
+						if d.InstansiID == batch.InstansiID && (strings.ToLower(d.Code) == lVal || strings.ToLower(d.Name) == lVal) {
+							id := d.ID
+							divisiID = &id
+							found = true
+							break
+						}
 					}
-					if strings.ToLower(m.MasterCode) == lVal || strings.ToLower(m.Name) == lVal {
-						found = true
-						break
+				case "kavling", "kode_kavling":
+					for _, k := range kavlings {
+						if (k.InstansiID == nil || *k.InstansiID == batch.InstansiID) &&
+							(strings.ToLower(k.Code) == lVal || (k.Name != nil && strings.ToLower(*k.Name) == lVal)) {
+							id := k.ID
+							kavlingID = &id
+							found = true
+							break
+						}
+					}
+				case "tenant", "kode_tenant":
+					for _, t := range tenants {
+						if (t.InstansiID == nil || *t.InstansiID == batch.InstansiID) &&
+							((t.Code != nil && strings.ToLower(*t.Code) == lVal) || strings.ToLower(t.Name) == lVal) {
+							id := t.ID
+							tenantID = &id
+							found = true
+							break
+						}
 					}
 				}
+
+				if !found {
+					for _, m := range allPublishedMasters {
+						if col.RelationTarget != nil && *col.RelationTarget != "" && m.EntityType != *col.RelationTarget {
+							continue
+						}
+						if strings.ToLower(m.MasterCode) == lVal || strings.ToLower(m.Name) == lVal {
+							found = true
+							break
+						}
+					}
+				}
+
 				if !found {
 					at := models.AnomalyUnregisteredRef
 					anomalyType = &at
@@ -400,6 +460,9 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 			"display_name":          &name,
 			"similarity_score":      &simScore,
 			"diff_summary":          diffJSON,
+			"tenant_id":             tenantID,
+			"divisi_id":             divisiID,
+			"kavling_id":            kavlingID,
 		}); err != nil {
 			return err
 		}
