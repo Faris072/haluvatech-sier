@@ -47,6 +47,7 @@ export function SearchableSelect({
     const inputRef = useRef<HTMLInputElement | null>(null);
 
     const [open, setOpen] = useState(false);
+    const [inDialog, setInDialog] = useState(false);
     const [coords, setCoords] = useState<{ top?: number; bottom?: number; left: number; width: number } | null>(null);
     const [query, setQuery] = useState('');
     const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -79,6 +80,8 @@ export function SearchableSelect({
     const updatePosition = useCallback(() => {
         const el = containerRef.current;
         if (!el) return;
+        const dialogParent = el.closest('[role="dialog"]');
+        setInDialog(Boolean(dialogParent));
         const rect = el.getBoundingClientRect();
         const spaceBelow = window.innerHeight - rect.bottom;
         const spaceAbove = rect.top;
@@ -242,65 +245,47 @@ export function SearchableSelect({
             </Button>
 
             {open &&
-                coords &&
-                typeof document !== 'undefined' &&
-                createPortal(
-                    <div
-                        ref={dropdownRef}
-                        style={{
-                            top: coords.top,
-                            bottom: coords.bottom,
-                            left: coords.left,
-                            width: coords.width,
-                        }}
-                        className="bg-popover text-popover-foreground pointer-events-auto fixed z-[100] rounded-md border shadow-md"
-                    >
-                        <div className="flex items-center border-b px-2.5 py-1.5">
-                            <Search className="mr-2 size-3.5 shrink-0 text-muted-foreground" />
-                            <Input
-                                ref={inputRef}
-                                value={query}
-                                onChange={(e) => setQuery(e.target.value)}
-                                placeholder={searchPlaceholder}
-                                className="h-7 border-0 bg-transparent p-0 text-xs shadow-none focus-visible:ring-0"
-                            />
-                            {loading && <Loader2 className="ml-2 size-3.5 shrink-0 animate-spin text-muted-foreground" />}
-                        </div>
-
-                        <div className="max-h-60 overflow-y-auto p-1">
-                            {pinnedOptions.map((opt) => {
-                                const selected = value === opt.value;
-                                return (
-                                    <Button
-                                        key={`pinned-${opt.value}`}
-                                        type="button"
-                                        variant="ghost"
-                                        onClick={() => handleSelect(opt.value)}
-                                        className={cn(
-                                            'h-auto w-full justify-start gap-2 rounded-sm px-2 py-1.5 text-left text-xs font-normal',
-                                            selected && 'bg-accent/60 font-medium',
-                                        )}
-                                    >
-                                        <Check className={cn('size-3.5 shrink-0', selected ? 'opacity-100' : 'opacity-0')} />
-                                        <span className="truncate">{opt.label}</span>
-                                    </Button>
-                                );
-                            })}
-
-                            {pinnedOptions.length > 0 && visibleOptions.length > 0 && (
-                                <div className="bg-border my-1 h-px" />
+                (() => {
+                    const dropdownNode = (
+                        <div
+                            ref={dropdownRef}
+                            onWheel={(e) => e.stopPropagation()}
+                            onTouchMove={(e) => e.stopPropagation()}
+                            style={
+                                inDialog
+                                    ? undefined
+                                    : {
+                                          top: coords?.top,
+                                          bottom: coords?.bottom,
+                                          left: coords?.left,
+                                          width: coords?.width,
+                                      }
+                            }
+                            className={cn(
+                                'bg-popover text-popover-foreground pointer-events-auto rounded-md border shadow-md',
+                                inDialog ? 'absolute top-full left-0 z-50 mt-1 w-full min-w-[220px]' : 'fixed z-[100]',
                             )}
+                        >
+                            <div className="flex items-center border-b px-2.5 py-1.5">
+                                <Search className="mr-2 size-3.5 shrink-0 text-muted-foreground" />
+                                <Input
+                                    ref={inputRef}
+                                    value={query}
+                                    onChange={(e) => setQuery(e.target.value)}
+                                    placeholder={searchPlaceholder}
+                                    className="h-7 border-0 bg-transparent p-0 text-xs shadow-none focus-visible:ring-0"
+                                />
+                                {loading && (
+                                    <Loader2 className="ml-2 size-3.5 shrink-0 animate-spin text-muted-foreground" />
+                                )}
+                            </div>
 
-                            {visibleOptions.length === 0 ? (
-                                <div className="px-2 py-4 text-center text-xs text-muted-foreground">
-                                    {loading ? 'Memuat...' : 'Tidak ada hasil ditemukan.'}
-                                </div>
-                            ) : (
-                                visibleOptions.map((opt) => {
+                            <div className="max-h-60 overflow-y-auto overscroll-contain p-1">
+                                {pinnedOptions.map((opt) => {
                                     const selected = value === opt.value;
                                     return (
                                         <Button
-                                            key={opt.value}
+                                            key={`pinned-${opt.value}`}
                                             type="button"
                                             variant="ghost"
                                             onClick={() => handleSelect(opt.value)}
@@ -315,12 +300,53 @@ export function SearchableSelect({
                                             <span className="truncate">{opt.label}</span>
                                         </Button>
                                     );
-                                })
-                            )}
+                                })}
+
+                                {pinnedOptions.length > 0 && visibleOptions.length > 0 && (
+                                    <div className="bg-border my-1 h-px" />
+                                )}
+
+                                {visibleOptions.length === 0 ? (
+                                    <div className="px-2 py-4 text-center text-xs text-muted-foreground">
+                                        {loading ? 'Memuat...' : 'Tidak ada hasil ditemukan.'}
+                                    </div>
+                                ) : (
+                                    visibleOptions.map((opt) => {
+                                        const selected = value === opt.value;
+                                        return (
+                                            <Button
+                                                key={opt.value}
+                                                type="button"
+                                                variant="ghost"
+                                                onClick={() => handleSelect(opt.value)}
+                                                className={cn(
+                                                    'h-auto w-full justify-start gap-2 rounded-sm px-2 py-1.5 text-left text-xs font-normal',
+                                                    selected && 'bg-accent/60 font-medium',
+                                                )}
+                                            >
+                                                <Check
+                                                    className={cn(
+                                                        'size-3.5 shrink-0',
+                                                        selected ? 'opacity-100' : 'opacity-0',
+                                                    )}
+                                                />
+                                                <span className="truncate">{opt.label}</span>
+                                            </Button>
+                                        );
+                                    })
+                                )}
+                            </div>
                         </div>
-                    </div>,
-                    document.body,
-                )}
+                    );
+
+                    if (inDialog) {
+                        return dropdownNode;
+                    }
+                    if (coords && typeof document !== 'undefined') {
+                        return createPortal(dropdownNode, document.body);
+                    }
+                    return null;
+                })()}
         </div>
     );
 }

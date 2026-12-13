@@ -1,5 +1,6 @@
 import { Link, router, usePage } from '@inertiajs/react';
 import {
+    AlertCircle,
     BarChart3,
     BookOpen,
     Building2,
@@ -22,7 +23,7 @@ import {
     Users,
     X,
 } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -52,6 +53,15 @@ interface NavItem {
     visible: boolean;
 }
 
+function useMemoError(errors?: Record<string, string | string[]>): string | null {
+    if (!errors) return null;
+    for (const val of Object.values(errors)) {
+        if (typeof val === 'string' && val.trim()) return val;
+        if (Array.isArray(val) && val[0]) return String(val[0]);
+    }
+    return null;
+}
+
 function getInitials(name: string): string {
     return name
         .split(' ')
@@ -71,6 +81,24 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
     const appName = props.name || 'Platform Data Bersama SIER';
     const toastMessage = typeof flash?.toast === 'string' ? flash.toast : null;
     const statusMessage = typeof props.status === 'string' ? props.status : null;
+    const firstErrorMessage = useMemoError(props.errors);
+    const [dismissedMsg, setDismissedMsg] = useState<string | null>(null);
+
+    const activeSuccess = toastMessage ?? statusMessage;
+    const floatingAlert = firstErrorMessage
+        ? { type: 'error' as const, message: firstErrorMessage }
+        : activeSuccess
+          ? { type: 'success' as const, message: activeSuccess }
+          : null;
+
+    useEffect(() => {
+        if (!floatingAlert) return;
+        setDismissedMsg(null);
+        const timer = window.setTimeout(() => {
+            setDismissedMsg(floatingAlert.message);
+        }, 5000);
+        return () => window.clearTimeout(timer);
+    }, [floatingAlert?.type, floatingAlert?.message]);
 
     const isPicDivisi = user?.role === 'pic_divisi';
     const isPicMaster = user?.role === 'pic_master';
@@ -465,14 +493,32 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
                 </header>
 
                 <main className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">
-                    {(toastMessage || statusMessage) && (
-                        <Alert variant="success">
-                            <CheckCircle2 className="size-4" />
-                            <AlertDescription>{toastMessage ?? statusMessage}</AlertDescription>
-                        </Alert>
-                    )}
                     {children}
                 </main>
+
+                {floatingAlert && dismissedMsg !== floatingAlert.message && (
+                    <div className="fixed top-4 right-4 z-[200] w-full max-w-sm animate-in fade-in slide-in-from-top-2">
+                        <Alert
+                            variant={floatingAlert.type === 'error' ? 'destructive' : 'success'}
+                            className="pr-9 shadow-lg"
+                        >
+                            {floatingAlert.type === 'error' ? (
+                                <AlertCircle className="size-4" />
+                            ) : (
+                                <CheckCircle2 className="size-4" />
+                            )}
+                            <AlertDescription>{floatingAlert.message}</AlertDescription>
+                            <button
+                                type="button"
+                                onClick={() => setDismissedMsg(floatingAlert.message)}
+                                className="absolute top-2.5 right-2.5 rounded p-0.5 opacity-70 hover:opacity-100"
+                                aria-label="Tutup notifikasi"
+                            >
+                                <X className="size-3.5" />
+                            </button>
+                        </Alert>
+                    </div>
+                )}
             </div>
         </div>
     );
