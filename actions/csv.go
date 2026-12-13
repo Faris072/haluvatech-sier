@@ -13,12 +13,6 @@ import (
 	"app/models"
 )
 
-var headerReplacer = strings.NewReplacer(" ", "_", "-", "_")
-
-func normalizeHeader(s string) string {
-	return headerReplacer.Replace(strings.ToLower(strings.TrimSpace(s)))
-}
-
 // ParseCSV reads UTF-8 CSV data (stripping BOM if present), auto-detects comma
 // vs semicolon delimiters, trims headers/values, and skips completely empty rows.
 func ParseCSV(r io.Reader) (headers []string, rows []map[string]string, err error) {
@@ -100,8 +94,8 @@ func countCSVColumns(line []byte, delim rune) int {
 	return len(rec)
 }
 
-// SuggestColumnMapping maps CSV headers to dictionary column_key values using
-// exact key match, normalized display_label match, and approved suggestion_dictionary entries.
+// SuggestColumnMapping returns only the mappings that need no user decision:
+// exact matches and Kamus hits. Typo and abbreviation fixes wait for the user.
 func SuggestColumnMapping(
 	ctx context.Context,
 	entityType string,
@@ -109,43 +103,12 @@ func SuggestColumnMapping(
 	headers []string,
 	cols []models.DataDictionaryColumn,
 ) map[string]string {
-	validCols := make(map[string]bool, len(cols))
-	byKey := make(map[string]string, len(cols))
-	byLabel := make(map[string]string, len(cols))
-
-	for _, col := range cols {
-		validCols[col.ColumnKey] = true
-		byKey[normalizeHeader(col.ColumnKey)] = col.ColumnKey
-		byLabel[normalizeHeader(col.DisplayLabel)] = col.ColumnKey
-	}
-
-	bySuggestion := loadApprovedSuggestions(ctx, entityType, instansiID, validCols)
-
 	mapping := make(map[string]string, len(headers))
-	for _, h := range headers {
-		trimmed := strings.TrimSpace(h)
-		if trimmed == "" {
-			continue
-		}
-		norm := normalizeHeader(trimmed)
-
-		if target, ok := byKey[norm]; ok {
-			mapping[trimmed] = target
-			continue
-		}
-		if target, ok := byLabel[norm]; ok {
-			mapping[trimmed] = target
-			continue
-		}
-		if target, ok := bySuggestion[strings.ToLower(trimmed)]; ok {
-			mapping[trimmed] = target
-			continue
-		}
-		if target, ok := bySuggestion[norm]; ok {
-			mapping[trimmed] = target
+	for _, d := range DetectColumns(ctx, entityType, instansiID, headers, cols) {
+		if d.AutoApply && d.ColumnKey != "" {
+			mapping[d.Header] = d.ColumnKey
 		}
 	}
-
 	return mapping
 }
 
@@ -157,6 +120,7 @@ func loadApprovedSuggestions(
 ) map[string]string {
 	q := model.Query[models.SuggestionDictionary]().
 		WhereEq("entity_type", entityType).
+		WhereEq("scope", models.SuggestionScopeColumn).
 		WhereEq("status", models.SuggestionApproved)
 
 	if instansiID != nil {
@@ -178,12 +142,7 @@ func loadApprovedSuggestions(
 			return
 		}
 		for _, term := range s.EffectiveRawTerms() {
-			lower := strings.ToLower(strings.TrimSpace(term))
-			if lower != "" {
-				bySuggestion[lower] = s.TargetColumnKey
-			}
-			norm := normalizeHeader(term)
-			if norm != "" {
+			if norm := NormalizeTerm(term); norm != "" {
 				bySuggestion[norm] = s.TargetColumnKey
 			}
 		}
