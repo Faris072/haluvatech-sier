@@ -90,7 +90,7 @@ func Index(r *web.Request) *web.Response {
 		})
 	}
 
-	kavlings, err := query.OrderBy("id").Paginate(r, r.Page(15))
+	kavlings, err := query.OrderByDesc("id").Paginate(r, r.Page(15))
 	if err != nil {
 		return web.Fail(err)
 	}

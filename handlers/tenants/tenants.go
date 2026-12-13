@@ -88,7 +88,7 @@ func Index(r *web.Request) *web.Response {
 		})
 	}
 
-	tenants, err := query.OrderBy("id").Paginate(r, r.Page(15))
+	tenants, err := query.OrderByDesc("id").Paginate(r, r.Page(15))
 	if err != nil {
 		return web.Fail(err)
 	}
