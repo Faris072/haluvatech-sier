@@ -14,7 +14,7 @@
         "check:fix": "vp check --fix"
     },
     "dependencies": {
-        "@haluvatech/design-system": "git+https://github.com/haluvatech/design-system.git#027bfac2fd380c1be1d3b7d4e36a316355ace692",
+        "@haluvatech/design-system": "git+https://github.com/haluvatech/design-system.git#bb335d1068b9d120e3fcb66afd7ad5bfd38f5f0d",
         "@inertiajs/react": "^3.8.0",
         "@inertiajs/vite": "^3.8.0",
         "@radix-ui/react-avatar": "^1.3.4",
