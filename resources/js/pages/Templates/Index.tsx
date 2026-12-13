@@ -475,7 +475,7 @@ export default function Index({ templates }: TemplatesIndexProps) {
                                     clearLabel="Hapus pencarian"
                                 />
                                 <DataGridToolbarSeparator />
-                                <HaluvaButton variant="primary" size="lg" onClick={openCreateTemplate}>
+                                <HaluvaButton variant="primary" size="md" onClick={openCreateTemplate}>
                                     <Plus className="size-3.5" />
                                     Buat Versi Baru
                                 </HaluvaButton>
