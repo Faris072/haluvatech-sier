@@ -448,7 +448,7 @@ export default function Show({ batch, columns, rows, entityTypes, columnDetectio
                                         onCheckedChange={(checked) => setLearnToKamus(checked === true)}
                                     />
                                     <Label htmlFor="learn-to-kamus" className="cursor-pointer text-xs font-normal">
-                                        Simpan koreksi nama kolom ke Kamus agar upload berikutnya langsung dikenali
+                                        Usulkan koreksi nama kolom ke Kamus (berlaku setelah disetujui admin)
                                     </Label>
                                 </div>
                             )}

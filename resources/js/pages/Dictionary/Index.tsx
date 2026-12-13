@@ -64,13 +64,17 @@ const STATUS_SELECT_OPTIONS: SearchableSelectOption[] = STATUS_OPTIONS.map((opt)
     label: opt.label,
 }));
 
+const STATUS_FILTER_OPTIONS: SearchableSelectOption[] = [
+    { value: 'pending', label: 'Menunggu Persetujuan' },
+    ...STATUS_SELECT_OPTIONS,
+];
+
 function getStatusMeta(status: string) {
+    if (status === 'pending') {
+        return { value: status, label: 'Menunggu Persetujuan', variant: 'warning' as const };
+    }
     return (
-        STATUS_OPTIONS.find((s) => s.value === status) ?? {
-            value: status,
-            label: status === 'pending' ? 'Menunggu' : status,
-            variant: 'outline' as const,
-        }
+        STATUS_OPTIONS.find((s) => s.value === status) ?? { value: status, label: status, variant: 'outline' as const }
     );
 }
 
@@ -112,13 +116,7 @@ function formatColumnLabel(key: string): string {
     return key.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-export default function Index({
-    templates,
-    suggestions,
-    categories,
-    activeColumnKeys,
-    filters,
-}: DictionaryIndexProps) {
+export default function Index({ templates, suggestions, categories, activeColumnKeys, filters }: DictionaryIndexProps) {
     const activeKeySet = useMemo(() => {
         const set = new Set<string>(activeColumnKeys ?? []);
         for (const tpl of templates) {
@@ -219,8 +217,7 @@ export default function Index({
         return mergedCategories.filter((c) => {
             if (columnFilter !== 'all' && c.column_key !== columnFilter) return false;
             if (q) {
-                const matchesCat =
-                    c.column_key.toLowerCase().includes(q) || c.display_label.toLowerCase().includes(q);
+                const matchesCat = c.column_key.toLowerCase().includes(q) || c.display_label.toLowerCase().includes(q);
                 const hasMatchingSug = filteredSuggestions.some((s) => s.target_column_key === c.column_key);
                 return matchesCat || hasMatchingSug;
             }
@@ -274,8 +271,7 @@ export default function Index({
             raw_terms: [],
             canonical_target: '',
             target_column_key:
-                defaultColumnKey ??
-                (columnFilter !== 'all' ? columnFilter : (mergedCategories[0]?.column_key ?? '')),
+                defaultColumnKey ?? (columnFilter !== 'all' ? columnFilter : (mergedCategories[0]?.column_key ?? '')),
             scope: scopeFilter === 'value' ? 'value' : 'column',
             status: 'approved',
         });
@@ -419,7 +415,7 @@ export default function Index({
                             value={statusFilter}
                             onValueChange={(val) => applyFilters(columnFilter, val, scopeFilter)}
                             pinnedOptions={[{ value: 'all', label: 'Semua Status' }]}
-                            options={STATUS_SELECT_OPTIONS}
+                            options={STATUS_FILTER_OPTIONS}
                             placeholder="Semua Status"
                             searchPlaceholder="Cari status..."
                             className="w-48"
@@ -566,8 +562,14 @@ export default function Index({
                                                                 )}
                                                             </TableCell>
                                                             <TableCell className="whitespace-nowrap">
-                                                                <Badge variant={itemScope === 'value' ? 'secondary' : 'outline'}>
-                                                                    {itemScope === 'value' ? 'Nilai / Value' : 'Nama Kolom'}
+                                                                <Badge
+                                                                    variant={
+                                                                        itemScope === 'value' ? 'secondary' : 'outline'
+                                                                    }
+                                                                >
+                                                                    {itemScope === 'value'
+                                                                        ? 'Nilai / Value'
+                                                                        : 'Nama Kolom'}
                                                                 </Badge>
                                                             </TableCell>
                                                             <TableCell>

@@ -85,7 +85,7 @@ func TestDetectColumnsRecognizesTyposAbbreviationsAndAmbiguity(t *testing.T) {
 	}
 }
 
-func TestConfirmedColumnCorrectionsAreLearnedByTheKamus(t *testing.T) {
+func TestConfirmedColumnCorrectionsJoinTheKamusOnlyAfterAdminApproval(t *testing.T) {
 	client := tests.New(t)
 	instansi := client.Create(factories.Instansi)
 	divisi := client.Create(factories.Divisi.For("instansi", instansi))
@@ -146,22 +146,49 @@ func TestConfirmedColumnCorrectionsAreLearnedByTheKamus(t *testing.T) {
 		"source_term":       "alamay",
 		"target_column_key": "alamat",
 		"instansi_id":       instansi.ID,
-		"status":            models.SuggestionApproved,
-		"approved_by":       picDivisi.ID,
+		"status":            models.SuggestionPending,
+		"approved_by":       nil,
 	})
 	client.AssertDatabaseHas("suggestion_dictionary", db.Values{
 		"source_term":       "lokasi_pemb",
 		"target_column_key": "lokasi_pembangunan",
-		"status":            models.SuggestionApproved,
+		"status":            models.SuggestionPending,
 	})
 	client.AssertDatabaseMissing("suggestion_dictionary", db.Values{"source_term": "nama_tenant"})
 
 	cols, _ := model.Query[models.DataDictionaryColumn]().WhereEq("template_id", tpl.ID).Get(client.Context())
-	detections := actions.DetectColumns(client.Context(), models.EntityTenant, &instansi.ID,
-		[]string{"ALAMAY", "lokasi pemb"}, cols)
-	for _, header := range []string{"ALAMAY", "lokasi pemb"} {
+	nextUpload := []string{"ALAMAY", "lokasi pemb"}
+
+	detections := actions.DetectColumns(client.Context(), models.EntityTenant, &instansi.ID, nextUpload, cols)
+	for _, header := range nextUpload {
+		if d := detectionFor(t, detections, header); d.Method == actions.DetectDictionary || d.AutoApply {
+			t.Errorf("%s: expected a pending proposal to be ignored by the Kamus, got %s", header, d.Method)
+		}
+	}
+
+	admin := client.Create(factories.User, func(u *models.User) {
+		u.Role = models.RoleAdmin
+		u.InstansiID = &instansi.ID
+	})
+	proposals, err := model.Query[models.SuggestionDictionary]().
+		WhereEq("status", models.SuggestionPending).
+		Get(client.Context())
+	if err != nil || len(proposals) != 2 {
+		t.Fatalf("expected 2 pending proposals, got %d (%v)", len(proposals), err)
+	}
+	for _, p := range proposals {
+		client.ActingAs(&admin).
+			From("/dictionary").
+			PostJSON(fmt.Sprintf("/dictionary/suggestions/%d/approve", p.ID), map[string]any{
+				"status": models.SuggestionApproved,
+			}).
+			AssertRedirectBackWithoutErrors()
+	}
+
+	detections = actions.DetectColumns(client.Context(), models.EntityTenant, &instansi.ID, nextUpload, cols)
+	for _, header := range nextUpload {
 		if d := detectionFor(t, detections, header); d.Method != actions.DetectDictionary {
-			t.Errorf("%s: expected Kamus hit on the next upload, got %s", header, d.Method)
+			t.Errorf("%s: expected Kamus hit after admin approval, got %s", header, d.Method)
 		}
 	}
 
@@ -179,7 +206,36 @@ func TestConfirmedColumnCorrectionsAreLearnedByTheKamus(t *testing.T) {
 	}
 }
 
-func TestConfirmingMappingPromotesPendingKamusEntriesButNotDisabledOnes(t *testing.T) {
+func TestPicDivisiCannotApproveKamusProposals(t *testing.T) {
+	client := tests.New(t)
+	instansi := client.Create(factories.Instansi)
+	divisi := client.Create(factories.Divisi.For("instansi", instansi))
+	picDivisi := client.Create(factories.User, func(u *models.User) {
+		u.Role = models.RolePicDivisi
+		u.InstansiID = &instansi.ID
+		u.DivisiID = &divisi.ID
+	})
+
+	proposal := models.SuggestionDictionary{
+		EntityType: models.EntityTenant, SourceTerm: "alamay", TargetColumnKey: "alamat",
+		InstansiID: &instansi.ID, Status: models.SuggestionPending,
+	}
+	if err := model.Create(client.Context(), &proposal); err != nil {
+		t.Fatalf("create proposal: %v", err)
+	}
+
+	client.ActingAs(&picDivisi).
+		PostJSON(fmt.Sprintf("/dictionary/suggestions/%d/approve", proposal.ID), map[string]any{
+			"status": models.SuggestionApproved,
+		}).
+		AssertForbidden()
+
+	client.AssertDatabaseHas("suggestion_dictionary", db.Values{
+		"id": proposal.ID, "status": models.SuggestionPending,
+	})
+}
+
+func TestConfirmingMappingNeverDuplicatesOrChangesExistingKamusEntries(t *testing.T) {
 	client := tests.New(t)
 	instansi := client.Create(factories.Instansi)
 	divisi := client.Create(factories.Divisi.For("instansi", instansi))
@@ -219,22 +275,26 @@ func TestConfirmingMappingPromotesPendingKamusEntriesButNotDisabledOnes(t *testi
 		"kode_tenant": "kode_tenant", "nama_tenant": "nama_tenant", "luas_m2": "luas_m2",
 		"status_operasional": "status_operasional", "Nomor Pajak": "npwp", "Almt": "alamat",
 	}
-	client.ActingAs(&picDivisi).
-		From(fmt.Sprintf("/submissions/%d", batch.ID)).
-		PutJSON(fmt.Sprintf("/submissions/%d/mapping", batch.ID), map[string]any{
-			"column_mapping":   mapping,
-			"save_suggestions": true,
-		}).
-		AssertRedirectBackWithoutErrors()
+	for range 2 {
+		client.ActingAs(&picDivisi).
+			From(fmt.Sprintf("/submissions/%d", batch.ID)).
+			PutJSON(fmt.Sprintf("/submissions/%d/mapping", batch.ID), map[string]any{
+				"column_mapping":   mapping,
+				"save_suggestions": true,
+			}).
+			AssertRedirectBackWithoutErrors()
+	}
 
 	client.AssertDatabaseHas("suggestion_dictionary", db.Values{
-		"id": pending.ID, "status": models.SuggestionApproved, "approved_by": picDivisi.ID,
+		"id": pending.ID, "status": models.SuggestionPending, "approved_by": nil,
 	})
 	client.AssertDatabaseHas("suggestion_dictionary", db.Values{
 		"id": disabled.ID, "status": models.SuggestionDisabled,
 	})
-	count, _ := model.Query[models.SuggestionDictionary]().WhereEq("source_term", "almt").Count(client.Context())
-	if count != 1 {
-		t.Fatalf("expected the disabled entry to block re-learning, got %d entries", count)
+	for _, term := range []string{"nomor_pajak", "almt"} {
+		count, _ := model.Query[models.SuggestionDictionary]().WhereEq("source_term", term).Count(client.Context())
+		if count != 1 {
+			t.Fatalf("expected a single Kamus entry for %s, got %d", term, count)
+		}
 	}
 }

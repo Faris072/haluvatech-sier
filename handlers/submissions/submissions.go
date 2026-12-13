@@ -751,8 +751,9 @@ func UpdateMapping(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	proposed := 0
 	if form.SaveSuggestions {
-		if err := saveMappedSuggestions(r, models.CurrentUser(r), batch, cleaned, cols); err != nil {
+		if proposed, err = proposeKamusEntries(r, batch, cleaned, cols); err != nil {
 			return web.Fail(err)
 		}
 	}
@@ -769,7 +770,11 @@ func UpdateMapping(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", "Pemetaan kolom berhasil disimpan. Lanjut ke tahap konfirmasi nilai.")
+	toast := "Pemetaan kolom berhasil disimpan. Lanjut ke tahap konfirmasi nilai."
+	if proposed > 0 {
+		toast += fmt.Sprintf(" %d usulan Kamus menunggu persetujuan admin.", proposed)
+	}
+	inertia.Flash(r, "toast", toast)
 
 	return web.Back()
 }
@@ -1146,14 +1151,10 @@ func loadTemplateColumns(ctx context.Context, templateID int64) ([]models.DataDi
 		Get(ctx)
 }
 
-// saveMappedSuggestions teaches the Kamus every header the user confirmed under
-// a non-identical name, so the next upload maps it without fuzzy analysis.
-func saveMappedSuggestions(ctx context.Context, actor *models.User, batch models.ImportBatch, mapping map[string]string, cols []models.DataDictionaryColumn) error {
-	var approverID *int64
-	if actor != nil {
-		approverID = &actor.ID
-	}
-
+// proposeKamusEntries records each header the user confirmed under a
+// non-standard name as a pending Kamus entry. Only an admin approval makes it
+// part of the Kamus, so until then the next upload still analyses the header.
+func proposeKamusEntries(ctx context.Context, batch models.ImportBatch, mapping map[string]string, cols []models.DataDictionaryColumn) (int, error) {
 	standardNames := make(map[string]bool, len(cols)*2)
 	validCols := make(map[string]bool, len(cols))
 	for _, col := range cols {
@@ -1162,14 +1163,15 @@ func saveMappedSuggestions(ctx context.Context, actor *models.User, batch models
 		standardNames[actions.NormalizeTerm(col.DisplayLabel)] = true
 	}
 
-	return db.Transaction(ctx, func(ctx context.Context) error {
+	proposed := 0
+	err := db.Transaction(ctx, func(ctx context.Context) error {
 		for src, target := range mapping {
 			term := actions.NormalizeTerm(src)
 			if term == "" || !validCols[target] || standardNames[term] {
 				continue
 			}
 
-			existing, err := model.Query[models.SuggestionDictionary]().
+			exists, err := model.Query[models.SuggestionDictionary]().
 				WhereEq("entity_type", batch.EntityType).
 				WhereEq("source_term", term).
 				WhereEq("target_column_key", target).
@@ -1177,16 +1179,11 @@ func saveMappedSuggestions(ctx context.Context, actor *models.User, batch models
 				WhereGroup(func(b *model.Builder[models.SuggestionDictionary]) *model.Builder[models.SuggestionDictionary] {
 					return b.WhereEq("instansi_id", batch.InstansiID).OrWhereRaw("instansi_id IS NULL")
 				}).
-				OrderBy("id").
-				Get(ctx)
+				Exists(ctx)
 			if err != nil {
 				return err
 			}
-
-			if len(existing) > 0 {
-				if err := promoteToApproved(ctx, existing, approverID); err != nil {
-					return err
-				}
+			if exists {
 				continue
 			}
 
@@ -1199,27 +1196,13 @@ func saveMappedSuggestions(ctx context.Context, actor *models.User, batch models
 				TargetColumnKey: target,
 				InstansiID:      &instansiID,
 				Scope:           models.SuggestionScopeColumn,
-				Status:          models.SuggestionApproved,
-				ApprovedBy:      approverID,
+				Status:          models.SuggestionPending,
 			}); err != nil {
 				return err
 			}
+			proposed++
 		}
 		return nil
 	})
-}
-
-// promoteToApproved approves a pending or AI-suggested Kamus entry once a user
-// confirms it, but never revives one an admin has disabled.
-func promoteToApproved(ctx context.Context, entries []models.SuggestionDictionary, approverID *int64) error {
-	for i := range entries {
-		switch entries[i].Status {
-		case models.SuggestionApproved, models.SuggestionDisabled:
-			return nil
-		}
-	}
-	return model.Update(ctx, &entries[0], db.Values{
-		"status":      models.SuggestionApproved,
-		"approved_by": approverID,
-	})
+	return proposed, err
 }
