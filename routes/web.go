@@ -95,6 +95,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/dictionary/categories", dictionary.StoreCategory)
 		route.Delete("/dictionary/categories/{category}", dictionary.DestroyCategory)
 		route.Post("/dictionary/suggestions", dictionary.StoreSuggestion)
+		route.Post("/dictionary/suggestions/merge", dictionary.MergeSuggestions)
 		route.Put("/dictionary/suggestions/{suggestion}", dictionary.UpdateSuggestion)
 		route.Post("/dictionary/suggestions/{suggestion}/approve", dictionary.ApproveSuggestion)
 		route.Delete("/dictionary/suggestions/{suggestion}", dictionary.DestroySuggestion)

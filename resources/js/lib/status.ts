@@ -149,6 +149,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
     'suggestion.approved': 'Menyetujui aturan kamus data',
     'suggestion.rejected': 'Menolak aturan kamus data',
     'suggestion.disabled': 'Menonaktifkan aturan kamus data',
+    'suggestion.merged': 'Menggabungkan aturan kamus data',
     'suggestion.status_updated': 'Mengubah status aturan kamus data',
     'suggestion.deleted': 'Menghapus aturan kamus data',
     'recap.send_reminders': 'Mengirim pengingat pengajuan data',

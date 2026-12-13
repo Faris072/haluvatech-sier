@@ -24,7 +24,7 @@ import {
     useDataGridColumnVisibility,
 } from '@haluvatech/design-system/react';
 import { Head, router, useForm } from '@inertiajs/react';
-import { AlertTriangle, Ban, Check, Eye, HelpCircle, Pencil, Plus, Power, Trash2, X, XCircle } from 'lucide-react';
+import { AlertTriangle, Ban, Check, Eye, GitMerge, HelpCircle, Info, Pencil, Plus, Power, Trash2, X, XCircle } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 
 import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
@@ -96,9 +96,8 @@ function normalizeTermForComparison(term: string): string {
     return term
         .trim()
         .toLowerCase()
-        .replace(/[.,;:!?()[\]{}]+/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '');
 }
 
 function getEffectiveRawTerms(item: SuggestionDictionary): string[] {
@@ -276,10 +275,42 @@ export default function Index({
             if (hits.length > 0) suggestionConflicts.set(s.id, hits);
         }
 
+        // Similar-target grouping: multiple non-disabled/non-rejected rules pointing to the same standard target in the same context
+        const targetGroups = new Map<string, SuggestionDictionary[]>();
+        for (const s of suggestions) {
+            if (s.status === 'disabled' || s.status === 'rejected') continue;
+            const matchType = getMatchType(s);
+            const targetKey =
+                matchType === 'value'
+                    ? `${s.target_column_key.toLowerCase()}::${normalizeTermForComparison(s.source_term)}`
+                    : s.target_column_key.toLowerCase();
+            const groupKey = `${matchType}::${s.instansi_id ?? 'global'}::${s.entity_type || 'master'}::${targetKey}`;
+            if (!targetGroups.has(groupKey)) targetGroups.set(groupKey, []);
+            targetGroups.get(groupKey)!.push(s);
+        }
+
+        const similarGroups: SuggestionDictionary[][] = [];
+        const similarGroupById = new Map<number, SuggestionDictionary[]>();
+        for (const group of targetGroups.values()) {
+            if (group.length < 2) continue;
+            // Prioritize approved rule first as primary
+            const sorted = [...group].sort((a, b) => {
+                if (a.status === 'approved' && b.status !== 'approved') return -1;
+                if (b.status === 'approved' && a.status !== 'approved') return 1;
+                return a.id - b.id;
+            });
+            similarGroups.push(sorted);
+            for (const item of sorted) {
+                similarGroupById.set(item.id, sorted);
+            }
+        }
+
         return {
             totalConflictingRules: suggestionConflicts.size,
             conflictingTerms: Array.from(conflictingTerms),
             suggestionConflicts,
+            similarGroups,
+            similarGroupById,
         };
     }, [suggestions]);
 
@@ -298,6 +329,11 @@ export default function Index({
         candidate: SuggestionDictionary;
         conflicts: SuggestionDictionary[];
     } | null>(null);
+    const [mergeModal, setMergeModal] = useState<{
+        primary: SuggestionDictionary;
+        sources: SuggestionDictionary[];
+    } | null>(null);
+    const [mergeSubmitting, setMergeSubmitting] = useState(false);
     const [detailItem, setDetailItem] = useState<SuggestionDictionary | null>(null);
     const [ruleDialogOpen, setRuleDialogOpen] = useState(false);
     const [editingRule, setEditingRule] = useState<SuggestionDictionary | null>(null);
@@ -608,6 +644,32 @@ export default function Index({
         );
     };
 
+    const openMergeForGroup = (group: SuggestionDictionary[]) => {
+        if (group.length < 2) return;
+        const [primary, ...sources] = group;
+        setMergeModal({ primary, sources });
+    };
+
+    const confirmMergeRules = () => {
+        if (!mergeModal) return;
+        setMergeSubmitting(true);
+        router.post(
+            '/dictionary/suggestions/merge',
+            {
+                primary_id: mergeModal.primary.id,
+                source_ids: mergeModal.sources.map((s) => s.id),
+            },
+            {
+                preserveScroll: true,
+                onFinish: () => setMergeSubmitting(false),
+                onSuccess: () => {
+                    setMergeModal(null);
+                    setDetailItem(null);
+                },
+            },
+        );
+    };
+
     const deleteRule = (item: SuggestionDictionary) => {
         router.delete(`/dictionary/suggestions/${item.id}`, {
             preserveScroll: true,
@@ -645,6 +707,16 @@ export default function Index({
             });
         }
 
+        const similarGroup = conflictAnalysis.similarGroupById.get(item.id);
+        if (similarGroup && similarGroup.length >= 2) {
+            items.push({
+                key: 'merge',
+                label: 'Gabungkan aturan serupa',
+                icon: <GitMerge className="size-3.5 text-[var(--haluva-action)]" />,
+                onSelect: () => openMergeForGroup(similarGroup),
+            });
+        }
+
         items.push({
             key: 'edit',
             label: 'Edit aturan',
@@ -679,7 +751,7 @@ export default function Index({
 
             <HaluvaPageHeader
                 title="Kamus Data"
-                description="Kelola penyamaan istilah agar nama kolom dan nilai data dari berbagai divisi mengikuti standar yang sama."
+                description="Atur berbagai istilah yang memiliki arti sama agar data dari setiap divisi dapat diseragamkan secara otomatis."
                 actions={
                     <HaluvaButton variant="ghost" size="md" onClick={() => setHelpOpen(true)}>
                         <HelpCircle className="size-3.5" />
@@ -687,6 +759,29 @@ export default function Index({
                     </HaluvaButton>
                 }
             />
+
+            {conflictAnalysis.similarGroups.length > 0 && (
+                <Alert>
+                    <Info className="size-4 text-[var(--haluva-action)]" />
+                    <AlertDescription>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="leading-relaxed">
+                                <strong>Aturan Serupa Ditemukan:</strong> Terdapat{' '}
+                                {formatNumber(conflictAnalysis.similarGroups.length)} kelompok aturan dengan istilah
+                                standar yang sama pada cakupan yang sama. Gabungkan agar dikelola dalam satu aturan.
+                            </p>
+                            <HaluvaButton
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => openMergeForGroup(conflictAnalysis.similarGroups[0])}
+                            >
+                                <GitMerge className="size-3.5" />
+                                Gabungkan Aturan
+                            </HaluvaButton>
+                        </div>
+                    </AlertDescription>
+                </Alert>
+            )}
 
             {conflictAnalysis.totalConflictingRules > 0 && (
                 <Alert variant="destructive">
@@ -956,6 +1051,7 @@ export default function Index({
                             const matchType = getMatchType(item);
                             const statusMeta = getStatusMeta(item.status);
                             const conflictingHits = conflictAnalysis.suggestionConflicts.get(item.id) ?? [];
+                            const similarGroup = conflictAnalysis.similarGroupById.get(item.id);
                             const targetColLabel =
                                 columnLabelByKey.get(item.target_column_key) ??
                                 formatColumnLabel(item.target_column_key);
@@ -985,21 +1081,39 @@ export default function Index({
                                         <td>
                                             {matchType === 'value' ? (
                                                 <>
-                                                    <span className="haluva-data-grid__cell-primary">
-                                                        {item.source_term}
-                                                    </span>
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        <span className="haluva-data-grid__cell-primary">
+                                                            {item.source_term}
+                                                        </span>
+                                                        {similarGroup && (
+                                                            <HaluvaBadge variant="info" appearance="soft">
+                                                                Perlu Digabungkan
+                                                            </HaluvaBadge>
+                                                        )}
+                                                    </div>
                                                     <span className="haluva-data-grid__cell-secondary">
                                                         Kolom: {targetColLabel}
                                                     </span>
                                                 </>
                                             ) : (
                                                 <>
-                                                    <span className="haluva-data-grid__cell-primary">
-                                                        {targetColLabel}
-                                                    </span>
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        <span className="haluva-data-grid__cell-primary">
+                                                            {targetColLabel}
+                                                        </span>
+                                                        {similarGroup && (
+                                                            <HaluvaBadge variant="info" appearance="soft">
+                                                                Perlu Digabungkan
+                                                            </HaluvaBadge>
+                                                        )}
+                                                    </div>
                                                     {isTargetObsolete && (
-                                                        <span className="haluva-data-grid__cell-secondary text-amber-700">
-                                                            Kolom tidak ada di templat aktif
+                                                        <span
+                                                            className="haluva-data-grid__cell-secondary"
+                                                            title="Kolom ini tidak digunakan pada templat aktif. Aturan akan digunakan kembali apabila kolom tersedia."
+                                                        >
+                                                            Kolom ini tidak digunakan pada templat aktif. Aturan akan
+                                                            digunakan kembali apabila kolom tersedia.
                                                         </span>
                                                     )}
                                                 </>
@@ -1369,6 +1483,88 @@ export default function Index({
                             }
                         >
                             Gantikan Aturan Lama &amp; Setujui
+                        </HaluvaButton>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            {/* Merge Similar Rules Dialog */}
+            <Dialog open={Boolean(mergeModal)} onOpenChange={(open) => !open && setMergeModal(null)}>
+                <DialogContent className="sm:max-w-lg">
+                    <DialogHeader>
+                        <DialogTitle>Gabungkan Aturan Serupa</DialogTitle>
+                        <DialogDescription>
+                            Satukan beberapa aturan dengan istilah standar yang sama agar lebih mudah dikelola.
+                        </DialogDescription>
+                    </DialogHeader>
+                    {mergeModal && (() => {
+                        const matchType = getMatchType(mergeModal.primary);
+                        const targetLabel =
+                            matchType === 'value'
+                                ? `${mergeModal.primary.source_term} (kolom ${columnLabelByKey.get(mergeModal.primary.target_column_key) ?? formatColumnLabel(mergeModal.primary.target_column_key)})`
+                                : (columnLabelByKey.get(mergeModal.primary.target_column_key) ??
+                                  formatColumnLabel(mergeModal.primary.target_column_key));
+                        const primaryTerms = getEffectiveRawTerms(mergeModal.primary);
+                        const addedTerms = mergeModal.sources.flatMap((s) => getEffectiveRawTerms(s));
+                        const finalTerms = parseRawTermsInput('', [...primaryTerms, ...addedTerms]);
+
+                        return (
+                            <div className="space-y-3 text-xs">
+                                <div className="rounded-lg border border-[var(--haluva-border)] p-3">
+                                    <p className="font-semibold text-[var(--haluva-text-color)]">Aturan saat ini</p>
+                                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                                        {primaryTerms.map((t) => (
+                                            <HaluvaBadge key={t} variant="neutral" appearance="outline">
+                                                {t}
+                                            </HaluvaBadge>
+                                        ))}
+                                        <span className="mx-1 text-[var(--haluva-muted-text)]">→</span>
+                                        <strong className="text-[var(--haluva-text-color)]">{targetLabel}</strong>
+                                    </div>
+                                </div>
+
+                                <div className="rounded-lg border border-[var(--haluva-border)] p-3">
+                                    <p className="font-semibold text-[var(--haluva-text-color)]">
+                                        Istilah sumber yang akan ditambahkan ({mergeModal.sources.length} aturan)
+                                    </p>
+                                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                                        {addedTerms.map((t, idx) => (
+                                            <HaluvaBadge key={`${t}-${idx}`} variant="info" appearance="soft">
+                                                {t}
+                                            </HaluvaBadge>
+                                        ))}
+                                        <span className="mx-1 text-[var(--haluva-muted-text)]">→</span>
+                                        <strong className="text-[var(--haluva-text-color)]">{targetLabel}</strong>
+                                    </div>
+                                </div>
+
+                                <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3">
+                                    <p className="font-semibold text-emerald-900">Hasil akhir setelah penggabungan</p>
+                                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                                        {finalTerms.map((t) => (
+                                            <HaluvaBadge key={t} variant="success" appearance="soft">
+                                                {t}
+                                            </HaluvaBadge>
+                                        ))}
+                                        <span className="mx-1 text-emerald-800">→</span>
+                                        <strong className="text-emerald-950">{targetLabel}</strong>
+                                    </div>
+                                </div>
+
+                                <p className="leading-relaxed text-[var(--haluva-muted-text)]">
+                                    Konsekuensi: Seluruh istilah sumber akan disatukan tanpa duplikasi pada satu aturan
+                                    aktif. Aturan lama akan dinonaktifkan, tetap tersimpan di tab Riwayat, dan tercatat
+                                    pada Log Aktivitas.
+                                </p>
+                            </div>
+                        );
+                    })()}
+                    <DialogFooter>
+                        <HaluvaButton variant="secondary" onClick={() => setMergeModal(null)} disabled={mergeSubmitting}>
+                            Batal
+                        </HaluvaButton>
+                        <HaluvaButton variant="primary" onClick={confirmMergeRules} disabled={mergeSubmitting}>
+                            {mergeSubmitting ? 'Menggabungkan...' : 'Gabungkan Aturan'}
                         </HaluvaButton>
                     </DialogFooter>
                 </DialogContent>

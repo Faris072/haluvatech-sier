@@ -1158,19 +1158,35 @@ func proposeKamusEntries(ctx context.Context, batch models.ImportBatch, mapping 
 				continue
 			}
 
-			exists, err := model.Query[models.SuggestionDictionary]().
+			existingRules, err := model.Query[models.SuggestionDictionary]().
 				WhereEq("entity_type", batch.EntityType).
-				WhereEq("source_term", term).
 				WhereEq("target_column_key", target).
 				WhereEq("scope", models.SuggestionScopeColumn).
+				WhereIn("status", []any{models.SuggestionApproved, models.SuggestionPending, models.SuggestionAISuggested, models.SuggestionAmbiguous}).
 				WhereGroup(func(b *model.Builder[models.SuggestionDictionary]) *model.Builder[models.SuggestionDictionary] {
 					return b.WhereEq("instansi_id", batch.InstansiID).OrWhereRaw("instansi_id IS NULL")
 				}).
-				Exists(ctx)
+				Get(ctx)
 			if err != nil {
 				return err
 			}
-			if exists {
+			alreadyCovered := false
+			for _, ex := range existingRules {
+				if actions.NormalizeTerm(ex.SourceTerm) == term {
+					alreadyCovered = true
+					break
+				}
+				for _, rt := range ex.EffectiveRawTerms() {
+					if actions.NormalizeTerm(rt) == term {
+						alreadyCovered = true
+						break
+					}
+				}
+				if alreadyCovered {
+					break
+				}
+			}
+			if alreadyCovered {
 				continue
 			}
 
