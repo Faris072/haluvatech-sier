@@ -1,3 +1,16 @@
+import {
+    Badge as HaluvaBadge,
+    Button as HaluvaButton,
+    Card as HaluvaCard,
+    DataGrid as HaluvaDataGrid,
+    DataGridEmptyRow,
+    DataGridPagination,
+    DataGridSearch,
+    DataGridTabs,
+    DataGridToolbar,
+    DataGridToolbarSeparator,
+    Text as HaluvaText,
+} from '@haluvatech/design-system/react';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import {
     Camera,
@@ -15,6 +28,7 @@ import {
 } from 'lucide-react';
 import { type DragEvent, type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 
+import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import { Pagination } from '@/components/Pagination';
 import SubmissionFlowTabs from '@/components/SubmissionFlowTabs';
 import { Badge } from '@/components/ui/badge';
@@ -91,8 +105,12 @@ function buildSamplePayload(template?: DataDictionaryTemplate): string {
 
 export default function Index({ batches, templates, entityTypes, view }: SubmissionsIndexProps) {
     const { props } = usePage<SharedProps>();
+    const user = props.auth?.user;
+    const isAdminOrTI = user?.role === 'admin' || user?.role === 'ti';
     const canSubmit = Boolean(props.auth?.can?.submitData);
     const isStatusView = view === 'status';
+    const [adminStatusTab, setAdminStatusTab] = useState<string>('all');
+    const [adminSearch, setAdminSearch] = useState<string>('');
     const activeTemplates = useMemo(() => {
         const active = templates.filter((t) => t.is_active);
         return active.length > 0 ? active : templates;
@@ -341,7 +359,614 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
         );
     };
 
-    const pageTitle = isStatusView ? 'Status Pengajuan Laporan' : 'Upload Laporan Baru';
+    const adminFilteredBatches = useMemo(() => {
+        const q = adminSearch.trim().toLowerCase();
+        return batches.data.filter((b) => {
+            if (adminStatusTab !== 'all' && b.status !== adminStatusTab) return false;
+            if (!q) return true;
+            const hay =
+                `${b.file_name ?? ''} ${b.divisi?.code ?? ''} ${b.divisi?.name ?? ''} ${b.template?.name ?? ''} ${formatPeriodMonth(b.period_month)}`.toLowerCase();
+            return hay.includes(q);
+        });
+    }, [batches.data, adminStatusTab, adminSearch]);
+
+    const adminStatusCounts = useMemo(() => {
+        const counts = { all: batches.data.length, draft: 0, submitted: 0, partially_published: 0, published: 0 };
+        for (const b of batches.data) {
+            if (b.status === 'draft') counts.draft++;
+            else if (b.status === 'submitted') counts.submitted++;
+            else if (b.status === 'partially_published') counts.partially_published++;
+            else if (b.status === 'published') counts.published++;
+        }
+        return counts;
+    }, [batches.data]);
+
+    const mapBatchBadgeVariant = (status: string): 'neutral' | 'info' | 'success' | 'danger' => {
+        if (status === 'published') return 'success';
+        if (status === 'submitted' || status === 'partially_published') return 'info';
+        if (status === 'rejected') return 'danger';
+        return 'neutral';
+    };
+
+    const pageTitle = isStatusView
+        ? 'Status Pengajuan'
+        : isAdminOrTI
+          ? 'Unggah & Input Laporan'
+          : 'Upload Laporan Baru';
+
+    const standardFormDialog = (
+        <Dialog open={formOpen} onOpenChange={setFormOpen}>
+            <DialogContent className="sm:max-w-5xl max-h-[90vh] overflow-y-auto">
+                <DialogHeader>
+                    <DialogTitle>Input Formulir Standar (Multi-Baris)</DialogTitle>
+                    <DialogDescription>
+                        Isi beberapa baris data sekaligus sesuai kolom Templat Dokumen sebelum disimpan ke draf.
+                    </DialogDescription>
+                </DialogHeader>
+                <form onSubmit={submitStandardForm} className="space-y-4">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                        <div className="space-y-1.5">
+                            <Label>Templat Dokumen</Label>
+                            <SearchableSelect
+                                value={formTemplate ? String(formTemplate.id) : ''}
+                                onValueChange={(v) => {
+                                    setFormTemplateId(v);
+                                    setFormRows([{}]);
+                                }}
+                                options={templateOptions}
+                                placeholder="Pilih templat dokumen..."
+                            />
+                        </div>
+                        <div className="space-y-1.5">
+                            <Label htmlFor="admin-form-period">Periode Bulan</Label>
+                            <Input
+                                id="admin-form-period"
+                                type="month"
+                                value={formPeriod}
+                                onChange={(e) => setFormPeriod(e.target.value)}
+                                required
+                            />
+                        </div>
+                    </div>
+
+                    <div className="flex items-center justify-between">
+                        <p className="text-xs text-muted-foreground">Total baris: {formRows.length}</p>
+                        <HaluvaButton type="button" variant="secondary" size="sm" onClick={addRow}>
+                            <Plus className="size-3.5" />
+                            Tambah Baris
+                        </HaluvaButton>
+                    </div>
+
+                    <div className="max-h-[45vh] overflow-auto rounded-lg border">
+                        <Table>
+                            <TableHeader>
+                                <TableRow>
+                                    <TableHead className="w-10">#</TableHead>
+                                    {formColumns.map((col) => (
+                                        <TableHead key={col.id} className="min-w-36 whitespace-nowrap">
+                                            {col.display_label}
+                                            {col.is_required && <span className="ml-0.5 text-destructive">*</span>}
+                                        </TableHead>
+                                    ))}
+                                    <TableHead className="w-20 text-right">Aksi</TableHead>
+                                </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                                {formRows.map((row, rowIdx) => (
+                                    <TableRow key={rowIdx}>
+                                        <TableCell className="font-mono text-xs text-muted-foreground">
+                                            {rowIdx + 1}
+                                        </TableCell>
+                                        {formColumns.map((col) => (
+                                            <TableCell key={col.id} className="p-1.5">
+                                                <Input
+                                                    value={row[col.column_key] ?? ''}
+                                                    onChange={(e) => updateCell(rowIdx, col.column_key, e.target.value)}
+                                                    placeholder={col.display_label}
+                                                    required={col.is_required}
+                                                />
+                                            </TableCell>
+                                        ))}
+                                        <TableCell className="text-right whitespace-nowrap">
+                                            <div className="flex justify-end gap-1">
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    onClick={() => duplicateRow(rowIdx)}
+                                                    title="Duplikat baris"
+                                                >
+                                                    <Copy className="size-3.5" />
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    disabled={formRows.length <= 1}
+                                                    onClick={() => removeRow(rowIdx)}
+                                                    title="Hapus baris"
+                                                >
+                                                    <Trash2 className="size-3.5 text-destructive" />
+                                                </Button>
+                                            </div>
+                                        </TableCell>
+                                    </TableRow>
+                                ))}
+                            </TableBody>
+                        </Table>
+                    </div>
+
+                    <DialogFooter>
+                        <HaluvaButton variant="secondary" onClick={() => setFormOpen(false)}>
+                            Batal
+                        </HaluvaButton>
+                        <HaluvaButton type="submit" variant="primary" disabled={formSubmitting || !formTemplate}>
+                            {formSubmitting ? 'Menyimpan...' : 'Simpan ke Draf'}
+                        </HaluvaButton>
+                    </DialogFooter>
+                </form>
+            </DialogContent>
+        </Dialog>
+    );
+
+    if (isAdminOrTI) {
+        return (
+            <AppLayout title="Pengajuan Data">
+                <Head title={pageTitle} />
+
+                <HaluvaPageHeader
+                    title="Pengajuan Data"
+                    description={
+                        isStatusView
+                            ? 'Pantau status pengajuan, hasil validasi awal, dan progres penerbitan laporan setiap divisi.'
+                            : 'Unggah berkas laporan, dokumen pindai, atau input data standar sesuai templat aktif.'
+                    }
+                />
+
+                <SubmissionFlowTabs active={isStatusView ? 'status' : 'upload'} />
+
+                {isStatusView ? (
+                    <HaluvaDataGrid
+                        label="Daftar Status Pengajuan Data"
+                        toolbar={
+                            <DataGridToolbar
+                                left={
+                                    <DataGridTabs
+                                        ariaLabel="Filter status pengajuan"
+                                        value={adminStatusTab}
+                                        onChange={setAdminStatusTab}
+                                        tabs={[
+                                            { value: 'all', label: 'Semua', count: adminStatusCounts.all },
+                                            { value: 'draft', label: 'Draf', count: adminStatusCounts.draft },
+                                            {
+                                                value: 'submitted',
+                                                label: 'Menunggu Pemeriksaan',
+                                                count: adminStatusCounts.submitted,
+                                            },
+                                            {
+                                                value: 'partially_published',
+                                                label: 'Dalam Pemeriksaan',
+                                                count: adminStatusCounts.partially_published,
+                                            },
+                                            { value: 'published', label: 'Terbit', count: adminStatusCounts.published },
+                                        ]}
+                                    />
+                                }
+                                right={
+                                    <>
+                                        <DataGridSearch
+                                            value={adminSearch}
+                                            onChange={setAdminSearch}
+                                            placeholder="Cari berkas, divisi, atau templat..."
+                                            tooltip="Cari pengajuan"
+                                            clearLabel="Hapus pencarian"
+                                        />
+                                        {canSubmit && (
+                                            <>
+                                                <DataGridToolbarSeparator />
+                                                <HaluvaButton
+                                                    variant="primary"
+                                                    size="md"
+                                                    onClick={() => router.visit('/submissions')}
+                                                >
+                                                    <Upload className="size-3.5" />
+                                                    Unggah Laporan
+                                                </HaluvaButton>
+                                            </>
+                                        )}
+                                    </>
+                                }
+                            />
+                        }
+                        footer={
+                            <DataGridPagination
+                                page={batches.current_page}
+                                pageSize={batches.per_page || 15}
+                                totalItems={batches.total}
+                                onPageChange={(nextPage) =>
+                                    router.get(
+                                        '/submissions/status',
+                                        { page: nextPage > 1 ? nextPage : undefined },
+                                        { preserveState: true, replace: true },
+                                    )
+                                }
+                                labels={{
+                                    summary: ({ from, to, total }) =>
+                                        total === 0
+                                            ? '0 pengajuan'
+                                            : `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} pengajuan`,
+                                    previous: 'Halaman sebelumnya',
+                                    next: 'Halaman berikutnya',
+                                    navigation: 'Navigasi halaman pengajuan',
+                                }}
+                            />
+                        }
+                    >
+                        <thead>
+                            <tr>
+                                <th scope="col" className="w-36">
+                                    Periode
+                                </th>
+                                <th scope="col">Divisi &amp; Sumber</th>
+                                <th scope="col">Templat</th>
+                                <th scope="col">Ringkasan Baris</th>
+                                <th scope="col" className="w-40">
+                                    Status
+                                </th>
+                                <th scope="col" className="haluva-data-grid__actions w-28">
+                                    Aksi
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {adminFilteredBatches.length === 0 ? (
+                                <DataGridEmptyRow
+                                    colSpan={6}
+                                    title={
+                                        batches.data.length === 0
+                                            ? 'Belum ada pengajuan data'
+                                            : 'Pengajuan tidak ditemukan'
+                                    }
+                                    description={
+                                        batches.data.length === 0
+                                            ? 'Pengajuan laporan dari divisi akan tampil di sini.'
+                                            : 'Coba ubah tab status atau gunakan kata kunci lain.'
+                                    }
+                                    action={
+                                        adminSearch || adminStatusTab !== 'all' ? (
+                                            <HaluvaButton
+                                                variant="secondary"
+                                                size="sm"
+                                                onClick={() => {
+                                                    setAdminSearch('');
+                                                    setAdminStatusTab('all');
+                                                }}
+                                            >
+                                                Hapus filter
+                                            </HaluvaButton>
+                                        ) : undefined
+                                    }
+                                />
+                            ) : (
+                                adminFilteredBatches.map((batch) => {
+                                    const meta = getBatchStatusMeta(batch.status);
+                                    return (
+                                        <tr key={batch.id}>
+                                            <td className="whitespace-nowrap text-xs text-[var(--haluva-muted-text)]">
+                                                {formatPeriodMonth(batch.period_month)}
+                                            </td>
+                                            <td>
+                                                <div className="flex items-center gap-1.5 font-medium text-[var(--haluva-text-color)]">
+                                                    <FileSpreadsheet className="size-3.5 shrink-0 text-[var(--haluva-muted-text)]" />
+                                                    <span className="truncate">
+                                                        {batch.file_name ||
+                                                            SOURCE_TYPE_LABELS[batch.source_type] ||
+                                                            'Input Formulir'}
+                                                    </span>
+                                                </div>
+                                                <span className="haluva-data-grid__cell-secondary">
+                                                    {batch.divisi ? `${batch.divisi.code} — ${batch.divisi.name}` : '—'}{' '}
+                                                    · {SOURCE_TYPE_LABELS[batch.source_type] ?? batch.source_type}
+                                                </span>
+                                            </td>
+                                            <td className="whitespace-nowrap">
+                                                <HaluvaBadge variant="neutral">
+                                                    {batch.template?.name ??
+                                                        formatEntityTypeLabel(batch.entity_type, entityTypes)}
+                                                </HaluvaBadge>
+                                            </td>
+                                            <td className="whitespace-nowrap text-xs tabular-nums">
+                                                <span className="font-medium text-[var(--haluva-text-color)]">
+                                                    {formatNumber(batch.total_rows)} total
+                                                </span>
+                                                <span className="text-[var(--haluva-muted-text)]"> · </span>
+                                                <span className="text-emerald-700">
+                                                    {formatNumber(batch.valid_rows)} lolos
+                                                </span>
+                                                {batch.flagged_rows > 0 && (
+                                                    <>
+                                                        <span className="text-[var(--haluva-muted-text)]"> · </span>
+                                                        <span className="text-red-600">
+                                                            {formatNumber(batch.flagged_rows)} perlu diperbaiki
+                                                        </span>
+                                                    </>
+                                                )}
+                                                <span className="text-[var(--haluva-muted-text)]"> · </span>
+                                                <span className="text-emerald-800">
+                                                    {formatNumber(batch.published_rows)} terbit
+                                                </span>
+                                            </td>
+                                            <td className="whitespace-nowrap">
+                                                <HaluvaBadge variant={mapBatchBadgeVariant(batch.status)}>
+                                                    {meta.label}
+                                                </HaluvaBadge>
+                                            </td>
+                                            <td className="haluva-data-grid__actions">
+                                                <Link href={`/submissions/${batch.id}`} className="no-underline">
+                                                    <HaluvaButton variant="ghost" size="sm">
+                                                        <Eye className="size-3.5" />
+                                                        Detail
+                                                    </HaluvaButton>
+                                                </Link>
+                                            </td>
+                                        </tr>
+                                    );
+                                })
+                            )}
+                        </tbody>
+                    </HaluvaDataGrid>
+                ) : (
+                    <HaluvaCard
+                        header={
+                            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                                <div className="space-y-0.5">
+                                    <HaluvaText as="h3" variant="label" className="font-semibold">
+                                        Sumber Data Laporan
+                                    </HaluvaText>
+                                    <HaluvaText as="p" variant="caption" muted>
+                                        Pilih metode pengajuan: unggah berkas Excel/CSV, dokumen pindai (OCR), atau
+                                        input formulir standar.
+                                    </HaluvaText>
+                                </div>
+                                <HaluvaButton
+                                    variant="secondary"
+                                    size="md"
+                                    onClick={openStandardForm}
+                                    disabled={!defaultTemplate}
+                                >
+                                    <FileText className="size-3.5" />
+                                    Input Formulir Standar
+                                </HaluvaButton>
+                            </div>
+                        }
+                    >
+                        <div className="space-y-5">
+                            <DataGridTabs
+                                ariaLabel="Pilih metode unggah laporan"
+                                value={sourceTab === 'integration' ? 'softfile' : sourceTab}
+                                onChange={(val) => setSourceTab(val as SourceTab)}
+                                tabs={[
+                                    { value: 'softfile', label: 'Berkas Excel / CSV' },
+                                    { value: 'hardfile', label: 'Dokumen Pindai (OCR)' },
+                                ]}
+                            />
+
+                            {sourceTab === 'softfile' && (
+                                <form onSubmit={submitImport} className="space-y-4">
+                                    <div className="grid gap-4 sm:grid-cols-2">
+                                        <div className="space-y-1.5">
+                                            <Label>Templat Dokumen</Label>
+                                            <SearchableSelect
+                                                value={selectedTemplate ? String(selectedTemplate.id) : ''}
+                                                onValueChange={handleUploadTemplateChange}
+                                                options={templateOptions}
+                                                placeholder="Pilih templat dokumen..."
+                                            />
+                                            {importForm.errors.entity_type && (
+                                                <p className="text-xs text-destructive">
+                                                    {importForm.errors.entity_type}
+                                                </p>
+                                            )}
+                                        </div>
+
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="admin-import-period">Periode Bulan</Label>
+                                            <Input
+                                                id="admin-import-period"
+                                                type="month"
+                                                value={importForm.data.period_month}
+                                                onChange={(e) => importForm.setData('period_month', e.target.value)}
+                                                required
+                                            />
+                                            {importForm.errors.period_month && (
+                                                <p className="text-xs text-destructive">
+                                                    {importForm.errors.period_month}
+                                                </p>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {selectedTemplate && (
+                                        <div className="flex flex-col gap-3 rounded-lg border border-[var(--haluva-border)] bg-[var(--haluva-shell-surface)] p-3.5 sm:flex-row sm:items-center sm:justify-between">
+                                            <div className="flex items-start gap-2.5 text-xs">
+                                                <Info className="mt-0.5 size-4 shrink-0 text-[var(--haluva-action)]" />
+                                                <div className="space-y-0.5">
+                                                    <p className="font-medium text-[var(--haluva-text-color)]">
+                                                        Templat aktif: {selectedTemplate.name} (v
+                                                        {selectedTemplate.version})
+                                                    </p>
+                                                    <p className="text-[var(--haluva-muted-text)]">
+                                                        {selectedTemplate.description ||
+                                                            `Struktur standar berisi ${selectedTemplate.columns?.length ?? 0} kolom.`}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                            <div className="flex shrink-0 flex-wrap items-center gap-2">
+                                                <a
+                                                    href={`/submissions/templates/${selectedTemplate.id}/download?format=xlsx`}
+                                                    className="no-underline"
+                                                >
+                                                    <HaluvaButton type="button" variant="secondary" size="sm">
+                                                        <Download className="size-3.5" />
+                                                        Unduh .XLSX
+                                                    </HaluvaButton>
+                                                </a>
+                                                <a
+                                                    href={`/submissions/templates/${selectedTemplate.id}/download?format=csv`}
+                                                    className="no-underline"
+                                                >
+                                                    <HaluvaButton type="button" variant="secondary" size="sm">
+                                                        <Download className="size-3.5" />
+                                                        Unduh .CSV
+                                                    </HaluvaButton>
+                                                </a>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    <div
+                                        onDragOver={(e) => {
+                                            e.preventDefault();
+                                            setDragActive(true);
+                                        }}
+                                        onDragLeave={() => setDragActive(false)}
+                                        onDrop={handleDrop}
+                                        onClick={() => fileInputRef.current?.click()}
+                                        className={cn(
+                                            'flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-6 py-9 text-center transition-colors',
+                                            dragActive
+                                                ? 'border-[var(--haluva-action)] bg-[var(--haluva-action)]/5'
+                                                : 'border-[var(--haluva-border)] hover:border-[var(--haluva-action)]/60 hover:bg-[var(--haluva-hover-surface)]',
+                                        )}
+                                    >
+                                        <input
+                                            ref={fileInputRef}
+                                            type="file"
+                                            accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                            className="hidden"
+                                            onChange={(e) => importForm.setData('file', e.target.files?.[0] ?? null)}
+                                        />
+                                        <div className="flex size-10 items-center justify-center rounded-full bg-[var(--haluva-shell-surface)] text-[var(--haluva-action)]">
+                                            <Upload className="size-4" />
+                                        </div>
+                                        <p className="text-sm font-medium text-[var(--haluva-text-color)]">
+                                            {importForm.data.file
+                                                ? importForm.data.file.name
+                                                : 'Seret dan lepas berkas CSV atau XLSX di sini, atau klik untuk memilih'}
+                                        </p>
+                                        <p className="text-xs text-[var(--haluva-muted-text)]">
+                                            Mendukung format .csv (koma / titik koma) dan .xlsx
+                                        </p>
+                                    </div>
+                                    {importForm.errors.file && (
+                                        <p className="text-xs text-destructive">{importForm.errors.file}</p>
+                                    )}
+
+                                    <div className="flex justify-end">
+                                        <HaluvaButton
+                                            type="submit"
+                                            variant="primary"
+                                            size="md"
+                                            disabled={
+                                                !importForm.data.file || !selectedTemplate || importForm.processing
+                                            }
+                                        >
+                                            <Upload className="size-3.5" />
+                                            {importForm.processing ? 'Mengunggah...' : 'Unggah & Lanjutkan'}
+                                        </HaluvaButton>
+                                    </div>
+                                </form>
+                            )}
+
+                            {sourceTab === 'hardfile' && (
+                                <form onSubmit={submitHardfile} className="space-y-4">
+                                    <div className="grid gap-4 sm:grid-cols-2">
+                                        <div className="space-y-1.5">
+                                            <Label>Templat Dokumen</Label>
+                                            <SearchableSelect
+                                                value={hardfileForm.data.template_id}
+                                                onValueChange={handleHardfileTemplateChange}
+                                                options={templateOptions}
+                                                placeholder="Pilih templat dokumen..."
+                                            />
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="admin-hf-period">Periode Bulan</Label>
+                                            <Input
+                                                id="admin-hf-period"
+                                                type="month"
+                                                value={hardfileForm.data.period_month}
+                                                onChange={(e) => hardfileForm.setData('period_month', e.target.value)}
+                                                required
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div
+                                        onDragOver={(e) => {
+                                            e.preventDefault();
+                                            setDragActive(true);
+                                        }}
+                                        onDragLeave={() => setDragActive(false)}
+                                        onDrop={(e) => {
+                                            e.preventDefault();
+                                            setDragActive(false);
+                                            const dropped = e.dataTransfer.files?.[0];
+                                            if (dropped) hardfileForm.setData('file', dropped);
+                                        }}
+                                        onClick={() => hardfileInputRef.current?.click()}
+                                        className={cn(
+                                            'flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-6 py-9 text-center transition-colors',
+                                            dragActive
+                                                ? 'border-[var(--haluva-action)] bg-[var(--haluva-action)]/5'
+                                                : 'border-[var(--haluva-border)] hover:border-[var(--haluva-action)]/60 hover:bg-[var(--haluva-hover-surface)]',
+                                        )}
+                                    >
+                                        <input
+                                            id="admin-hf-file"
+                                            ref={hardfileInputRef}
+                                            type="file"
+                                            accept=".pdf,.jpg,.jpeg,.png"
+                                            className="hidden"
+                                            onChange={(e) => hardfileForm.setData('file', e.target.files?.[0] ?? null)}
+                                        />
+                                        <div className="flex size-10 items-center justify-center rounded-full bg-[var(--haluva-shell-surface)] text-[var(--haluva-action)]">
+                                            <ScanText className="size-4" />
+                                        </div>
+                                        <p className="text-sm font-medium text-[var(--haluva-text-color)]">
+                                            {hardfileForm.data.file
+                                                ? hardfileForm.data.file.name
+                                                : 'Seret dan lepas berkas pindai di sini, atau klik untuk memilih'}
+                                        </p>
+                                        <p className="text-xs text-[var(--haluva-muted-text)]">
+                                            Mendukung format .pdf, .jpg, dan .png untuk ekstraksi otomatis (OCR)
+                                        </p>
+                                    </div>
+                                    {hardfileForm.errors.file && (
+                                        <p className="text-xs text-destructive">{hardfileForm.errors.file}</p>
+                                    )}
+
+                                    <div className="flex justify-end">
+                                        <HaluvaButton
+                                            type="submit"
+                                            variant="primary"
+                                            size="md"
+                                            disabled={!hardfileForm.data.file || hardfileForm.processing}
+                                        >
+                                            <ScanText className="size-3.5" />
+                                            {hardfileForm.processing ? 'Memproses...' : 'Unggah & Ekstrak OCR'}
+                                        </HaluvaButton>
+                                    </div>
+                                </form>
+                            )}
+                        </div>
+                    </HaluvaCard>
+                )}
+
+                {standardFormDialog}
+            </AppLayout>
+        );
+    }
 
     return (
         <AppLayout title={pageTitle}>

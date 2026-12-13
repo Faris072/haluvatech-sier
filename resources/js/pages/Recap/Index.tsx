@@ -2,6 +2,7 @@ import {
     Badge as HaluvaBadge,
     Button as HaluvaButton,
     Card as HaluvaCard,
+    Checkbox as HaluvaCheckbox,
     DataGrid as HaluvaDataGrid,
     DataGridActiveFilters,
     DataGridColumnVisibility,
@@ -30,12 +31,27 @@ import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
-import { formatNumber, formatPeriodMonth } from '@/lib/format';
-import { ENTITY_TYPE_LABELS, type EntityType, type Instansi, type RecapSummary, type SharedProps } from '@/types';
+import { formatDateTime, formatNumber, formatPeriodMonth } from '@/lib/format';
+import {
+    ENTITY_TYPE_LABELS,
+    type EntityType,
+    type Instansi,
+    type PeriodReminder,
+    type RecapSummary,
+    type SharedProps,
+} from '@/types';
 
 interface RecapIndexProps {
     summary: RecapSummary;
@@ -44,6 +60,7 @@ interface RecapIndexProps {
         period_month?: string;
         instansi_id?: string;
     };
+    reminder_history?: PeriodReminder[];
 }
 
 const CARD_META: { key: EntityType; icon: typeof Building }[] = [
@@ -85,17 +102,60 @@ function getRecapStatus(div: RecapSummary['divisions'][number]) {
     return { key: 'in_progress', label: 'Dalam Proses', variant: 'info' as const };
 }
 
-export default function Index({ summary, instansis, filters }: RecapIndexProps) {
+export default function Index({ summary, instansis, filters, reminder_history = [] }: RecapIndexProps) {
     const { props } = usePage<SharedProps>();
     const user = props.auth?.user;
     const isAdminOrTI = user?.role === 'admin' || user?.role === 'ti';
     const canReconcile = Boolean(props.auth?.can?.reconcileData);
+    const canSendReminders = Boolean(props.auth?.can?.sendReminders || props.auth?.can?.reconcileData);
 
     const [periodMonth, setPeriodMonth] = useState(filters?.period_month ?? summary.period_month);
     const [instansiId, setInstansiId] = useState(
         filters?.instansi_id ?? (summary.instansi_id ? String(summary.instansi_id) : 'all'),
     );
     const [sendingRemind, setSendingRemind] = useState(false);
+    const [bulkRemindOpen, setBulkRemindOpen] = useState(false);
+    const [selectedRemindDivisis, setSelectedRemindDivisis] = useState<number[]>([]);
+    const [remindReason, setRemindReason] = useState('');
+
+    const eligibleRemindDivisions = useMemo(
+        () =>
+            summary.divisions.filter(
+                (d) => !d.is_complete || d.submitted_batches === 0 || (d.needs_evidence_rows ?? 0) > 0,
+            ),
+        [summary.divisions],
+    );
+
+    const openBulkRemindDialog = () => {
+        setSelectedRemindDivisis(eligibleRemindDivisions.map((d) => d.divisi_id));
+        setRemindReason('');
+        setBulkRemindOpen(true);
+    };
+
+    const toggleRemindDivisi = (divId: number) => {
+        setSelectedRemindDivisis((prev) =>
+            prev.includes(divId) ? prev.filter((id) => id !== divId) : [...prev, divId],
+        );
+    };
+
+    const submitBulkReminders = () => {
+        if (selectedRemindDivisis.length === 0) return;
+        setSendingRemind(true);
+        router.post(
+            '/recap/remind',
+            {
+                period_month: periodMonth,
+                instansi_id: instansiId !== 'all' ? Number(instansiId) : undefined,
+                divisi_ids: selectedRemindDivisis,
+                reason: remindReason.trim() || undefined,
+            },
+            {
+                preserveScroll: true,
+                onSuccess: () => setBulkRemindOpen(false),
+                onFinish: () => setSendingRemind(false),
+            },
+        );
+    };
     const [divSearch, setDivSearch] = useState('');
     const [divFilters, setDivFilters] = useState<Record<string, string | string[]>>({ status: '' });
     const [divSort, setDivSort] = useState<DataGridSortState | null>({ key: 'divisi', direction: 'asc' });
@@ -210,12 +270,12 @@ export default function Index({ summary, instansis, filters }: RecapIndexProps) 
                                     Unduh Excel
                                 </HaluvaButton>
                             </a>
-                            {canReconcile && (
+                            {canSendReminders && (
                                 <HaluvaButton
                                     variant="secondary"
                                     size="md"
-                                    onClick={sendReminders}
-                                    disabled={sendingRemind}
+                                    onClick={openBulkRemindDialog}
+                                    disabled={sendingRemind || eligibleRemindDivisions.length === 0}
                                 >
                                     <BellRing className="size-3.5" />
                                     {sendingRemind ? 'Mengirim...' : 'Kirim Pengingat'}
@@ -382,7 +442,9 @@ export default function Index({ summary, instansis, filters }: RecapIndexProps) 
                             }}
                             labels={{
                                 summary: ({ from, to, total }) =>
-                                    `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} divisi`,
+                                    total === 0
+                                        ? '0 divisi'
+                                        : `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} divisi`,
                                 rowsPerPage: 'Baris per halaman',
                                 previous: 'Halaman sebelumnya',
                                 next: 'Halaman berikutnya',
@@ -490,9 +552,7 @@ export default function Index({ summary, instansis, filters }: RecapIndexProps) 
                                             </td>
                                         )}
                                         {visibleSet.has('total_rows') && (
-                                            <td className="haluva-data-grid__number">
-                                                {formatNumber(div.total_rows)}
-                                            </td>
+                                            <td className="haluva-data-grid__number">{formatNumber(div.total_rows)}</td>
                                         )}
                                         {visibleSet.has('published') && (
                                             <td className="haluva-data-grid__number">
@@ -517,6 +577,92 @@ export default function Index({ summary, instansis, filters }: RecapIndexProps) 
                         )}
                     </tbody>
                 </HaluvaDataGrid>
+
+                {reminder_history.length > 0 && (
+                    <HaluvaCard
+                        header={
+                            <div className="flex items-center justify-between gap-2">
+                                <HaluvaText as="h3" variant="label" className="font-semibold">
+                                    Riwayat Pengingat Periode {formattedPeriod}
+                                </HaluvaText>
+                                <HaluvaBadge variant="neutral">{reminder_history.length} pengingat</HaluvaBadge>
+                            </div>
+                        }
+                        className="[&_.haluva-card__body]:p-0"
+                    >
+                        <div className="divide-y divide-[var(--haluva-border)]">
+                            {reminder_history.slice(0, 8).map((rem) => (
+                                <div
+                                    key={rem.id}
+                                    className="flex flex-col gap-1 px-4 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+                                >
+                                    <div className="min-w-0">
+                                        <span className="font-medium text-[var(--haluva-text-color)]">
+                                            {rem.divisi
+                                                ? `${rem.divisi.code} — ${rem.divisi.name}`
+                                                : `Divisi #${rem.divisi_id}`}
+                                        </span>
+                                        <p className="mt-0.5 text-[var(--haluva-muted-text)]">{rem.message}</p>
+                                    </div>
+                                    <div className="flex shrink-0 items-center gap-2 text-[var(--haluva-muted-text)]">
+                                        <span>{formatDateTime(rem.created_at)}</span>
+                                        <HaluvaBadge variant={rem.read_at ? 'success' : 'warning'}>
+                                            {rem.read_at ? 'Sudah Dibaca' : 'Belum Dibaca'}
+                                        </HaluvaBadge>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </HaluvaCard>
+                )}
+
+                <Dialog open={bulkRemindOpen} onOpenChange={setBulkRemindOpen}>
+                    <DialogContent className="sm:max-w-lg">
+                        <DialogHeader>
+                            <DialogTitle>Kirim Pengingat Periode {formattedPeriod}</DialogTitle>
+                            <DialogDescription>
+                                Pilih divisi yang akan menerima pengingat pelaporan. Pengingat yang sama dan belum
+                                dibaca tidak akan dikirim ulang secara duplikat.
+                            </DialogDescription>
+                        </DialogHeader>
+                        <div className="space-y-3">
+                            <div className="max-h-56 space-y-1.5 overflow-y-auto rounded-lg border border-[var(--haluva-border)] p-2.5">
+                                {eligibleRemindDivisions.map((div) => {
+                                    const st = getRecapStatus(div);
+                                    return (
+                                        <HaluvaCheckbox
+                                            key={div.divisi_id}
+                                            checked={selectedRemindDivisis.includes(div.divisi_id)}
+                                            onChange={() => toggleRemindDivisi(div.divisi_id)}
+                                            label={`${div.divisi_code} — ${div.divisi_name}`}
+                                            description={`Status: ${st.label} · ${formatNumber(div.submitted_batches)} pengajuan terkirim`}
+                                        />
+                                    );
+                                })}
+                            </div>
+                            <HaluvaInput
+                                id="bulk-remind-reason"
+                                label="Catatan Pengingat (Opsional)"
+                                value={remindReason}
+                                onChange={(e) => setRemindReason(e.target.value)}
+                                placeholder={`Contoh: Mohon lengkapi laporan periode ${formattedPeriod} sebelum batas waktu.`}
+                            />
+                        </div>
+                        <DialogFooter>
+                            <HaluvaButton variant="secondary" onClick={() => setBulkRemindOpen(false)}>
+                                Batal
+                            </HaluvaButton>
+                            <HaluvaButton
+                                variant="primary"
+                                disabled={sendingRemind || selectedRemindDivisis.length === 0}
+                                onClick={submitBulkReminders}
+                            >
+                                <BellRing className="size-3.5" />
+                                {sendingRemind ? 'Mengirim...' : `Kirim ke ${selectedRemindDivisis.length} Divisi`}
+                            </HaluvaButton>
+                        </DialogFooter>
+                    </DialogContent>
+                </Dialog>
             </AppLayout>
         );
     }

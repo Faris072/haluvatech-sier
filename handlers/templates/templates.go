@@ -183,12 +183,32 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	allCols, err := model.Query[models.DataDictionaryColumn]().
+		With("owner_divisi").
+		OrderByDesc("template_id").
+		OrderBy("sort_order").
+		OrderBy("id").
+		Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	seenKeys := make(map[string]struct{}, len(allCols))
+	catalogColumns := make([]models.DataDictionaryColumn, 0, len(allCols))
+	for _, c := range allCols {
+		if _, ok := seenKeys[c.ColumnKey]; ok {
+			continue
+		}
+		seenKeys[c.ColumnKey] = struct{}{}
+		catalogColumns = append(catalogColumns, c)
+	}
+
 	return inertia.Render("Templates/Show", inertia.Props{
-		"template":      tpl,
-		"otherVersions": otherVersions,
-		"instansis":     instansis,
-		"divisis":       divisis,
-		"entityTypes":   entityTypes,
+		"template":       tpl,
+		"otherVersions":  otherVersions,
+		"catalogColumns": catalogColumns,
+		"instansis":      instansis,
+		"divisis":        divisis,
+		"entityTypes":    entityTypes,
 	})
 }
 
@@ -305,7 +325,7 @@ func StoreTemplate(r *web.Request) *web.Response {
 		"instansi_id": tpl.InstansiID,
 	}, nil)
 
-	inertia.Flash(r, "toast", "Template master data berhasil dibuat.")
+	inertia.Flash(r, "toast", "Templat dokumen berhasil dibuat.")
 
 	return web.Back()
 }
@@ -318,6 +338,14 @@ func ActivateTemplate(r *web.Request) *web.Response {
 	tpl, err := model.FromRoute[models.DataDictionaryTemplate](r, "template")
 	if err != nil {
 		return web.Fail(err)
+	}
+
+	colCount, err := model.Query[models.DataDictionaryColumn]().WhereEq("template_id", tpl.ID).Count(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if colCount == 0 {
+		return web.Invalid("template", "Templat belum memiliki kolom. Tambahkan minimal satu kolom sebelum mengaktifkan templat.")
 	}
 
 	err = db.Transaction(r, func(ctx context.Context) error {
@@ -340,7 +368,7 @@ func ActivateTemplate(r *web.Request) *web.Response {
 		"is_active":   true,
 	}, nil)
 
-	inertia.Flash(r, "toast", "Template master data berhasil diaktifkan.")
+	inertia.Flash(r, "toast", "Templat dokumen berhasil diaktifkan.")
 
 	return web.Back()
 }
@@ -378,7 +406,7 @@ func UpdateTemplate(r *web.Request) *web.Response {
 		"instansi_id": tpl.InstansiID,
 	}, nil)
 
-	inertia.Flash(r, "toast", "Template Format berhasil diperbarui.")
+	inertia.Flash(r, "toast", "Templat dokumen berhasil diperbarui.")
 
 	return web.Back()
 }
@@ -394,7 +422,7 @@ func DestroyTemplate(r *web.Request) *web.Response {
 	}
 
 	if tpl.IsActive {
-		return web.Invalid("template", "Template Format yang sedang aktif tidak dapat dihapus.")
+		return web.Invalid("template", "Templat dokumen yang sedang aktif tidak dapat dihapus.")
 	}
 
 	usedByBatch, err := model.Query[models.ImportBatch]().WhereEq("template_id", tpl.ID).Exists(r)
@@ -402,7 +430,7 @@ func DestroyTemplate(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if usedByBatch {
-		return web.Invalid("template", "Template Format tidak dapat dihapus karena sudah digunakan pada batch pengajuan.")
+		return web.Invalid("template", "Templat dokumen tidak dapat dihapus karena sudah digunakan pada pengajuan data.")
 	}
 
 	oldValues := map[string]any{
@@ -418,7 +446,7 @@ func DestroyTemplate(r *web.Request) *web.Response {
 
 	_ = actions.RecordAudit(r, models.CurrentUser(r), "dictionary_template.deleted", "data_dictionary_template", &tpl.ID, oldValues, nil, nil)
 
-	inertia.Flash(r, "toast", "Template Format berhasil dihapus.")
+	inertia.Flash(r, "toast", "Templat dokumen berhasil dihapus.")
 
 	return web.RedirectRoute("templates.index")
 }
@@ -427,6 +455,14 @@ func StoreColumn(r *web.Request) *web.Response {
 	tpl, err := model.FromRoute[models.DataDictionaryTemplate](r, "template")
 	if err != nil {
 		return web.Fail(err)
+	}
+
+	colCount, err := model.Query[models.DataDictionaryColumn]().WhereEq("template_id", tpl.ID).Count(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if colCount == 0 {
+		return web.Invalid("template", "Templat belum memiliki kolom. Tambahkan minimal satu kolom sebelum mengaktifkan templat.")
 	}
 
 	form, err := r.Validate[ColumnForm]()
@@ -458,7 +494,7 @@ func StoreColumn(r *web.Request) *web.Response {
 
 	_ = actions.RecordAudit(r, models.CurrentUser(r), "dictionary_column.created", "data_dictionary_column", &col.ID, nil, columnSnapshot(&col), nil)
 
-	inertia.Flash(r, "toast", "Kolom template berhasil ditambahkan.")
+	inertia.Flash(r, "toast", "Kolom templat berhasil ditambahkan.")
 
 	return web.Back()
 }
@@ -497,7 +533,7 @@ func UpdateColumn(r *web.Request) *web.Response {
 
 	_ = actions.RecordAudit(r, models.CurrentUser(r), "dictionary_column.updated", "data_dictionary_column", &col.ID, oldValues, columnSnapshot(&col), nil)
 
-	inertia.Flash(r, "toast", "Kolom template berhasil diperbarui.")
+	inertia.Flash(r, "toast", "Kolom templat berhasil diperbarui.")
 
 	return web.Back()
 }
@@ -519,7 +555,7 @@ func DestroyColumn(r *web.Request) *web.Response {
 
 	_ = actions.RecordAudit(r, models.CurrentUser(r), "dictionary_column.deleted", "data_dictionary_column", &col.ID, oldValues, nil, nil)
 
-	inertia.Flash(r, "toast", "Kolom template berhasil dihapus.")
+	inertia.Flash(r, "toast", "Kolom templat berhasil dihapus.")
 
 	return web.Back()
 }
@@ -530,8 +566,9 @@ func validateColumnExtras(r *web.Request, templateID, ignoreID int64, columnKey 
 		if err != nil {
 			return web.Fail(err)
 		}
-		if !slices.Contains(entityTypes, *rel) {
-			return web.Invalid("relation_target", "Target relasi tidak valid.")
+		refTargets := []string{"divisi", "kavling", "tenant"}
+		if !slices.Contains(refTargets, *rel) && !slices.Contains(entityTypes, *rel) {
+			return web.Invalid("relation_target", "Referensi data master tidak valid.")
 		}
 	}
 

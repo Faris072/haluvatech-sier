@@ -116,6 +116,7 @@ export interface AuthCapabilities {
     reconcileData: boolean;
     viewSubmissionFlow?: boolean;
     viewRecap: boolean;
+    sendReminders?: boolean;
 }
 
 export type EntityType = string;
@@ -148,7 +149,7 @@ export function formatEntityTypeLabel(type: string, options?: EntityTypeOption[]
 }
 
 export type ColumnDataType = 'string' | 'number' | 'date' | 'boolean' | 'enum';
-export type SuggestionStatus = 'approved' | 'pending' | 'ai_suggested' | 'ambiguous' | 'disabled';
+export type SuggestionStatus = 'approved' | 'pending' | 'rejected' | 'ai_suggested' | 'ambiguous' | 'disabled';
 export type MasterStatus = 'published' | 'archived';
 export type BatchStatus = 'draft' | 'submitted' | 'partially_published' | 'published' | 'rejected';
 export type RowValidationStatus = 'valid' | 'flagged';
@@ -165,6 +166,10 @@ export interface ValidationRules {
     enum_values?: string[];
     min?: number | null;
     max?: number | null;
+    description?: string | null;
+    unit?: string | null;
+    example?: string | null;
+    format?: string | null;
 }
 
 export interface DictionaryCategory {
@@ -221,6 +226,7 @@ export interface SuggestionDictionary {
     created_at: string;
     updated_at: string;
     instansi?: Instansi | null;
+    approver?: User | null;
 }
 
 export interface MasterRelation {
@@ -231,6 +237,22 @@ export interface MasterRelation {
     created_at: string;
     updated_at: string;
     target_master?: MasterRecord | null;
+}
+
+export interface MasterRecordLineage {
+    batch_id?: number | null;
+    period_month?: string | null;
+    source_type?: string | null;
+    file_name?: string | null;
+    divisi_code?: string | null;
+    divisi_name?: string | null;
+    instansi_name?: string | null;
+    template_name?: string | null;
+    template_version?: number | null;
+    uploader_name?: string | null;
+    submitted_at?: string | null;
+    published_at?: string | null;
+    row_number?: number | null;
 }
 
 export interface MasterRecord {
@@ -253,6 +275,7 @@ export interface MasterRecord {
     instansi?: Instansi | null;
     owner_divisi?: Divisi | null;
     relations?: MasterRelation[];
+    lineage?: MasterRecordLineage | null;
 }
 
 export interface ImportBatch {

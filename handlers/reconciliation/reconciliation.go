@@ -461,11 +461,17 @@ func loadRowAndBatch(r *web.Request) (models.SubmissionRow, models.ImportBatch, 
 }
 
 func accessibleBatches(r *web.Request, user *models.User) ([]models.ImportBatch, error) {
-	query := model.Query[models.ImportBatch]().With("divisi", "instansi")
+	query := model.Query[models.ImportBatch]().
+		With("divisi", "instansi").
+		Where("status", "!=", models.BatchDraft)
 	if user == nil {
 		query = query.WhereEq("id", -1)
-	} else if user.IsAdminOrTI() {
-		// Admin (view-only) and Superadmin TI can access all batches across instansi and divisi.
+	} else if user.IsTI() {
+		// Superadmin TI can access all submitted batches across instansi and divisi.
+	} else if user.HasRole(models.RoleAdmin) {
+		if user.InstansiID != nil {
+			query = query.WhereEq("instansi_id", *user.InstansiID)
+		}
 	} else if user.HasRole(models.RolePicMaster) {
 		if user.InstansiID != nil {
 			query = query.WhereEq("instansi_id", *user.InstansiID)

@@ -291,7 +291,9 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
                         onPageChange={(p) => applyFilters(search, instansiFilter, p)}
                         labels={{
                             summary: ({ from, to, total }) =>
-                                `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} divisi`,
+                                total === 0
+                                    ? '0 divisi'
+                                    : `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} divisi`,
                             previous: 'Halaman sebelumnya',
                             next: 'Halaman berikutnya',
                             navigation: 'Navigasi halaman divisi',

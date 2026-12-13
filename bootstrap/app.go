@@ -76,6 +76,7 @@ func share(r *web.Request) (inertia.Props, error) {
 			"viewMasterData":   user != nil && user.IsActive,
 			"submitData":         user != nil && user.IsActive && (user.IsTI() || (user.HasRole(models.RolePicDivisi) && user.DivisiID != nil && user.InstansiID != nil)),
 			"reconcileData":      user != nil && user.IsActive && (user.IsTI() || (user.HasRole(models.RolePicMaster) && user.InstansiID != nil)),
+			"sendReminders":      user != nil && user.IsActive && (user.IsAdminOrTI() || (user.HasRole(models.RolePicMaster) && user.InstansiID != nil)),
 			"viewSubmissionFlow": user != nil && user.IsActive && (user.IsAdminOrTI() || (user.HasRole(models.RolePicDivisi) && user.DivisiID != nil && user.InstansiID != nil) || (user.HasRole(models.RolePicMaster) && user.InstansiID != nil)),
 			"viewRecap":        user != nil && user.IsActive,
 		},

@@ -31,18 +31,23 @@ type RecapFilters struct {
 }
 
 type SendRemindersForm struct {
-	PeriodMonth string `json:"period_month"`
-	InstansiID  *int64 `json:"instansi_id"`
+	PeriodMonth string  `json:"period_month"`
+	InstansiID  *int64  `json:"instansi_id"`
+	DivisiID    *int64  `json:"divisi_id"`
+	DivisiIDs   []int64 `json:"divisi_ids"`
+	Reason      string  `json:"reason"`
 }
 
 func (SendRemindersForm) Authorize(r *web.Request) error {
-	return auth.Authorize(r, policies.ReconcileData())
+	return auth.Authorize(r, policies.SendReminders())
 }
 
 func (f *SendRemindersForm) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.PeriodMonth, rule.Required, rule.Regex(periodMonthPattern)),
 		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
+		rule.Field(&f.DivisiID, model.Exists[models.Divisi]()),
+		rule.Field(&f.Reason, rule.Max(500)),
 	)
 }
 
@@ -92,10 +97,24 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	remQuery := model.Query[models.PeriodReminder]().
+		With("divisi", "creator").
+		WhereEq("period_month", filters.PeriodMonth).
+		OrderByDesc("id").
+		Limit(30)
+	if instansiID != nil && *instansiID > 0 {
+		remQuery = remQuery.WhereEq("instansi_id", *instansiID)
+	}
+	reminderHistory, err := remQuery.Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	return inertia.Render("Recap/Index", inertia.Props{
-		"summary":   summary,
-		"instansis": instansis,
-		"filters":   filters,
+		"summary":          summary,
+		"instansis":        instansis,
+		"filters":          filters,
+		"reminder_history": reminderHistory,
 	})
 }
 
@@ -210,8 +229,12 @@ func SendReminders(r *web.Request) *web.Response {
 
 	user := models.CurrentUser(r)
 	instansiID := form.InstansiID
-	if user != nil && !user.IsAdminOrTI() {
-		instansiID = user.InstansiID
+	if user != nil && !user.HasRole(models.RoleTI) {
+		if user.InstansiID != nil {
+			instansiID = user.InstansiID
+		} else if !user.IsAdminOrTI() {
+			instansiID = user.InstansiID
+		}
 	}
 
 	var actorID *int64
@@ -219,7 +242,35 @@ func SendReminders(r *web.Request) *web.Response {
 		actorID = &user.ID
 	}
 
-	created, err := GeneratePeriodReminders(r, form.PeriodMonth, instansiID, actorID)
+	targetDivisiIDs := make([]int64, 0, len(form.DivisiIDs)+1)
+	if form.DivisiID != nil && *form.DivisiID > 0 {
+		targetDivisiIDs = append(targetDivisiIDs, *form.DivisiID)
+	}
+	for _, id := range form.DivisiIDs {
+		if id > 0 {
+			targetDivisiIDs = append(targetDivisiIDs, id)
+		}
+	}
+
+	// Enforce instansi scope on targeted divisions for non-TI actors (e.g. instansi-scoped Admin / PIC Master).
+	if instansiID != nil && len(targetDivisiIDs) > 0 && (user == nil || !user.HasRole(models.RoleTI)) {
+		divs, err := model.Query[models.Divisi]().WhereIn("id", targetDivisiIDs).Get(r)
+		if err != nil {
+			return web.Fail(err)
+		}
+		divInstansi := make(map[int64]int64, len(divs))
+		for _, d := range divs {
+			divInstansi[d.ID] = d.InstansiID
+		}
+		for _, reqDivID := range targetDivisiIDs {
+			divInst, ok := divInstansi[reqDivID]
+			if !ok || divInst != *instansiID {
+				return web.Fail(auth.Deny("Anda tidak memiliki akses untuk mengirim pengingat ke divisi di luar instansi Anda."))
+			}
+		}
+	}
+
+	created, err := GeneratePeriodRemindersForDivisions(r, form.PeriodMonth, instansiID, targetDivisiIDs, strings.TrimSpace(form.Reason), actorID)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -227,15 +278,21 @@ func SendReminders(r *web.Request) *web.Response {
 	if err := actions.RecordAudit(r, user, "recap.send_reminders", "period_reminder", nil, nil, map[string]any{
 		"period_month":  form.PeriodMonth,
 		"instansi_id":   instansiID,
+		"divisi_ids":    targetDivisiIDs,
+		"reason":        strings.TrimSpace(form.Reason),
 		"created_count": created,
 	}, nil); err != nil {
 		return web.Fail(err)
 	}
 
 	if created > 0 {
-		inertia.Flash(r, "toast", fmt.Sprintf("%d pengingat periode berhasil dikirim.", created))
+		if len(targetDivisiIDs) == 1 {
+			inertia.Flash(r, "toast", "Pengingat berhasil dikirim ke divisi terkait.")
+		} else {
+			inertia.Flash(r, "toast", fmt.Sprintf("%d pengingat periode berhasil dikirim.", created))
+		}
 	} else {
-		inertia.Flash(r, "toast", "Tidak ada pengingat baru yang perlu dikirim.")
+		inertia.Flash(r, "toast", "Pengingat serupa sudah terkirim dan belum dibaca. Tidak ada pengingat duplikat yang dikirim.")
 	}
 
 	return web.Back()
@@ -244,9 +301,22 @@ func SendReminders(r *web.Request) *web.Response {
 // GeneratePeriodReminders creates deduplicated unread PeriodReminder records
 // for active divisions with an incomplete period or needs_evidence rows.
 func GeneratePeriodReminders(ctx context.Context, periodMonth string, instansiID *int64, actorID *int64) (int, error) {
+	return GeneratePeriodRemindersForDivisions(ctx, periodMonth, instansiID, nil, "", actorID)
+}
+
+// GeneratePeriodRemindersForDivisions creates deduplicated unread PeriodReminder records
+// optionally scoped to specific target division IDs and with a custom reason.
+func GeneratePeriodRemindersForDivisions(ctx context.Context, periodMonth string, instansiID *int64, targetDivisiIDs []int64, customReason string, actorID *int64) (int, error) {
 	divQuery := model.Query[models.Divisi]().WhereEq("is_active", true).OrderBy("code").OrderBy("id")
 	if instansiID != nil && *instansiID > 0 {
 		divQuery = divQuery.WhereEq("instansi_id", *instansiID)
+	}
+	if len(targetDivisiIDs) > 0 {
+		idsAny := make([]any, 0, len(targetDivisiIDs))
+		for _, id := range targetDivisiIDs {
+			idsAny = append(idsAny, id)
+		}
+		divQuery = divQuery.WhereIn("id", idsAny)
 	}
 	divisis, err := divQuery.Get(ctx)
 	if err != nil {
@@ -340,13 +410,23 @@ func GeneratePeriodReminders(ctx context.Context, periodMonth string, instansiID
 		submitted := submittedBatchesByDivisi[d.ID]
 		pending := pendingByDivisi[d.ID]
 		if submitted == 0 || pending > 0 {
-			msg := fmt.Sprintf("Periode %s untuk divisi %s belum lengkap (%d batch terkirim, %d baris belum selesai).", periodMonth, d.Name, submitted, pending)
+			msg := customReason
+			if msg == "" {
+				if submitted == 0 {
+					msg = fmt.Sprintf("Divisi %s belum mengirimkan laporan untuk periode %s.", d.Name, periodMonth)
+				} else {
+					msg = fmt.Sprintf("Periode %s untuk divisi %s masih memiliki %d baris data yang belum selesai.", periodMonth, d.Name, pending)
+				}
+			}
 			if err := createReminder(d, models.ReminderIncompletePeriod, msg); err != nil {
 				return created, err
 			}
 		}
 		if needsEvidenceByDivisi[d.ID] > 0 {
-			msg := fmt.Sprintf("Terdapat %d baris data pada periode %s untuk divisi %s yang membutuhkan bukti klarifikasi.", needsEvidenceByDivisi[d.ID], periodMonth, d.Name)
+			msg := customReason
+			if msg == "" {
+				msg = fmt.Sprintf("Terdapat %d baris data pada periode %s untuk divisi %s yang membutuhkan bukti klarifikasi.", needsEvidenceByDivisi[d.ID], periodMonth, d.Name)
+			}
 			if err := createReminder(d, models.ReminderNeedsEvidence, msg); err != nil {
 				return created, err
 			}

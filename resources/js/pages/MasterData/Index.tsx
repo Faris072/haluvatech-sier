@@ -30,19 +30,21 @@ import {
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
-import { formatNumber } from '@/lib/format';
+import { formatDateTime, formatNumber, formatPeriodMonth } from '@/lib/format';
 import {
     type DataDictionaryTemplate,
     type EntityType,
     type EntityTypeOption,
     formatEntityTypeLabel,
     type MasterRecord,
+    type MasterRecordLineage,
     type Paginator,
     type SharedProps,
 } from '@/types';
 
 interface MasterDataIndexProps {
     records: Paginator<MasterRecord>;
+    lineages?: Record<string, MasterRecordLineage>;
     entityTypes?: (string | EntityTypeOption)[];
     entityCounts?: Record<string, number>;
     totalPublishedCount?: number;
@@ -53,6 +55,19 @@ interface MasterDataIndexProps {
         search?: string;
     };
 }
+
+function formatTemplateTabLabel(name: string, version: number): string {
+    const cleaned = name.replace(/\s+v\d+$/i, '').trim();
+    return `${cleaned || name} (v${version})`;
+}
+
+const SOURCE_TYPE_LABELS: Record<string, string> = {
+    csv: 'Unggah CSV',
+    xlsx: 'Unggah Excel',
+    form: 'Input Formulir',
+    hardfile: 'Dokumen Pindai',
+    integration: 'Integrasi Sistem',
+};
 
 const DEFAULT_ENTITY_TYPES: EntityTypeOption[] = [
     { value: 'tenant', label: 'Tenant' },
@@ -122,6 +137,7 @@ function formatAttrValue(val: unknown, dataType?: string, columnKey?: string): s
 
 export default function Index({
     records,
+    lineages = {},
     entityTypes,
     entityCounts,
     totalPublishedCount,
@@ -138,7 +154,7 @@ export default function Index({
         templates && templates.length > 0
             ? templates.map((tpl) => ({
                   value: tpl.entity_type,
-                  label: `${tpl.name} (v${tpl.version})`,
+                  label: formatTemplateTabLabel(tpl.name, tpl.version),
               }))
             : entityTypes && entityTypes.length > 0
               ? entityTypes.map((item) =>
@@ -182,10 +198,7 @@ export default function Index({
         () => dynamicColumns.filter((c) => !hiddenCols.includes(c.column_key)),
         [dynamicColumns, hiddenCols],
     );
-    const visibleColIds = useMemo(
-        () => visibleDynamicColumns.map((c) => c.column_key),
-        [visibleDynamicColumns],
-    );
+    const visibleColIds = useMemo(() => visibleDynamicColumns.map((c) => c.column_key), [visibleDynamicColumns]);
 
     const hasSearch = Boolean(filters?.search);
 
@@ -206,9 +219,11 @@ export default function Index({
         applyFilter(entityType, search);
     };
 
+    const selectedLineage = selected ? lineages[String(selected.id)] : undefined;
+
     const detailModal = (
         <Dialog open={Boolean(selected)} onOpenChange={(open) => !open && setSelected(null)}>
-            <DialogContent className="sm:max-w-lg">
+            <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
                 <DialogHeader>
                     <DialogTitle>{selected?.name}</DialogTitle>
                     <DialogDescription>
@@ -255,6 +270,73 @@ export default function Index({
                                         [Tersensor — memerlukan izin data sensitif]
                                     </p>
                                 )}
+                            </div>
+                        )}
+
+                        {selectedLineage && (
+                            <div className="rounded-lg border border-[var(--haluva-border)] bg-[var(--haluva-shell-surface)] p-3">
+                                <p className="mb-2 text-xs font-semibold text-[var(--haluva-muted-text)]">
+                                    Sumber &amp; Riwayat Data
+                                </p>
+                                <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
+                                    <div>
+                                        <dt className="text-[var(--haluva-muted-text)]">Divisi asal</dt>
+                                        <dd className="font-medium text-[var(--haluva-text-color)]">
+                                            {selectedLineage.divisi_code
+                                                ? `${selectedLineage.divisi_code} — ${selectedLineage.divisi_name}`
+                                                : '—'}
+                                        </dd>
+                                    </div>
+                                    <div>
+                                        <dt className="text-[var(--haluva-muted-text)]">Kawasan / Instansi</dt>
+                                        <dd className="font-medium text-[var(--haluva-text-color)]">
+                                            {selectedLineage.instansi_name || '—'}
+                                        </dd>
+                                    </div>
+                                    <div>
+                                        <dt className="text-[var(--haluva-muted-text)]">Periode pengajuan</dt>
+                                        <dd className="font-medium text-[var(--haluva-text-color)]">
+                                            {selectedLineage.period_month
+                                                ? formatPeriodMonth(selectedLineage.period_month)
+                                                : '—'}
+                                        </dd>
+                                    </div>
+                                    <div>
+                                        <dt className="text-[var(--haluva-muted-text)]">Sumber &amp; berkas</dt>
+                                        <dd className="font-medium break-words text-[var(--haluva-text-color)]">
+                                            {selectedLineage.file_name ||
+                                                (selectedLineage.source_type
+                                                    ? (SOURCE_TYPE_LABELS[selectedLineage.source_type] ??
+                                                      selectedLineage.source_type)
+                                                    : '—')}
+                                            {selectedLineage.row_number
+                                                ? ` (Baris #${selectedLineage.row_number})`
+                                                : ''}
+                                        </dd>
+                                    </div>
+                                    <div>
+                                        <dt className="text-[var(--haluva-muted-text)]">Templat &amp; versi</dt>
+                                        <dd className="font-medium text-[var(--haluva-text-color)]">
+                                            {selectedLineage.template_name
+                                                ? `${selectedLineage.template_name.replace(/\s+v\d+$/i, '')}${selectedLineage.template_version ? ` (v${selectedLineage.template_version})` : ''}`
+                                                : '—'}
+                                        </dd>
+                                    </div>
+                                    <div>
+                                        <dt className="text-[var(--haluva-muted-text)]">Pengunggah</dt>
+                                        <dd className="font-medium text-[var(--haluva-text-color)]">
+                                            {selectedLineage.uploader_name || '—'}
+                                        </dd>
+                                    </div>
+                                    <div>
+                                        <dt className="text-[var(--haluva-muted-text)]">Tanggal diterbitkan</dt>
+                                        <dd className="font-medium text-[var(--haluva-text-color)] tabular-nums">
+                                            {selectedLineage.published_at
+                                                ? formatDateTime(selectedLineage.published_at)
+                                                : '—'}
+                                        </dd>
+                                    </div>
+                                </dl>
                             </div>
                         )}
                     </div>
@@ -377,7 +459,9 @@ export default function Index({
                             onPageChange={(nextPage) => applyFilter(entityType, search, nextPage)}
                             labels={{
                                 summary: ({ from, to, total }) =>
-                                    `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} data terbit`,
+                                    total === 0
+                                        ? '0 data terbit'
+                                        : `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} data terbit`,
                                 previous: 'Halaman sebelumnya',
                                 next: 'Halaman berikutnya',
                                 navigation: 'Navigasi halaman data terbit',

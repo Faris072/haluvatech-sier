@@ -213,7 +213,9 @@ export default function Index({ audit_logs, filters }: AuditLogsIndexProps) {
                         onPageChange={(p) => applyFilters(search, targetType, p)}
                         labels={{
                             summary: ({ from, to, total }) =>
-                                `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} catatan aktivitas`,
+                                total === 0
+                                    ? '0 catatan aktivitas'
+                                    : `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} catatan aktivitas`,
                             previous: 'Halaman sebelumnya',
                             next: 'Halaman berikutnya',
                             navigation: 'Navigasi halaman log aktivitas',
@@ -224,7 +226,12 @@ export default function Index({ audit_logs, filters }: AuditLogsIndexProps) {
                 <thead>
                     <tr>
                         {visibleSet.has('created_at') && (
-                            <DataGridSortHeader sortKey="created_at" sort={sort} onSortChange={setSort} className="w-40">
+                            <DataGridSortHeader
+                                sortKey="created_at"
+                                sort={sort}
+                                onSortChange={setSort}
+                                className="w-40"
+                            >
                                 Waktu
                             </DataGridSortHeader>
                         )}

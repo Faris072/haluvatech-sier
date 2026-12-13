@@ -41,6 +41,7 @@ const (
 	SuggestionAmbiguous   SuggestionStatus = "ambiguous"
 	SuggestionDisabled    SuggestionStatus = "disabled"
 	SuggestionPending     SuggestionStatus = "pending"
+	SuggestionRejected    SuggestionStatus = "rejected"
 )
 
 const (
@@ -55,23 +56,25 @@ var ValidSuggestionScopes = []string{
 
 var ValidSuggestionStatuses = []SuggestionStatus{
 	SuggestionApproved,
+	SuggestionPending,
+	SuggestionRejected,
+	SuggestionDisabled,
 	SuggestionAISuggested,
 	SuggestionAmbiguous,
-	SuggestionDisabled,
 }
 
 func SuggestionStatusLabel(status SuggestionStatus) string {
 	switch status {
 	case SuggestionApproved:
 		return "Disetujui"
-	case SuggestionAISuggested:
-		return "Disarankan AI"
-	case SuggestionAmbiguous:
-		return "Belum Ditentukan / Ambigu"
+	case SuggestionRejected:
+		return "Ditolak"
 	case SuggestionDisabled:
-		return "Dinonaktifkan"
+		return "Nonaktif"
+	case SuggestionPending, SuggestionAISuggested, SuggestionAmbiguous:
+		return "Menunggu Persetujuan"
 	default:
-		return "Menunggu"
+		return "Menunggu Persetujuan"
 	}
 }
 

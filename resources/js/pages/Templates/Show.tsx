@@ -16,7 +16,6 @@ import {
     DataGridTitle,
     DataGridToolbar,
     DataGridToolbarSeparator,
-    Input as HaluvaInput,
     Text as HaluvaText,
     type DataGridActiveFilterChip,
     type DataGridColumnOption,
@@ -26,7 +25,7 @@ import {
     useDataGridColumnVisibility,
 } from '@haluvatech/design-system/react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { ArrowLeft, Copy, Pencil, Plus, Power, Trash2 } from 'lucide-react';
+import { ArrowLeft, BookOpen, Copy, Pencil, Plus, Power, Search, Trash2 } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -56,6 +55,7 @@ import {
 interface TemplatesShowProps {
     template: DataDictionaryTemplate;
     otherVersions: DataDictionaryTemplate[];
+    catalogColumns?: DataDictionaryColumn[];
     instansis: Instansi[];
     divisis: Divisi[];
     entityTypes?: string[];
@@ -69,23 +69,37 @@ const DATA_TYPE_OPTIONS: SearchableSelectOption[] = [
     { value: 'enum', label: 'enum (Pilihan)' },
 ];
 
-function formatFormatLabel(code: string): string {
-    return code.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+const MASTER_REFERENCE_OPTIONS: SearchableSelectOption[] = [
+    { value: 'tenant', label: 'Tenant' },
+    { value: 'divisi', label: 'Divisi' },
+    { value: 'kavling', label: 'Kavling' },
+];
+
+const MASTER_REFERENCE_LABELS: Record<string, string> = {
+    tenant: 'Tenant',
+    divisi: 'Divisi',
+    kavling: 'Kavling',
+};
+
+function toColumnKey(label: string): string {
+    return label
+        .toLowerCase()
+        .trim()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 64);
 }
 
 const SHOW_COL_OPTIONS: DataGridColumnOption[] = [
     { id: 'sort_order', label: 'Urutan', hideable: true },
-    { id: 'column_key', label: 'Kode kolom', hideable: false },
     { id: 'display_label', label: 'Nama kolom', hideable: false },
     { id: 'data_type', label: 'Tipe & validasi', hideable: true },
     { id: 'rules', label: 'Aturan', hideable: true },
-    { id: 'owner', label: 'Divisi & relasi', hideable: true },
 ];
 const SHOW_DEFAULT_COLS = SHOW_COL_OPTIONS.map((c) => c.id);
 
 const SHOW_SORT_OPTIONS: DataGridSortOption[] = [
     { key: 'sort_order', label: 'Urutan', ascLabel: 'Terkecil', descLabel: 'Terbesar' },
-    { key: 'column_key', label: 'Kode kolom', ascLabel: 'A–Z', descLabel: 'Z–A' },
     { key: 'display_label', label: 'Nama kolom', ascLabel: 'A–Z', descLabel: 'Z–A' },
     { key: 'data_type', label: 'Tipe data', ascLabel: 'A–Z', descLabel: 'Z–A' },
 ];
@@ -93,9 +107,10 @@ const SHOW_SORT_OPTIONS: DataGridSortOption[] = [
 export default function Show({
     template,
     otherVersions,
+    catalogColumns = [],
     instansis: _instansis,
-    divisis,
-    entityTypes,
+    divisis: _divisis,
+    entityTypes: _entityTypes,
 }: TemplatesShowProps) {
     const columns = useMemo(
         () =>
@@ -105,29 +120,6 @@ export default function Show({
         [template.columns],
     );
 
-    const availableFormats = useMemo(() => {
-        const seen = new Set<string>();
-        const out: string[] = [];
-        for (const item of [...(entityTypes ?? []), template.entity_type]) {
-            const trimmed = item.trim();
-            if (trimmed && !seen.has(trimmed)) {
-                seen.add(trimmed);
-                out.push(trimmed);
-            }
-        }
-        return out;
-    }, [entityTypes, template.entity_type]);
-
-    const divisiOptions = useMemo<SearchableSelectOption[]>(
-        () => divisis.map((d) => ({ value: String(d.id), label: `${d.code} — ${d.name}` })),
-        [divisis],
-    );
-
-    const relationOptions = useMemo<SearchableSelectOption[]>(
-        () => availableFormats.map((code) => ({ value: code, label: formatFormatLabel(code) })),
-        [availableFormats],
-    );
-
     const [editVersionOpen, setEditVersionOpen] = useState(false);
     const [cloneVersionOpen, setCloneVersionOpen] = useState(false);
     const [deleteVersionOpen, setDeleteVersionOpen] = useState(false);
@@ -135,8 +127,23 @@ export default function Show({
     const [activateConfirmed, setActivateConfirmed] = useState(false);
 
     const [columnDialogOpen, setColumnDialogOpen] = useState(false);
+    const [catalogDialogOpen, setCatalogDialogOpen] = useState(false);
+    const [catalogSearch, setCatalogSearch] = useState('');
     const [editingColumn, setEditingColumn] = useState<DataDictionaryColumn | null>(null);
     const [deletingColumn, setDeletingColumn] = useState<DataDictionaryColumn | null>(null);
+
+    const existingColumnKeys = useMemo(() => new Set(columns.map((c) => c.column_key)), [columns]);
+    const filteredCatalog = useMemo(() => {
+        const q = catalogSearch.trim().toLowerCase();
+        return catalogColumns.filter((col) => {
+            if (!q) return true;
+            return (
+                col.column_key.toLowerCase().includes(q) ||
+                col.display_label.toLowerCase().includes(q) ||
+                (col.validation_rules?.description ?? '').toLowerCase().includes(q)
+            );
+        });
+    }, [catalogColumns, catalogSearch]);
 
     const [colSearch, setColSearch] = useState('');
     const [colFilters, setColFilters] = useState<Record<string, string | string[]>>({ type: '', rule: '' });
@@ -237,6 +244,9 @@ export default function Show({
         enum_values: '',
         min_value: '',
         max_value: '',
+        description: '',
+        unit: '',
+        example: '',
         owner_divisi_id: 'none',
         relation_target: 'none',
         sort_order: '1',
@@ -340,11 +350,45 @@ export default function Show({
             enum_values: '',
             min_value: '',
             max_value: '',
+            description: '',
+            unit: '',
+            example: '',
             owner_divisi_id: 'none',
             relation_target: 'none',
             sort_order: String(nextOrder),
         });
         columnForm.clearErrors();
+        setColumnDialogOpen(true);
+    };
+
+    const applyFromCatalog = (col: DataDictionaryColumn) => {
+        setEditingColumn(null);
+        const nextOrder = columns.length > 0 ? Math.max(...columns.map((c) => c.sort_order)) + 1 : 1;
+        columnForm.setData({
+            column_key: col.column_key,
+            display_label: col.display_label,
+            data_type: col.data_type,
+            is_required: col.is_required,
+            is_unique_key: col.is_unique_key,
+            is_sensitive: col.is_sensitive,
+            enum_values: col.validation_rules?.enum_values?.join(', ') ?? '',
+            min_value:
+                col.validation_rules?.min !== undefined && col.validation_rules?.min !== null
+                    ? String(col.validation_rules.min)
+                    : '',
+            max_value:
+                col.validation_rules?.max !== undefined && col.validation_rules?.max !== null
+                    ? String(col.validation_rules.max)
+                    : '',
+            description: col.validation_rules?.description ?? '',
+            unit: col.validation_rules?.unit ?? '',
+            example: col.validation_rules?.example ?? '',
+            owner_divisi_id: col.owner_divisi_id ? String(col.owner_divisi_id) : 'none',
+            relation_target: col.relation_target ?? 'none',
+            sort_order: String(nextOrder),
+        });
+        columnForm.clearErrors();
+        setCatalogDialogOpen(false);
         setColumnDialogOpen(true);
     };
 
@@ -366,6 +410,9 @@ export default function Show({
                 col.validation_rules?.max !== undefined && col.validation_rules?.max !== null
                     ? String(col.validation_rules.max)
                     : '',
+            description: col.validation_rules?.description ?? '',
+            unit: col.validation_rules?.unit ?? '',
+            example: col.validation_rules?.example ?? '',
             owner_divisi_id: col.owner_divisi_id ? String(col.owner_divisi_id) : 'none',
             relation_target: col.relation_target ?? 'none',
             sort_order: String(col.sort_order),
@@ -377,7 +424,14 @@ export default function Show({
     const submitColumn = (e: FormEvent) => {
         e.preventDefault();
 
-        const validationRules: { enum_values?: string[]; min?: number; max?: number } = {};
+        const validationRules: {
+            enum_values?: string[];
+            min?: number;
+            max?: number;
+            description?: string;
+            unit?: string;
+            example?: string;
+        } = {};
         if (columnForm.data.data_type === 'enum' && columnForm.data.enum_values.trim()) {
             const values = columnForm.data.enum_values
                 .split(',')
@@ -397,17 +451,29 @@ export default function Show({
                 if (!Number.isNaN(maxNum)) validationRules.max = maxNum;
             }
         }
+        if (columnForm.data.description.trim()) {
+            validationRules.description = columnForm.data.description.trim();
+        }
+        if (columnForm.data.unit.trim()) {
+            validationRules.unit = columnForm.data.unit.trim();
+        }
+        if (columnForm.data.example.trim()) {
+            validationRules.example = columnForm.data.example.trim();
+        }
+
+        const generatedKey = editingColumn
+            ? editingColumn.column_key
+            : columnForm.data.column_key.trim() || toColumnKey(columnForm.data.display_label);
 
         const payload = {
-            column_key: columnForm.data.column_key,
+            column_key: generatedKey,
             display_label: columnForm.data.display_label,
             data_type: columnForm.data.data_type,
             is_required: columnForm.data.is_required,
             is_unique_key: columnForm.data.is_unique_key,
             is_sensitive: columnForm.data.is_sensitive,
             validation_rules: Object.keys(validationRules).length > 0 ? validationRules : null,
-            owner_divisi_id:
-                columnForm.data.owner_divisi_id === 'none' ? null : Number(columnForm.data.owner_divisi_id),
+            owner_divisi_id: null,
             relation_target: columnForm.data.relation_target === 'none' ? null : columnForm.data.relation_target,
             sort_order: Number(columnForm.data.sort_order) || 0,
         };
@@ -625,6 +691,19 @@ export default function Show({
                                         clearLabel="Hapus pencarian"
                                     />
                                     <DataGridToolbarSeparator />
+                                    {catalogColumns.length > 0 && (
+                                        <HaluvaButton
+                                            variant="secondary"
+                                            size="md"
+                                            onClick={() => {
+                                                setCatalogSearch('');
+                                                setCatalogDialogOpen(true);
+                                            }}
+                                        >
+                                            <BookOpen className="size-3.5" />
+                                            Katalog Kolom
+                                        </HaluvaButton>
+                                    )}
                                     <HaluvaButton variant="primary" size="md" onClick={openAddColumn}>
                                         <Plus className="size-3.5" />
                                         Tambah Kolom
@@ -662,7 +741,9 @@ export default function Show({
                             }}
                             labels={{
                                 summary: ({ from, to, total }) =>
-                                    `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} kolom`,
+                                    total === 0
+                                        ? '0 kolom'
+                                        : `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} kolom`,
                                 rowsPerPage: 'Baris per halaman',
                                 previous: 'Halaman sebelumnya',
                                 next: 'Halaman berikutnya',
@@ -683,11 +764,6 @@ export default function Show({
                                     Urutan
                                 </DataGridSortHeader>
                             )}
-                            {visibleSet.has('column_key') && (
-                                <DataGridSortHeader sortKey="column_key" sort={colSort} onSortChange={setColSort}>
-                                    Kode kolom
-                                </DataGridSortHeader>
-                            )}
                             {visibleSet.has('display_label') && (
                                 <DataGridSortHeader sortKey="display_label" sort={colSort} onSortChange={setColSort}>
                                     Nama kolom
@@ -699,7 +775,6 @@ export default function Show({
                                 </DataGridSortHeader>
                             )}
                             {visibleSet.has('rules') && <th scope="col">Aturan</th>}
-                            {visibleSet.has('owner') && <th scope="col">Divisi &amp; relasi</th>}
                             <th scope="col" className="haluva-data-grid__actions w-24">
                                 Aksi
                             </th>
@@ -744,26 +819,31 @@ export default function Show({
                                             #{col.sort_order}
                                         </td>
                                     )}
-                                    {visibleSet.has('column_key') && (
-                                        <td className="font-mono text-xs">
+                                    {visibleSet.has('display_label') && (
+                                        <td>
                                             <div className="flex flex-wrap items-center gap-1.5">
-                                                <span>{col.column_key}</span>
+                                                <span className="font-medium text-[var(--haluva-text-color)]">
+                                                    {col.display_label}
+                                                </span>
                                                 {col.is_system_default && (
-                                                    <HaluvaBadge variant="neutral" className="font-sans text-[10px]">
+                                                    <HaluvaBadge variant="neutral" className="text-[10px]">
                                                         Bawaan Sistem
                                                     </HaluvaBadge>
                                                 )}
-                                                {(col.is_system_default ||
-                                                    ['divisi', 'kavling', 'tenant'].includes(col.column_key)) && (
-                                                    <HaluvaBadge variant="info" className="font-sans text-[10px]">
-                                                        Validasi Referensi
+                                                {col.relation_target && MASTER_REFERENCE_LABELS[col.relation_target] ? (
+                                                    <HaluvaBadge variant="info" className="text-[10px]">
+                                                        Referensi: {MASTER_REFERENCE_LABELS[col.relation_target]}
                                                     </HaluvaBadge>
+                                                ) : (
+                                                    (col.is_system_default ||
+                                                        ['divisi', 'kavling', 'tenant'].includes(col.column_key)) && (
+                                                        <HaluvaBadge variant="info" className="text-[10px]">
+                                                            Validasi Referensi
+                                                        </HaluvaBadge>
+                                                    )
                                                 )}
                                             </div>
                                         </td>
-                                    )}
-                                    {visibleSet.has('display_label') && (
-                                        <td className="font-medium">{col.display_label}</td>
                                     )}
                                     {visibleSet.has('data_type') && (
                                         <td>
@@ -811,22 +891,6 @@ export default function Show({
                                                 {!col.is_required && !col.is_unique_key && !col.is_sensitive && (
                                                     <span className="text-xs text-[var(--haluva-muted-text)]">
                                                         Opsional
-                                                    </span>
-                                                )}
-                                            </div>
-                                        </td>
-                                    )}
-                                    {visibleSet.has('owner') && (
-                                        <td className="text-xs text-[var(--haluva-muted-text)]">
-                                            <div className="flex flex-col gap-0.5">
-                                                <span>
-                                                    {col.owner_divisi
-                                                        ? `${col.owner_divisi.code} — ${col.owner_divisi.name}`
-                                                        : 'Umum'}
-                                                </span>
-                                                {col.relation_target && (
-                                                    <span className="text-[var(--haluva-action)]">
-                                                        Relasi: {formatFormatLabel(col.relation_target)}
                                                     </span>
                                                 )}
                                             </div>
@@ -959,41 +1023,28 @@ export default function Show({
             </Dialog>
 
             <Dialog open={columnDialogOpen} onOpenChange={setColumnDialogOpen}>
-                <DialogContent className="sm:max-w-lg">
+                <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
                     <DialogHeader>
-                        <DialogTitle>{editingColumn ? 'Edit Kolom Template' : 'Tambah Kolom Template'}</DialogTitle>
+                        <DialogTitle>{editingColumn ? 'Edit Kolom Templat' : 'Tambah Kolom Templat'}</DialogTitle>
                         <DialogDescription>
                             Versi: {template.name} (v{template.version})
                         </DialogDescription>
                     </DialogHeader>
                     <form onSubmit={submitColumn} className="space-y-4">
-                        <div className="grid gap-4 sm:grid-cols-2">
-                            <div className="space-y-2">
-                                <Label htmlFor="col-key">Kode Kolom</Label>
-                                <Input
-                                    id="col-key"
-                                    value={columnForm.data.column_key}
-                                    onChange={(e) => columnForm.setData('column_key', e.target.value)}
-                                    placeholder="kode_tenant"
-                                    required
-                                />
-                                {columnForm.errors.column_key && (
-                                    <p className="text-xs text-destructive">{columnForm.errors.column_key}</p>
-                                )}
-                            </div>
-                            <div className="space-y-2">
-                                <Label htmlFor="col-label">Nama Kolom</Label>
-                                <Input
-                                    id="col-label"
-                                    value={columnForm.data.display_label}
-                                    onChange={(e) => columnForm.setData('display_label', e.target.value)}
-                                    placeholder="Kode Tenant"
-                                    required
-                                />
-                                {columnForm.errors.display_label && (
-                                    <p className="text-xs text-destructive">{columnForm.errors.display_label}</p>
-                                )}
-                            </div>
+                        <div className="space-y-2">
+                            <Label htmlFor="col-label">Nama Kolom</Label>
+                            <Input
+                                id="col-label"
+                                value={columnForm.data.display_label}
+                                onChange={(e) => columnForm.setData('display_label', e.target.value)}
+                                placeholder="Contoh: Luas Kavling atau Nilai Kontrak"
+                                required
+                            />
+                            {(columnForm.errors.display_label || columnForm.errors.column_key) && (
+                                <p className="text-xs text-destructive">
+                                    {columnForm.errors.display_label || columnForm.errors.column_key}
+                                </p>
+                            )}
                         </div>
 
                         <div className="grid gap-4 sm:grid-cols-2">
@@ -1008,14 +1059,12 @@ export default function Show({
                                 />
                             </div>
                             <div className="space-y-2">
-                                <Label>Relasi Format Induk</Label>
-                                <SearchableSelect
-                                    value={columnForm.data.relation_target}
-                                    onValueChange={(v) => columnForm.setData('relation_target', v)}
-                                    pinnedOptions={[{ value: 'none', label: 'Tidak ada relasi' }]}
-                                    options={relationOptions}
-                                    placeholder="Pilih format induk..."
-                                    searchPlaceholder="Cari format..."
+                                <Label htmlFor="col-order">Urutan Kolom</Label>
+                                <Input
+                                    id="col-order"
+                                    type="number"
+                                    value={columnForm.data.sort_order}
+                                    onChange={(e) => columnForm.setData('sort_order', e.target.value)}
                                 />
                             </div>
                         </div>
@@ -1059,59 +1108,72 @@ export default function Show({
                             </div>
                         )}
 
-                        <div className="grid gap-4 sm:grid-cols-2">
-                            <div className="space-y-2">
-                                <Label>Divisi Pemilik (Opsional)</Label>
-                                <SearchableSelect
-                                    value={columnForm.data.owner_divisi_id}
-                                    onValueChange={(v) => columnForm.setData('owner_divisi_id', v)}
-                                    pinnedOptions={[{ value: 'none', label: 'Umum' }]}
-                                    options={divisiOptions}
-                                    placeholder="Pilih divisi..."
-                                    searchPlaceholder="Cari divisi..."
-                                />
-                            </div>
-                            <div className="space-y-2">
-                                <Label htmlFor="col-order">Urutan Kolom</Label>
-                                <Input
-                                    id="col-order"
-                                    type="number"
-                                    value={columnForm.data.sort_order}
-                                    onChange={(e) => columnForm.setData('sort_order', e.target.value)}
-                                />
-                            </div>
+                        <div className="space-y-1.5">
+                            <Label>Referensi Data Master (Opsional)</Label>
+                            <SearchableSelect
+                                value={columnForm.data.relation_target}
+                                onValueChange={(v) => columnForm.setData('relation_target', v)}
+                                pinnedOptions={[{ value: 'none', label: 'Tidak ada referensi' }]}
+                                options={MASTER_REFERENCE_OPTIONS}
+                                placeholder="Pilih data master referensi..."
+                                searchPlaceholder="Cari data master..."
+                            />
+                            <p className="text-xs text-[var(--haluva-muted-text)]">
+                                Pilih jika nilai kolom ini harus dicek terhadap Data Referensi (Tenant, Divisi, atau
+                                Kavling). Nilai yang belum terdaftar akan ditandai saat pemeriksaan PIC Master untuk
+                                dikonfirmasi ke divisi terkait.
+                            </p>
                         </div>
 
-                        <div className="flex flex-wrap gap-5 pt-1">
-                            <div className="flex items-center gap-2">
+                        <div className="space-y-2.5 rounded-lg border border-[var(--haluva-border)] bg-[var(--haluva-shell-surface)] p-3">
+                            <div className="flex items-start gap-2.5">
                                 <Checkbox
                                     id="col-required"
+                                    className="mt-0.5"
                                     checked={columnForm.data.is_required}
                                     onCheckedChange={(checked) => columnForm.setData('is_required', checked === true)}
                                 />
-                                <Label htmlFor="col-required" className="cursor-pointer font-normal">
-                                    Wajib diisi
-                                </Label>
+                                <div className="space-y-0.5">
+                                    <Label htmlFor="col-required" className="cursor-pointer font-medium">
+                                        Wajib diisi
+                                    </Label>
+                                    <p className="text-xs text-[var(--haluva-muted-text)]">
+                                        Baris yang kosong pada kolom ini akan ditandai perlu diperbaiki.
+                                    </p>
+                                </div>
                             </div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-start gap-2.5">
                                 <Checkbox
                                     id="col-unique"
+                                    className="mt-0.5"
                                     checked={columnForm.data.is_unique_key}
                                     onCheckedChange={(checked) => columnForm.setData('is_unique_key', checked === true)}
                                 />
-                                <Label htmlFor="col-unique" className="cursor-pointer font-normal">
-                                    Kunci unik
-                                </Label>
+                                <div className="space-y-0.5">
+                                    <Label htmlFor="col-unique" className="cursor-pointer font-medium">
+                                        Kunci unik
+                                    </Label>
+                                    <p className="text-xs text-[var(--haluva-muted-text)]">
+                                        Penanda identitas utama agar sistem bisa mendeteksi data ganda atau konflik saat
+                                        rekonsiliasi.
+                                    </p>
+                                </div>
                             </div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-start gap-2.5">
                                 <Checkbox
                                     id="col-sensitive"
+                                    className="mt-0.5"
                                     checked={columnForm.data.is_sensitive}
                                     onCheckedChange={(checked) => columnForm.setData('is_sensitive', checked === true)}
                                 />
-                                <Label htmlFor="col-sensitive" className="cursor-pointer font-normal">
-                                    Data sensitif
-                                </Label>
+                                <div className="space-y-0.5">
+                                    <Label htmlFor="col-sensitive" className="cursor-pointer font-medium">
+                                        Data sensitif
+                                    </Label>
+                                    <p className="text-xs text-[var(--haluva-muted-text)]">
+                                        Nilai kolom akan otomatis disensor bagi pengguna tanpa izin akses data sensitif.
+                                    </p>
+                                </div>
                             </div>
                         </div>
 
@@ -1162,21 +1224,22 @@ export default function Show({
                             sedangkan data pengajuan dan data bersama terdahulu tetap tersimpan dan dapat diakses.
                         </DialogDescription>
                     </DialogHeader>
-                    {columns.length === 0 && (
+                    {columns.length === 0 ? (
                         <Alert variant="destructive">
                             <AlertDescription>
-                                <strong>Peringatan:</strong> Templat ini belum memiliki kolom. Mengaktifkan templat
-                                kosong dapat menghambat divisi saat mengunggah laporan standar.
+                                <strong>Tidak dapat diaktifkan:</strong> Templat ini belum memiliki kolom. Tambahkan
+                                minimal satu kolom terlebih dahulu sebelum mengaktifkan templat ini.
                             </AlertDescription>
                         </Alert>
+                    ) : (
+                        <HaluvaCheckbox
+                            variant="card"
+                            checked={activateConfirmed}
+                            onChange={(e) => setActivateConfirmed(e.target.checked)}
+                            label="Konfirmasi pergantian versi aktif"
+                            description="Saya memahami bahwa versi templat aktif sebelumnya akan diarsipkan dan versi ini digunakan sebagai standar aktif untuk pengajuan berikutnya."
+                        />
                     )}
-                    <HaluvaCheckbox
-                        variant="card"
-                        checked={activateConfirmed}
-                        onChange={(e) => setActivateConfirmed(e.target.checked)}
-                        label="Konfirmasi pergantian versi aktif"
-                        description="Saya memahami bahwa versi templat aktif sebelumnya akan diarsipkan dan versi ini digunakan sebagai standar aktif untuk pengajuan berikutnya."
-                    />
                     <DialogFooter>
                         <HaluvaButton
                             variant="secondary"
@@ -1187,8 +1250,86 @@ export default function Show({
                         >
                             Batal
                         </HaluvaButton>
-                        <HaluvaButton variant="primary" disabled={!activateConfirmed} onClick={confirmActivateVersion}>
+                        <HaluvaButton
+                            variant="primary"
+                            disabled={columns.length === 0 || !activateConfirmed}
+                            onClick={confirmActivateVersion}
+                        >
                             Ya, Aktifkan Versi Ini
+                        </HaluvaButton>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            {/* Katalog Kolom Dialog */}
+            <Dialog open={catalogDialogOpen} onOpenChange={setCatalogDialogOpen}>
+                <DialogContent className="sm:max-w-xl">
+                    <DialogHeader>
+                        <DialogTitle>Katalog Kolom Standar</DialogTitle>
+                        <DialogDescription>
+                            Gunakan kembali definisi kolom yang sudah tersedia di templat lain agar standar penamaan dan
+                            validasi tetap konsisten.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-3">
+                        <div className="relative">
+                            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-[var(--haluva-muted-text)]" />
+                            <Input
+                                value={catalogSearch}
+                                onChange={(e) => setCatalogSearch(e.target.value)}
+                                placeholder="Cari nama kolom atau kode kolom..."
+                                className="pl-8"
+                            />
+                        </div>
+                        <div className="max-h-72 divide-y divide-[var(--haluva-border)] overflow-y-auto rounded-lg border border-[var(--haluva-border)]">
+                            {filteredCatalog.length === 0 ? (
+                                <div className="px-4 py-6 text-center text-sm text-[var(--haluva-muted-text)]">
+                                    Kolom tidak ditemukan di katalog.
+                                </div>
+                            ) : (
+                                filteredCatalog.map((col) => {
+                                    const alreadyAdded = existingColumnKeys.has(col.column_key);
+                                    return (
+                                        <div
+                                            key={col.column_key}
+                                            className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                                        >
+                                            <div className="min-w-0">
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    <span className="text-sm font-medium text-[var(--haluva-text-color)]">
+                                                        {col.display_label}
+                                                    </span>
+                                                    <span className="font-mono text-xs text-[var(--haluva-muted-text)]">
+                                                        {col.column_key}
+                                                    </span>
+                                                    <HaluvaBadge variant="neutral">{col.data_type}</HaluvaBadge>
+                                                </div>
+                                                {col.validation_rules?.description && (
+                                                    <p className="mt-0.5 line-clamp-1 text-xs text-[var(--haluva-muted-text)]">
+                                                        {col.validation_rules.description}
+                                                    </p>
+                                                )}
+                                            </div>
+                                            {alreadyAdded ? (
+                                                <HaluvaBadge variant="success">Sudah ada</HaluvaBadge>
+                                            ) : (
+                                                <HaluvaButton
+                                                    variant="secondary"
+                                                    size="sm"
+                                                    onClick={() => applyFromCatalog(col)}
+                                                >
+                                                    Gunakan
+                                                </HaluvaButton>
+                                            )}
+                                        </div>
+                                    );
+                                })
+                            )}
+                        </div>
+                    </div>
+                    <DialogFooter>
+                        <HaluvaButton variant="secondary" onClick={() => setCatalogDialogOpen(false)}>
+                            Tutup
                         </HaluvaButton>
                     </DialogFooter>
                 </DialogContent>

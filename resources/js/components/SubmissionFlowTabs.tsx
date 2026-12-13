@@ -1,4 +1,5 @@
-import { Link, usePage } from '@inertiajs/react';
+import { Badge as HaluvaBadge, Tabs as HaluvaTabs } from '@haluvatech/design-system/react';
+import { Link, router, usePage } from '@inertiajs/react';
 import { Eye, FileSpreadsheet, GitCompareArrows, Upload } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
@@ -10,10 +11,42 @@ interface SubmissionFlowTabsProps {
 
 export default function SubmissionFlowTabs({ active }: SubmissionFlowTabsProps) {
     const { props } = usePage<SharedProps>();
+    const user = props.auth?.user;
     const can = props.auth?.can;
+    const isAdminOrTI = user?.role === 'admin' || user?.role === 'ti';
     const canSubmit = Boolean(can?.submitData);
     const canReconcile = Boolean(can?.reconcileData);
     const isReadOnlyViewer = !canSubmit && !canReconcile;
+
+    if (isAdminOrTI) {
+        const adminTabs = [
+            { value: 'status', label: 'Status Pengajuan', href: '/submissions/status' },
+            { value: 'reconciliation', label: 'Rekonsiliasi & Terbit', href: '/reconciliation' },
+            ...(canSubmit ? [{ value: 'upload', label: 'Unggah & Input', href: '/submissions' }] : []),
+        ];
+
+        return (
+            <HaluvaTabs
+                ariaLabel="Navigasi alur pengajuan data"
+                value={active}
+                tabs={adminTabs}
+                onChange={(val) => {
+                    const target = adminTabs.find((t) => t.value === val);
+                    if (target && val !== active) {
+                        router.visit(target.href);
+                    }
+                }}
+                trailing={
+                    isReadOnlyViewer ? (
+                        <HaluvaBadge variant="neutral" className="gap-1.5">
+                            <Eye className="size-3.5" />
+                            Mode Pelihat (Admin)
+                        </HaluvaBadge>
+                    ) : undefined
+                }
+            />
+        );
+    }
 
     const steps = [
         {
