@@ -4,12 +4,29 @@ import {
     Card as HaluvaCard,
     Checkbox as HaluvaCheckbox,
     DataGrid as HaluvaDataGrid,
-    EmptyState as HaluvaEmptyState,
+    DataGridActiveFilters,
+    DataGridColumnVisibility,
+    DataGridEmptyRow,
+    DataGridFilter,
+    DataGridPagination,
+    DataGridRowActions,
+    DataGridSearch,
+    DataGridSort,
+    DataGridSortHeader,
+    DataGridTitle,
+    DataGridToolbar,
+    DataGridToolbarSeparator,
     Input as HaluvaInput,
     Text as HaluvaText,
+    type DataGridActiveFilterChip,
+    type DataGridColumnOption,
+    type DataGridFilterGroup,
+    type DataGridSortOption,
+    type DataGridSortState,
+    useDataGridColumnVisibility,
 } from '@haluvatech/design-system/react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { ArrowLeft, Copy, Pencil, Plus, Power, Search, TableProperties, Trash2 } from 'lucide-react';
+import { ArrowLeft, Copy, Pencil, Plus, Power, Trash2 } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -23,12 +40,11 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
-import { IconTooltip } from '@/components/ui/icon-tooltip';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
 import AppLayout from '@/layouts/AppLayout';
-import { formatDateTime } from '@/lib/format';
+import { formatDateTime, formatNumber } from '@/lib/format';
 import {
     type ColumnDataType,
     type DataDictionaryColumn,
@@ -56,6 +72,23 @@ const DATA_TYPE_OPTIONS: SearchableSelectOption[] = [
 function formatFormatLabel(code: string): string {
     return code.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
+
+const SHOW_COL_OPTIONS: DataGridColumnOption[] = [
+    { id: 'sort_order', label: 'Urutan', hideable: true },
+    { id: 'column_key', label: 'Kode kolom', hideable: false },
+    { id: 'display_label', label: 'Nama kolom', hideable: false },
+    { id: 'data_type', label: 'Tipe & validasi', hideable: true },
+    { id: 'rules', label: 'Aturan', hideable: true },
+    { id: 'owner', label: 'Divisi & relasi', hideable: true },
+];
+const SHOW_DEFAULT_COLS = SHOW_COL_OPTIONS.map((c) => c.id);
+
+const SHOW_SORT_OPTIONS: DataGridSortOption[] = [
+    { key: 'sort_order', label: 'Urutan', ascLabel: 'Terkecil', descLabel: 'Terbesar' },
+    { key: 'column_key', label: 'Kode kolom', ascLabel: 'A–Z', descLabel: 'Z–A' },
+    { key: 'display_label', label: 'Nama kolom', ascLabel: 'A–Z', descLabel: 'Z–A' },
+    { key: 'data_type', label: 'Tipe data', ascLabel: 'A–Z', descLabel: 'Z–A' },
+];
 
 export default function Show({
     template,
@@ -106,21 +139,79 @@ export default function Show({
     const [deletingColumn, setDeletingColumn] = useState<DataDictionaryColumn | null>(null);
 
     const [colSearch, setColSearch] = useState('');
-    const [colTypeFilter, setColTypeFilter] = useState('all');
-    const [colRuleFilter, setColRuleFilter] = useState('all');
+    const [colFilters, setColFilters] = useState<Record<string, string | string[]>>({ type: '', rule: '' });
+    const [colSort, setColSort] = useState<DataGridSortState | null>({ key: 'sort_order', direction: 'asc' });
+    const [visibleCols, setVisibleCols] = useDataGridColumnVisibility('sier:template-cols:visible', SHOW_DEFAULT_COLS);
+    const [page, setPage] = useState(1);
+    const [pageSize, setPageSize] = useState(25);
+
+    const visibleSet = useMemo(() => new Set(visibleCols), [visibleCols]);
+
+    const colFilterGroups = useMemo<DataGridFilterGroup[]>(
+        () => [
+            {
+                key: 'type',
+                label: 'Tipe data',
+                options: DATA_TYPE_OPTIONS.map((o) => ({ value: o.value, label: o.label })),
+            },
+            {
+                key: 'rule',
+                label: 'Aturan',
+                options: [
+                    { value: 'required', label: 'Wajib diisi' },
+                    { value: 'optional', label: 'Opsional' },
+                    { value: 'unique', label: 'Kunci unik' },
+                    { value: 'sensitive', label: 'Data sensitif' },
+                ],
+            },
+        ],
+        [],
+    );
+
+    const activeFilterChips = useMemo<DataGridActiveFilterChip[]>(() => {
+        const chips: DataGridActiveFilterChip[] = [];
+        const t = typeof colFilters.type === 'string' ? colFilters.type : '';
+        const r = typeof colFilters.rule === 'string' ? colFilters.rule : '';
+        if (t) {
+            const label = DATA_TYPE_OPTIONS.find((o) => o.value === t)?.label ?? t;
+            chips.push({ key: `type:${t}`, groupKey: 'type', groupLabel: 'Tipe data', label });
+        }
+        if (r) {
+            const label = colFilterGroups[1].options.find((o) => o.value === r)?.label ?? r;
+            chips.push({ key: `rule:${r}`, groupKey: 'rule', groupLabel: 'Aturan', label });
+        }
+        return chips;
+    }, [colFilters, colFilterGroups]);
 
     const filteredColumns = useMemo(() => {
         const q = colSearch.trim().toLowerCase();
-        return columns.filter((col) => {
-            if (colTypeFilter !== 'all' && col.data_type !== colTypeFilter) return false;
-            if (colRuleFilter === 'required' && !col.is_required) return false;
-            if (colRuleFilter === 'optional' && col.is_required) return false;
-            if (colRuleFilter === 'sensitive' && !col.is_sensitive) return false;
-            if (colRuleFilter === 'unique' && !col.is_unique_key) return false;
+        const t = typeof colFilters.type === 'string' ? colFilters.type : '';
+        const r = typeof colFilters.rule === 'string' ? colFilters.rule : '';
+        const list = columns.filter((col) => {
+            if (t && col.data_type !== t) return false;
+            if (r === 'required' && !col.is_required) return false;
+            if (r === 'optional' && col.is_required) return false;
+            if (r === 'sensitive' && !col.is_sensitive) return false;
+            if (r === 'unique' && !col.is_unique_key) return false;
             if (!q) return true;
             return col.column_key.toLowerCase().includes(q) || col.display_label.toLowerCase().includes(q);
         });
-    }, [columns, colSearch, colTypeFilter, colRuleFilter]);
+        if (!colSort) return list;
+        const mul = colSort.direction === 'asc' ? 1 : -1;
+        return [...list].sort((a, b) => {
+            if (colSort.key === 'sort_order') return (a.sort_order - b.sort_order) * mul;
+            if (colSort.key === 'column_key') return a.column_key.localeCompare(b.column_key, 'id') * mul;
+            if (colSort.key === 'data_type') return a.data_type.localeCompare(b.data_type, 'id') * mul;
+            return a.display_label.localeCompare(b.display_label, 'id') * mul;
+        });
+    }, [columns, colSearch, colFilters, colSort]);
+
+    const totalPages = Math.max(1, Math.ceil(filteredColumns.length / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const paginatedColumns = useMemo(
+        () => filteredColumns.slice((safePage - 1) * pageSize, safePage * pageSize),
+        [filteredColumns, safePage, pageSize],
+    );
 
     const versionForm = useForm({
         entity_type: template.entity_type,
@@ -467,79 +558,162 @@ export default function Show({
                     )}
                 </HaluvaCard>
 
-                {/* Column Header & Toolbar */}
-                <div className="space-y-3">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div>
-                            <HaluvaText as="h3" variant="label" className="flex items-center gap-2 font-semibold">
-                                <TableProperties className="size-4 text-[var(--haluva-action)]" />
-                                Pengaturan Kolom Templat Dokumen
-                            </HaluvaText>
-                            <HaluvaText as="p" variant="caption" muted>
-                                Definisikan kode kolom, nama kolom, tipe data, aturan validasi, dan urutan kolom.
-                            </HaluvaText>
-                        </div>
-                        <HaluvaButton variant="primary" size="md" onClick={openAddColumn}>
-                            <Plus className="size-3.5" />
-                            Tambah Kolom
-                        </HaluvaButton>
-                    </div>
-
-                    {columns.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-2">
-                            <HaluvaInput
-                                value={colSearch}
-                                onChange={(e) => setColSearch(e.target.value)}
-                                placeholder="Cari kode atau nama kolom..."
-                                aria-label="Cari kode atau nama kolom"
-                                leading={<Search />}
-                                fieldClassName="w-full sm:w-64"
-                            />
-                            <SearchableSelect
-                                value={colTypeFilter}
-                                onValueChange={setColTypeFilter}
-                                pinnedOptions={[{ value: 'all', label: 'Semua Tipe Data' }]}
-                                options={DATA_TYPE_OPTIONS}
-                                placeholder="Semua Tipe Data"
-                                className="w-44"
-                            />
-                            <SearchableSelect
-                                value={colRuleFilter}
-                                onValueChange={setColRuleFilter}
-                                pinnedOptions={[{ value: 'all', label: 'Semua Aturan' }]}
-                                options={[
-                                    { value: 'required', label: 'Wajib Diisi' },
-                                    { value: 'optional', label: 'Opsional' },
-                                    { value: 'unique', label: 'Kunci Unik' },
-                                    { value: 'sensitive', label: 'Data Sensitif' },
-                                ]}
-                                placeholder="Semua Aturan"
-                                className="w-44"
-                            />
-                            {(colSearch || colTypeFilter !== 'all' || colRuleFilter !== 'all') && (
-                                <HaluvaButton
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => {
-                                        setColSearch('');
-                                        setColTypeFilter('all');
-                                        setColRuleFilter('all');
-                                    }}
+                {/* Column DataGrid */}
+                <HaluvaDataGrid
+                    label="Daftar Kolom Templat Dokumen"
+                    toolbar={
+                        <DataGridToolbar
+                            left={
+                                <DataGridTitle
+                                    title="Pengaturan kolom templat"
+                                    count={`${formatNumber(columns.length)} kolom`}
+                                />
+                            }
+                            right={
+                                <>
+                                    <DataGridFilter
+                                        groups={colFilterGroups}
+                                        value={colFilters}
+                                        onChange={(next) => {
+                                            setColFilters(next);
+                                            setPage(1);
+                                        }}
+                                        onReset={() => {
+                                            setColFilters({ type: '', rule: '' });
+                                            setPage(1);
+                                        }}
+                                        labels={{
+                                            tooltip: 'Filter data',
+                                            title: 'Filter kolom',
+                                            all: 'Semua',
+                                            reset: 'Atur ulang',
+                                        }}
+                                    />
+                                    <DataGridColumnVisibility
+                                        columns={SHOW_COL_OPTIONS}
+                                        visibleColumns={visibleCols}
+                                        onChange={setVisibleCols}
+                                        defaultVisibleColumns={SHOW_DEFAULT_COLS}
+                                        labels={{
+                                            tooltip: 'Atur kolom',
+                                            title: 'Atur kolom',
+                                            showAll: 'Tampilkan semua',
+                                            reset: 'Kembali ke bawaan',
+                                        }}
+                                    />
+                                    <DataGridSort
+                                        options={SHOW_SORT_OPTIONS}
+                                        value={colSort}
+                                        onChange={(next) => {
+                                            setColSort(next);
+                                            setPage(1);
+                                        }}
+                                        labels={{
+                                            tooltip: 'Urutkan data',
+                                            title: 'Urutkan berdasarkan',
+                                            reset: 'Kembalikan bawaan',
+                                        }}
+                                    />
+                                    <DataGridSearch
+                                        value={colSearch}
+                                        onChange={(val) => {
+                                            setColSearch(val);
+                                            setPage(1);
+                                        }}
+                                        placeholder="Cari kode atau nama kolom..."
+                                        tooltip="Cari data"
+                                        clearLabel="Hapus pencarian"
+                                    />
+                                    <DataGridToolbarSeparator />
+                                    <HaluvaButton variant="primary" size="md" onClick={openAddColumn}>
+                                        <Plus className="size-3.5" />
+                                        Tambah Kolom
+                                    </HaluvaButton>
+                                </>
+                            }
+                        />
+                    }
+                    activeFilters={
+                        <DataGridActiveFilters
+                            chips={activeFilterChips}
+                            onRemove={(chip) => {
+                                if (chip.groupKey) {
+                                    setColFilters((prev) => ({ ...prev, [chip.groupKey!]: '' }));
+                                    setPage(1);
+                                }
+                            }}
+                            onReset={() => {
+                                setColFilters({ type: '', rule: '' });
+                                setPage(1);
+                            }}
+                            resetLabel="Hapus filter"
+                        />
+                    }
+                    footer={
+                        <DataGridPagination
+                            page={safePage}
+                            pageSize={pageSize}
+                            totalItems={filteredColumns.length}
+                            pageSizeOptions={[10, 25, 50, 100]}
+                            onPageChange={setPage}
+                            onPageSizeChange={(n) => {
+                                setPageSize(n);
+                                setPage(1);
+                            }}
+                            labels={{
+                                summary: ({ from, to, total }) =>
+                                    `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} kolom`,
+                                rowsPerPage: 'Baris per halaman',
+                                previous: 'Halaman sebelumnya',
+                                next: 'Halaman berikutnya',
+                                navigation: 'Navigasi halaman kolom',
+                            }}
+                        />
+                    }
+                >
+                    <thead>
+                        <tr>
+                            {visibleSet.has('sort_order') && (
+                                <DataGridSortHeader
+                                    sortKey="sort_order"
+                                    sort={colSort}
+                                    onSortChange={setColSort}
+                                    className="w-20"
                                 >
-                                    Reset Filter
-                                </HaluvaButton>
+                                    Urutan
+                                </DataGridSortHeader>
                             )}
-                        </div>
-                    )}
-
-                    {filteredColumns.length === 0 ? (
-                        <HaluvaCard>
-                            <HaluvaEmptyState
+                            {visibleSet.has('column_key') && (
+                                <DataGridSortHeader sortKey="column_key" sort={colSort} onSortChange={setColSort}>
+                                    Kode kolom
+                                </DataGridSortHeader>
+                            )}
+                            {visibleSet.has('display_label') && (
+                                <DataGridSortHeader sortKey="display_label" sort={colSort} onSortChange={setColSort}>
+                                    Nama kolom
+                                </DataGridSortHeader>
+                            )}
+                            {visibleSet.has('data_type') && (
+                                <DataGridSortHeader sortKey="data_type" sort={colSort} onSortChange={setColSort}>
+                                    Tipe &amp; validasi
+                                </DataGridSortHeader>
+                            )}
+                            {visibleSet.has('rules') && <th scope="col">Aturan</th>}
+                            {visibleSet.has('owner') && <th scope="col">Divisi &amp; relasi</th>}
+                            <th scope="col" className="haluva-data-grid__actions w-24">
+                                Aksi
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {paginatedColumns.length === 0 ? (
+                            <DataGridEmptyRow
+                                colSpan={visibleCols.length + 1}
                                 title={columns.length === 0 ? 'Belum ada kolom' : 'Kolom tidak ditemukan'}
                                 description={
                                     columns.length === 0
-                                        ? 'Belum ada kolom yang diatur pada versi templat ini. Tambahkan kolom untuk menyusun struktur dokumen.'
-                                        : 'Tidak ada kolom yang cocok dengan pencarian atau filter yang dipilih.'
+                                        ? 'Tambahkan kolom pertama untuk menyusun struktur dokumen.'
+                                        : 'Coba gunakan kata kunci lain atau ubah filter.'
                                 }
                                 action={
                                     columns.length === 0 ? (
@@ -547,40 +721,30 @@ export default function Show({
                                             <Plus className="size-3.5" />
                                             Tambah Kolom
                                         </HaluvaButton>
-                                    ) : undefined
+                                    ) : (
+                                        <HaluvaButton
+                                            variant="secondary"
+                                            size="sm"
+                                            onClick={() => {
+                                                setColSearch('');
+                                                setColFilters({ type: '', rule: '' });
+                                                setPage(1);
+                                            }}
+                                        >
+                                            Hapus filter
+                                        </HaluvaButton>
+                                    )
                                 }
                             />
-                        </HaluvaCard>
-                    ) : (
-                        <HaluvaDataGrid
-                            label="Daftar Kolom Templat Dokumen"
-                            footer={
-                                <HaluvaText as="span" variant="caption" muted>
-                                    Menampilkan {filteredColumns.length} dari {columns.length} kolom
-                                </HaluvaText>
-                            }
-                        >
-                            <thead>
-                                <tr>
-                                    <th scope="col" className="w-16">
-                                        Urutan
-                                    </th>
-                                    <th scope="col">Kode Kolom</th>
-                                    <th scope="col">Nama Kolom</th>
-                                    <th scope="col">Tipe &amp; Validasi</th>
-                                    <th scope="col">Aturan</th>
-                                    <th scope="col">Divisi &amp; Relasi</th>
-                                    <th scope="col" className="haluva-data-grid__actions">
-                                        Aksi
-                                    </th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {filteredColumns.map((col) => (
-                                    <tr key={col.id}>
-                                        <td className="font-mono text-xs text-[var(--haluva-muted-text)]">
+                        ) : (
+                            paginatedColumns.map((col) => (
+                                <tr key={col.id}>
+                                    {visibleSet.has('sort_order') && (
+                                        <td className="font-mono text-xs text-[var(--haluva-muted-text)] tabular-nums">
                                             #{col.sort_order}
                                         </td>
+                                    )}
+                                    {visibleSet.has('column_key') && (
                                         <td className="font-mono text-xs">
                                             <div className="flex flex-wrap items-center gap-1.5">
                                                 <span>{col.column_key}</span>
@@ -597,7 +761,11 @@ export default function Show({
                                                 )}
                                             </div>
                                         </td>
+                                    )}
+                                    {visibleSet.has('display_label') && (
                                         <td className="font-medium">{col.display_label}</td>
+                                    )}
+                                    {visibleSet.has('data_type') && (
                                         <td>
                                             <div className="flex flex-col items-start gap-1">
                                                 <HaluvaBadge variant="neutral">{col.data_type}</HaluvaBadge>
@@ -629,6 +797,8 @@ export default function Show({
                                                 ) : null}
                                             </div>
                                         </td>
+                                    )}
+                                    {visibleSet.has('rules') && (
                                         <td>
                                             <div className="flex flex-wrap gap-1">
                                                 {col.is_required && <HaluvaBadge variant="neutral">Wajib</HaluvaBadge>}
@@ -645,6 +815,8 @@ export default function Show({
                                                 )}
                                             </div>
                                         </td>
+                                    )}
+                                    {visibleSet.has('owner') && (
                                         <td className="text-xs text-[var(--haluva-muted-text)]">
                                             <div className="flex flex-col gap-0.5">
                                                 <span>
@@ -659,36 +831,34 @@ export default function Show({
                                                 )}
                                             </div>
                                         </td>
-                                        <td className="haluva-data-grid__actions">
-                                            <div className="inline-flex justify-end gap-1">
-                                                <IconTooltip label="Edit kolom">
-                                                    <HaluvaButton
-                                                        variant="ghost"
-                                                        size="sm"
-                                                        onClick={() => openEditColumn(col)}
-                                                        aria-label={`Edit kolom ${col.column_key}`}
-                                                    >
-                                                        <Pencil className="size-3.5" />
-                                                    </HaluvaButton>
-                                                </IconTooltip>
-                                                <IconTooltip label="Hapus kolom">
-                                                    <HaluvaButton
-                                                        variant="ghost"
-                                                        size="sm"
-                                                        onClick={() => setDeletingColumn(col)}
-                                                        aria-label={`Hapus kolom ${col.column_key}`}
-                                                    >
-                                                        <Trash2 className="size-3.5 text-[var(--haluva-danger-text)]" />
-                                                    </HaluvaButton>
-                                                </IconTooltip>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </HaluvaDataGrid>
-                    )}
-                </div>
+                                    )}
+                                    <td className="haluva-data-grid__actions">
+                                        <DataGridRowActions
+                                            label="Aksi"
+                                            ariaLabel={`Aksi kolom ${col.display_label}`}
+                                            items={[
+                                                {
+                                                    key: 'edit',
+                                                    label: 'Edit kolom',
+                                                    icon: <Pencil className="size-3.5" />,
+                                                    onSelect: () => openEditColumn(col),
+                                                },
+                                                {
+                                                    key: 'delete',
+                                                    label: 'Hapus kolom',
+                                                    icon: <Trash2 className="size-3.5" />,
+                                                    destructive: true,
+                                                    separatorBefore: true,
+                                                    onSelect: () => setDeletingColumn(col),
+                                                },
+                                            ]}
+                                        />
+                                    </td>
+                                </tr>
+                            ))
+                        )}
+                    </tbody>
+                </HaluvaDataGrid>
             </div>
 
             <Dialog open={editVersionOpen} onOpenChange={setEditVersionOpen}>

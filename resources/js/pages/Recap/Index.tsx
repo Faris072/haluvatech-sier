@@ -3,13 +3,28 @@ import {
     Button as HaluvaButton,
     Card as HaluvaCard,
     DataGrid as HaluvaDataGrid,
-    EmptyState as HaluvaEmptyState,
+    DataGridActiveFilters,
+    DataGridColumnVisibility,
+    DataGridEmptyRow,
+    DataGridFilter,
+    DataGridPagination,
+    DataGridSearch,
+    DataGridSort,
+    DataGridSortHeader,
+    DataGridTitle,
+    DataGridToolbar,
     Input as HaluvaInput,
     Text as HaluvaText,
+    type DataGridActiveFilterChip,
+    type DataGridColumnOption,
+    type DataGridFilterGroup,
+    type DataGridSortOption,
+    type DataGridSortState,
+    useDataGridColumnVisibility,
 } from '@haluvatech/design-system/react';
 import { Head, router, usePage } from '@inertiajs/react';
 import { BellRing, Building, CheckCircle2, Download, FileSpreadsheet, Layers, MapPin, Zap } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import { Badge } from '@/components/ui/badge';
@@ -38,6 +53,38 @@ const CARD_META: { key: EntityType; icon: typeof Building }[] = [
     { key: 'utilitas', icon: Zap },
 ];
 
+const RECAP_COLUMNS: DataGridColumnOption[] = [
+    { id: 'divisi', label: 'Divisi', hideable: false },
+    { id: 'submitted', label: 'Pengajuan dikirim', hideable: true },
+    { id: 'total_rows', label: 'Total baris', hideable: true },
+    { id: 'published', label: 'Terbit', hideable: true },
+    { id: 'conflicts', label: 'Konflik', hideable: true },
+    { id: 'status', label: 'Status', hideable: true },
+];
+const RECAP_DEFAULT_COLS = RECAP_COLUMNS.map((c) => c.id);
+
+const RECAP_SORT_OPTIONS: DataGridSortOption[] = [
+    { key: 'divisi', label: 'Divisi', ascLabel: 'A–Z', descLabel: 'Z–A' },
+    { key: 'submitted', label: 'Pengajuan dikirim', ascLabel: 'Terkecil', descLabel: 'Terbesar' },
+    { key: 'total_rows', label: 'Total baris', ascLabel: 'Terkecil', descLabel: 'Terbesar' },
+    { key: 'published', label: 'Terbit', ascLabel: 'Terkecil', descLabel: 'Terbesar' },
+    { key: 'conflicts', label: 'Konflik', ascLabel: 'Terkecil', descLabel: 'Terbesar' },
+];
+
+function getRecapStatus(div: RecapSummary['divisions'][number]) {
+    const hasSubmitted = div.submitted_batches > 0;
+    if (!hasSubmitted) {
+        return div.total_rows > 0
+            ? { key: 'draft', label: 'Draf', variant: 'neutral' as const }
+            : { key: 'not_submitted', label: 'Belum Mengirim', variant: 'neutral' as const };
+    }
+    if (div.conflict_rows > 0) return { key: 'conflict', label: 'Konflik', variant: 'caution' as const };
+    if ((div.needs_evidence_rows ?? 0) > 0)
+        return { key: 'needs_evidence', label: 'Menunggu Bukti', variant: 'warning' as const };
+    if (div.is_complete) return { key: 'complete', label: 'Selesai', variant: 'success' as const };
+    return { key: 'in_progress', label: 'Dalam Proses', variant: 'info' as const };
+}
+
 export default function Index({ summary, instansis, filters }: RecapIndexProps) {
     const { props } = usePage<SharedProps>();
     const user = props.auth?.user;
@@ -49,6 +96,65 @@ export default function Index({ summary, instansis, filters }: RecapIndexProps) 
         filters?.instansi_id ?? (summary.instansi_id ? String(summary.instansi_id) : 'all'),
     );
     const [sendingRemind, setSendingRemind] = useState(false);
+    const [divSearch, setDivSearch] = useState('');
+    const [divFilters, setDivFilters] = useState<Record<string, string | string[]>>({ status: '' });
+    const [divSort, setDivSort] = useState<DataGridSortState | null>({ key: 'divisi', direction: 'asc' });
+    const [visibleCols, setVisibleCols] = useDataGridColumnVisibility('sier:recap:columns', RECAP_DEFAULT_COLS);
+    const [page, setPage] = useState(1);
+    const [pageSize, setPageSize] = useState(10);
+
+    const visibleSet = useMemo(() => new Set(visibleCols), [visibleCols]);
+
+    const statusFilterGroups = useMemo<DataGridFilterGroup[]>(
+        () => [
+            {
+                key: 'status',
+                label: 'Status divisi',
+                options: [
+                    { value: 'complete', label: 'Selesai' },
+                    { value: 'in_progress', label: 'Dalam Proses' },
+                    { value: 'conflict', label: 'Konflik' },
+                    { value: 'needs_evidence', label: 'Menunggu Bukti' },
+                    { value: 'draft', label: 'Draf' },
+                    { value: 'not_submitted', label: 'Belum Mengirim' },
+                ],
+            },
+        ],
+        [],
+    );
+
+    const activeFilterChips = useMemo<DataGridActiveFilterChip[]>(() => {
+        const s = typeof divFilters.status === 'string' ? divFilters.status : '';
+        if (!s) return [];
+        const opt = statusFilterGroups[0].options.find((o) => o.value === s);
+        return opt ? [{ key: `status:${s}`, groupKey: 'status', groupLabel: 'Status', label: opt.label }] : [];
+    }, [divFilters, statusFilterGroups]);
+
+    const filteredDivisions = useMemo(() => {
+        const q = divSearch.trim().toLowerCase();
+        const st = typeof divFilters.status === 'string' ? divFilters.status : '';
+        const list = summary.divisions.filter((div) => {
+            if (st && getRecapStatus(div).key !== st) return false;
+            if (q && !`${div.divisi_code} ${div.divisi_name}`.toLowerCase().includes(q)) return false;
+            return true;
+        });
+        if (!divSort) return list;
+        const mul = divSort.direction === 'asc' ? 1 : -1;
+        return [...list].sort((a, b) => {
+            if (divSort.key === 'submitted') return (a.submitted_batches - b.submitted_batches) * mul;
+            if (divSort.key === 'total_rows') return (a.total_rows - b.total_rows) * mul;
+            if (divSort.key === 'published') return (a.published_rows - b.published_rows) * mul;
+            if (divSort.key === 'conflicts') return (a.conflict_rows - b.conflict_rows) * mul;
+            return `${a.divisi_code} ${a.divisi_name}`.localeCompare(`${b.divisi_code} ${b.divisi_name}`, 'id') * mul;
+        });
+    }, [summary.divisions, divSearch, divFilters, divSort]);
+
+    const totalPages = Math.max(1, Math.ceil(filteredDivisions.length / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const paginatedDivisions = useMemo(
+        () => filteredDivisions.slice((safePage - 1) * pageSize, safePage * pageSize),
+        [filteredDivisions, safePage, pageSize],
+    );
 
     const applyFilter = (nextPeriod: string, nextInstansi: string) => {
         router.get(
@@ -180,69 +286,195 @@ export default function Index({ summary, instansis, filters }: RecapIndexProps) 
                 </HaluvaCard>
 
                 {/* Division Completeness DataGrid */}
-                <div className="space-y-2.5">
-                    <HaluvaText as="h3" variant="label" className="font-semibold">
-                        Kelengkapan Pengajuan Setiap Divisi
-                    </HaluvaText>
-
-                    {summary.divisions.length === 0 ? (
-                        <HaluvaCard>
-                            <HaluvaEmptyState
-                                title="Belum ada data divisi"
-                                description={`Belum ada divisi aktif yang tercatat untuk periode ${formattedPeriod}.`}
-                            />
-                        </HaluvaCard>
-                    ) : (
-                        <HaluvaDataGrid
-                            label="Kelengkapan Pengajuan Setiap Divisi"
-                            footer={
-                                <HaluvaText as="span" variant="caption" muted>
-                                    Menampilkan {formatNumber(summary.divisions.length)} divisi untuk periode{' '}
-                                    {formattedPeriod}
-                                </HaluvaText>
+                <HaluvaDataGrid
+                    label="Kelengkapan Pengajuan Setiap Divisi"
+                    toolbar={
+                        <DataGridToolbar
+                            left={
+                                <DataGridTitle
+                                    title="Kelengkapan pengajuan setiap divisi"
+                                    count={`${formatNumber(summary.divisions.length)} divisi`}
+                                />
                             }
-                        >
-                            <thead>
-                                <tr>
-                                    <th scope="col">Divisi</th>
-                                    <th scope="col" className="haluva-data-grid__number">
-                                        Pengajuan Dikirim
-                                    </th>
-                                    <th scope="col" className="haluva-data-grid__number">
-                                        Total Baris
-                                    </th>
-                                    <th scope="col" className="haluva-data-grid__number">
-                                        Terbit
-                                    </th>
-                                    <th scope="col" className="haluva-data-grid__number">
-                                        Konflik
-                                    </th>
-                                    <th scope="col">Status</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {summary.divisions.map((div) => {
-                                    const hasSubmitted = div.submitted_batches > 0;
-                                    const statusBadge = !hasSubmitted
-                                        ? {
-                                              label: div.total_rows > 0 ? 'Draf' : 'Belum Mengirim',
-                                              variant: 'neutral' as const,
-                                          }
-                                        : div.conflict_rows > 0
-                                          ? {
-                                                label: 'Konflik',
-                                                variant: 'caution' as const,
-                                            }
-                                          : (div.needs_evidence_rows ?? 0) > 0
-                                            ? {
-                                                  label: 'Menunggu Bukti',
-                                                  variant: 'warning' as const,
-                                              }
-                                            : div.is_complete
-                                              ? { label: 'Selesai', variant: 'success' as const }
-                                              : { label: 'Dalam Proses', variant: 'info' as const };
-                                    return (
-                                        <tr key={div.divisi_id}>
+                            right={
+                                <>
+                                    <DataGridFilter
+                                        groups={statusFilterGroups}
+                                        value={divFilters}
+                                        onChange={(next) => {
+                                            setDivFilters(next);
+                                            setPage(1);
+                                        }}
+                                        onReset={() => {
+                                            setDivFilters({ status: '' });
+                                            setPage(1);
+                                        }}
+                                        labels={{
+                                            tooltip: 'Filter data',
+                                            title: 'Filter data',
+                                            all: 'Semua',
+                                            reset: 'Atur ulang',
+                                        }}
+                                    />
+                                    <DataGridColumnVisibility
+                                        columns={RECAP_COLUMNS}
+                                        visibleColumns={visibleCols}
+                                        onChange={setVisibleCols}
+                                        defaultVisibleColumns={RECAP_DEFAULT_COLS}
+                                        labels={{
+                                            tooltip: 'Atur kolom',
+                                            title: 'Atur kolom',
+                                            showAll: 'Tampilkan semua',
+                                            reset: 'Kembali ke bawaan',
+                                        }}
+                                    />
+                                    <DataGridSort
+                                        options={RECAP_SORT_OPTIONS}
+                                        value={divSort}
+                                        onChange={(next) => {
+                                            setDivSort(next);
+                                            setPage(1);
+                                        }}
+                                        labels={{
+                                            tooltip: 'Urutkan data',
+                                            title: 'Urutkan berdasarkan',
+                                            reset: 'Kembalikan bawaan',
+                                        }}
+                                    />
+                                    <DataGridSearch
+                                        value={divSearch}
+                                        onChange={(val) => {
+                                            setDivSearch(val);
+                                            setPage(1);
+                                        }}
+                                        placeholder="Cari kode atau nama divisi..."
+                                        tooltip="Cari data"
+                                        clearLabel="Hapus pencarian"
+                                    />
+                                </>
+                            }
+                        />
+                    }
+                    activeFilters={
+                        <DataGridActiveFilters
+                            chips={activeFilterChips}
+                            onRemove={() => {
+                                setDivFilters({ status: '' });
+                                setPage(1);
+                            }}
+                            onReset={() => {
+                                setDivFilters({ status: '' });
+                                setPage(1);
+                            }}
+                            resetLabel="Hapus filter"
+                        />
+                    }
+                    footer={
+                        <DataGridPagination
+                            page={safePage}
+                            pageSize={pageSize}
+                            totalItems={filteredDivisions.length}
+                            pageSizeOptions={[10, 25, 50, 100]}
+                            onPageChange={setPage}
+                            onPageSizeChange={(n) => {
+                                setPageSize(n);
+                                setPage(1);
+                            }}
+                            labels={{
+                                summary: ({ from, to, total }) =>
+                                    `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} divisi`,
+                                rowsPerPage: 'Baris per halaman',
+                                previous: 'Halaman sebelumnya',
+                                next: 'Halaman berikutnya',
+                                navigation: 'Navigasi halaman rekapitulasi',
+                            }}
+                        />
+                    }
+                >
+                    <thead>
+                        <tr>
+                            {visibleSet.has('divisi') && (
+                                <DataGridSortHeader sortKey="divisi" sort={divSort} onSortChange={setDivSort}>
+                                    Divisi
+                                </DataGridSortHeader>
+                            )}
+                            {visibleSet.has('submitted') && (
+                                <DataGridSortHeader
+                                    sortKey="submitted"
+                                    sort={divSort}
+                                    onSortChange={setDivSort}
+                                    align="number"
+                                >
+                                    Pengajuan dikirim
+                                </DataGridSortHeader>
+                            )}
+                            {visibleSet.has('total_rows') && (
+                                <DataGridSortHeader
+                                    sortKey="total_rows"
+                                    sort={divSort}
+                                    onSortChange={setDivSort}
+                                    align="number"
+                                >
+                                    Total baris
+                                </DataGridSortHeader>
+                            )}
+                            {visibleSet.has('published') && (
+                                <DataGridSortHeader
+                                    sortKey="published"
+                                    sort={divSort}
+                                    onSortChange={setDivSort}
+                                    align="number"
+                                >
+                                    Terbit
+                                </DataGridSortHeader>
+                            )}
+                            {visibleSet.has('conflicts') && (
+                                <DataGridSortHeader
+                                    sortKey="conflicts"
+                                    sort={divSort}
+                                    onSortChange={setDivSort}
+                                    align="number"
+                                >
+                                    Konflik
+                                </DataGridSortHeader>
+                            )}
+                            {visibleSet.has('status') && <th scope="col">Status</th>}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {paginatedDivisions.length === 0 ? (
+                            <DataGridEmptyRow
+                                colSpan={Math.max(1, visibleCols.length)}
+                                title={
+                                    summary.divisions.length === 0 ? 'Belum ada data divisi' : 'Divisi tidak ditemukan'
+                                }
+                                description={
+                                    summary.divisions.length === 0
+                                        ? `Belum ada divisi aktif yang tercatat untuk periode ${formattedPeriod}.`
+                                        : 'Coba gunakan kata kunci lain atau ubah filter status.'
+                                }
+                                action={
+                                    summary.divisions.length > 0 ? (
+                                        <HaluvaButton
+                                            variant="secondary"
+                                            size="sm"
+                                            onClick={() => {
+                                                setDivSearch('');
+                                                setDivFilters({ status: '' });
+                                                setPage(1);
+                                            }}
+                                        >
+                                            Hapus filter
+                                        </HaluvaButton>
+                                    ) : undefined
+                                }
+                            />
+                        ) : (
+                            paginatedDivisions.map((div) => {
+                                const statusBadge = getRecapStatus(div);
+                                return (
+                                    <tr key={div.divisi_id}>
+                                        {visibleSet.has('divisi') && (
                                             <td className="font-medium">
                                                 <span className="font-semibold text-[var(--haluva-text-color)]">
                                                     {div.divisi_code}
@@ -251,28 +483,40 @@ export default function Index({ summary, instansis, filters }: RecapIndexProps) 
                                                     — {div.divisi_name}
                                                 </span>
                                             </td>
+                                        )}
+                                        {visibleSet.has('submitted') && (
                                             <td className="haluva-data-grid__number">
                                                 {formatNumber(div.submitted_batches)}
                                             </td>
-                                            <td className="haluva-data-grid__number">{formatNumber(div.total_rows)}</td>
+                                        )}
+                                        {visibleSet.has('total_rows') && (
+                                            <td className="haluva-data-grid__number">
+                                                {formatNumber(div.total_rows)}
+                                            </td>
+                                        )}
+                                        {visibleSet.has('published') && (
                                             <td className="haluva-data-grid__number">
                                                 {formatNumber(div.published_rows)}
                                             </td>
+                                        )}
+                                        {visibleSet.has('conflicts') && (
                                             <td className="haluva-data-grid__number">
                                                 {formatNumber(div.conflict_rows)}
                                             </td>
+                                        )}
+                                        {visibleSet.has('status') && (
                                             <td>
                                                 <HaluvaBadge variant={statusBadge.variant}>
                                                     {statusBadge.label}
                                                 </HaluvaBadge>
                                             </td>
-                                        </tr>
-                                    );
-                                })}
-                            </tbody>
-                        </HaluvaDataGrid>
-                    )}
-                </div>
+                                        )}
+                                    </tr>
+                                );
+                            })
+                        )}
+                    </tbody>
+                </HaluvaDataGrid>
             </AppLayout>
         );
     }

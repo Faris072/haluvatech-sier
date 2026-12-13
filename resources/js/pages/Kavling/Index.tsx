@@ -1,19 +1,29 @@
 import {
     Badge as HaluvaBadge,
     Button as HaluvaButton,
-    Card as HaluvaCard,
     Checkbox as HaluvaCheckbox,
     DataGrid as HaluvaDataGrid,
-    EmptyState as HaluvaEmptyState,
+    DataGridColumnVisibility,
+    DataGridEmptyRow,
+    DataGridPagination,
+    DataGridRowActions,
+    DataGridSearch,
+    DataGridSort,
+    DataGridSortHeader,
+    DataGridTitle,
+    DataGridToolbar,
+    DataGridToolbarSeparator,
     Input as HaluvaInput,
-    Text as HaluvaText,
+    type DataGridColumnOption,
+    type DataGridSortOption,
+    type DataGridSortState,
+    useDataGridColumnVisibility,
 } from '@haluvatech/design-system/react';
 import { Head, router, useForm } from '@inertiajs/react';
-import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { type FormEvent, useMemo, useState } from 'react';
 
 import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
-import { Pagination } from '@/components/Pagination';
 import {
     Dialog,
     DialogContent,
@@ -22,10 +32,21 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
-import { IconTooltip } from '@/components/ui/icon-tooltip';
 import AppLayout from '@/layouts/AppLayout';
 import { formatNumber } from '@/lib/format';
 import type { Kavling, Paginator } from '@/types';
+
+const KAVLING_COLUMNS: DataGridColumnOption[] = [
+    { id: 'code', label: 'Kode kavling', hideable: false },
+    { id: 'name', label: 'Nama / lokasi', hideable: true },
+    { id: 'status', label: 'Status', hideable: true },
+];
+const KAVLING_DEFAULT_COLS = KAVLING_COLUMNS.map((c) => c.id);
+const KAVLING_SORT_OPTIONS: DataGridSortOption[] = [
+    { key: 'code', label: 'Kode kavling', ascLabel: 'A–Z', descLabel: 'Z–A' },
+    { key: 'name', label: 'Nama / lokasi', ascLabel: 'A–Z', descLabel: 'Z–A' },
+    { key: 'status', label: 'Status', ascLabel: 'Aktif dulu', descLabel: 'Nonaktif dulu' },
+];
 
 interface KavlingIndexProps {
     kavlings: Paginator<Kavling>;
@@ -36,11 +57,24 @@ interface KavlingIndexProps {
 
 export default function Index({ kavlings, filters }: KavlingIndexProps) {
     const [search, setSearch] = useState(filters?.search ?? '');
+    const [sort, setSort] = useState<DataGridSortState | null>(null);
+    const [visibleCols, setVisibleCols] = useDataGridColumnVisibility('sier:kavling:cols', KAVLING_DEFAULT_COLS);
     const [dialogOpen, setDialogOpen] = useState(false);
     const [editing, setEditing] = useState<Kavling | null>(null);
     const [deleting, setDeleting] = useState<Kavling | null>(null);
 
+    const visibleSet = useMemo(() => new Set(visibleCols), [visibleCols]);
     const hasSearch = Boolean(filters?.search);
+
+    const sortedRows = useMemo(() => {
+        if (!sort) return kavlings.data;
+        const mul = sort.direction === 'asc' ? 1 : -1;
+        return [...kavlings.data].sort((a, b) => {
+            if (sort.key === 'name') return (a.name ?? '').localeCompare(b.name ?? '', 'id') * mul;
+            if (sort.key === 'status') return ((b.is_active ? 1 : 0) - (a.is_active ? 1 : 0)) * mul;
+            return a.code.localeCompare(b.code, 'id') * mul;
+        });
+    }, [kavlings.data, sort]);
 
     const form = useForm({
         code: '',
@@ -48,13 +82,15 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
         is_active: true,
     });
 
-    const applySearch = (nextSearch: string) => {
-        router.get('/kavlings', { search: nextSearch || undefined }, { preserveState: true, replace: true });
-    };
-
-    const handleSearch = (e: FormEvent) => {
-        e.preventDefault();
-        applySearch(search);
+    const applySearch = (nextSearch: string, nextPage?: number) => {
+        router.get(
+            '/kavlings',
+            {
+                search: nextSearch || undefined,
+                page: nextPage && nextPage > 1 ? nextPage : undefined,
+            },
+            { preserveState: true, replace: true },
+        );
     };
 
     const openCreate = () => {
@@ -107,121 +143,166 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
             <HaluvaPageHeader
                 title="Data Referensi Kavling"
                 description="Kelola daftar kavling dan lokasi di kawasan SIER sebagai acuan validasi laporan divisi."
-                actions={
-                    <HaluvaButton variant="primary" size="md" onClick={openCreate}>
-                        <Plus className="size-3.5" />
-                        Tambah Kavling
-                    </HaluvaButton>
-                }
             />
 
-            <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
-                <HaluvaInput
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Cari kode atau nama kavling..."
-                    aria-label="Cari kode atau nama kavling"
-                    leading={<Search />}
-                    fieldClassName="w-full sm:w-64"
-                />
-                <HaluvaButton type="submit" variant="secondary" size="md">
-                    Cari
-                </HaluvaButton>
-                {hasSearch && (
-                    <HaluvaButton
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                            setSearch('');
-                            applySearch('');
-                        }}
-                    >
-                        Reset
-                    </HaluvaButton>
-                )}
-            </form>
-
-            {kavlings.data.length === 0 ? (
-                <HaluvaCard>
-                    <HaluvaEmptyState
-                        title={hasSearch ? 'Pencarian tidak ditemukan' : 'Belum ada data kavling'}
-                        description={
-                            hasSearch
-                                ? `Tidak ada kavling yang cocok dengan kata kunci "${filters?.search}".`
-                                : 'Daftarkan kavling pertama untuk acuan validasi laporan divisi.'
-                        }
-                        action={
-                            !hasSearch ? (
+            <HaluvaDataGrid
+                label="Daftar Kavling"
+                toolbar={
+                    <DataGridToolbar
+                        left={<DataGridTitle title="Daftar kavling" count={`${formatNumber(kavlings.total)} kavling`} />}
+                        right={
+                            <>
+                                <DataGridColumnVisibility
+                                    columns={KAVLING_COLUMNS}
+                                    visibleColumns={visibleCols}
+                                    onChange={setVisibleCols}
+                                    defaultVisibleColumns={KAVLING_DEFAULT_COLS}
+                                    labels={{
+                                        tooltip: 'Atur kolom',
+                                        title: 'Atur kolom',
+                                        showAll: 'Tampilkan semua',
+                                        reset: 'Kembali ke bawaan',
+                                    }}
+                                />
+                                <DataGridSort
+                                    options={KAVLING_SORT_OPTIONS}
+                                    value={sort}
+                                    onChange={setSort}
+                                    labels={{
+                                        tooltip: 'Urutkan data',
+                                        title: 'Urutkan berdasarkan',
+                                        reset: 'Kembalikan bawaan',
+                                    }}
+                                />
+                                <DataGridSearch
+                                    value={search}
+                                    onChange={(val) => {
+                                        setSearch(val);
+                                        applySearch(val);
+                                    }}
+                                    debounceMs={300}
+                                    placeholder="Cari kode atau nama kavling..."
+                                    tooltip="Cari data"
+                                    clearLabel="Hapus pencarian"
+                                />
+                                <DataGridToolbarSeparator />
                                 <HaluvaButton variant="primary" size="md" onClick={openCreate}>
                                     <Plus className="size-3.5" />
                                     Tambah Kavling
                                 </HaluvaButton>
-                            ) : undefined
+                            </>
                         }
                     />
-                </HaluvaCard>
-            ) : (
-                <HaluvaDataGrid
-                    label="Daftar Kavling"
-                    footer={
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                            <HaluvaText as="span" variant="caption" muted>
-                                Menampilkan {formatNumber(kavlings.data.length)} dari {formatNumber(kavlings.total)}{' '}
-                                kavling
-                            </HaluvaText>
-                            <Pagination paginator={kavlings} />
-                        </div>
-                    }
-                >
-                    <thead>
-                        <tr>
-                            <th scope="col">Kode Kavling</th>
-                            <th scope="col">Nama / Lokasi</th>
-                            <th scope="col">Status</th>
-                            <th scope="col" className="haluva-data-grid__actions w-28">
-                                Aksi
-                            </th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {kavlings.data.map((item) => (
+                }
+                footer={
+                    <DataGridPagination
+                        page={kavlings.current_page}
+                        pageSize={kavlings.per_page || 15}
+                        totalItems={kavlings.total}
+                        onPageChange={(p) => applySearch(search, p)}
+                        labels={{
+                            summary: ({ from, to, total }) =>
+                                `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} kavling`,
+                            previous: 'Halaman sebelumnya',
+                            next: 'Halaman berikutnya',
+                            navigation: 'Navigasi halaman kavling',
+                        }}
+                    />
+                }
+            >
+                <thead>
+                    <tr>
+                        {visibleSet.has('code') && (
+                            <DataGridSortHeader sortKey="code" sort={sort} onSortChange={setSort} className="w-36">
+                                Kode kavling
+                            </DataGridSortHeader>
+                        )}
+                        {visibleSet.has('name') && (
+                            <DataGridSortHeader sortKey="name" sort={sort} onSortChange={setSort}>
+                                Nama / lokasi
+                            </DataGridSortHeader>
+                        )}
+                        {visibleSet.has('status') && (
+                            <DataGridSortHeader sortKey="status" sort={sort} onSortChange={setSort} className="w-28">
+                                Status
+                            </DataGridSortHeader>
+                        )}
+                        <th scope="col" className="haluva-data-grid__actions w-24">
+                            Aksi
+                        </th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {sortedRows.length === 0 ? (
+                        <DataGridEmptyRow
+                            colSpan={visibleCols.length + 1}
+                            title={hasSearch ? 'Kavling tidak ditemukan' : 'Belum ada data kavling'}
+                            description={
+                                hasSearch
+                                    ? `Tidak ada kavling yang cocok dengan kata kunci "${filters?.search}".`
+                                    : 'Daftarkan kavling pertama untuk acuan validasi laporan divisi.'
+                            }
+                            action={
+                                hasSearch ? (
+                                    <HaluvaButton
+                                        variant="secondary"
+                                        size="sm"
+                                        onClick={() => {
+                                            setSearch('');
+                                            applySearch('');
+                                        }}
+                                    >
+                                        Hapus filter
+                                    </HaluvaButton>
+                                ) : (
+                                    <HaluvaButton variant="primary" size="md" onClick={openCreate}>
+                                        <Plus className="size-3.5" />
+                                        Tambah Kavling
+                                    </HaluvaButton>
+                                )
+                            }
+                        />
+                    ) : (
+                        sortedRows.map((item) => (
                             <tr key={item.id}>
-                                <td className="font-semibold text-[var(--haluva-text-color)]">{item.code}</td>
-                                <td className="font-medium">{item.name || '—'}</td>
-                                <td>
-                                    <HaluvaBadge variant={item.is_active ? 'success' : 'neutral'}>
-                                        {item.is_active ? 'Aktif' : 'Nonaktif'}
-                                    </HaluvaBadge>
-                                </td>
+                                {visibleSet.has('code') && (
+                                    <td className="font-semibold text-[var(--haluva-text-color)]">{item.code}</td>
+                                )}
+                                {visibleSet.has('name') && <td className="font-medium">{item.name || '—'}</td>}
+                                {visibleSet.has('status') && (
+                                    <td>
+                                        <HaluvaBadge variant={item.is_active ? 'success' : 'neutral'}>
+                                            {item.is_active ? 'Aktif' : 'Nonaktif'}
+                                        </HaluvaBadge>
+                                    </td>
+                                )}
                                 <td className="haluva-data-grid__actions">
-                                    <div className="inline-flex items-center gap-1">
-                                        <IconTooltip label="Edit kavling">
-                                            <HaluvaButton
-                                                variant="ghost"
-                                                size="sm"
-                                                onClick={() => openEdit(item)}
-                                                aria-label={`Ubah ${item.code}`}
-                                            >
-                                                <Pencil className="size-3.5" />
-                                            </HaluvaButton>
-                                        </IconTooltip>
-                                        <IconTooltip label="Hapus kavling">
-                                            <HaluvaButton
-                                                variant="ghost"
-                                                size="sm"
-                                                onClick={() => setDeleting(item)}
-                                                aria-label={`Hapus ${item.code}`}
-                                            >
-                                                <Trash2 className="size-3.5 text-[var(--haluva-danger-text)]" />
-                                            </HaluvaButton>
-                                        </IconTooltip>
-                                    </div>
+                                    <DataGridRowActions
+                                        label="Aksi"
+                                        ariaLabel={`Aksi kavling ${item.code}`}
+                                        items={[
+                                            {
+                                                key: 'edit',
+                                                label: 'Edit kavling',
+                                                icon: <Pencil className="size-3.5" />,
+                                                onSelect: () => openEdit(item),
+                                            },
+                                            {
+                                                key: 'delete',
+                                                label: 'Hapus kavling',
+                                                icon: <Trash2 className="size-3.5" />,
+                                                destructive: true,
+                                                separatorBefore: true,
+                                                onSelect: () => setDeleting(item),
+                                            },
+                                        ]}
+                                    />
                                 </td>
                             </tr>
-                        ))}
-                    </tbody>
-                </HaluvaDataGrid>
-            )}
+                        ))
+                    )}
+                </tbody>
+            </HaluvaDataGrid>
 
             <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
                 <DialogContent className="sm:max-w-md">

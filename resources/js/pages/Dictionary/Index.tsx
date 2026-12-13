@@ -1,14 +1,29 @@
 import {
     Badge as HaluvaBadge,
     Button as HaluvaButton,
-    Card as HaluvaCard,
     DataGrid as HaluvaDataGrid,
-    EmptyState as HaluvaEmptyState,
-    Input as HaluvaInput,
-    Text as HaluvaText,
+    DataGridActiveFilters,
+    DataGridColumnVisibility,
+    DataGridEmptyRow,
+    DataGridFilter,
+    DataGridPagination,
+    DataGridRowActions,
+    DataGridSearch,
+    DataGridSort,
+    DataGridSortHeader,
+    DataGridTabs,
+    DataGridToolbar,
+    DataGridToolbarSeparator,
+    type DataGridActiveFilterChip,
+    type DataGridColumnOption,
+    type DataGridFilterGroup,
+    type DataGridRowActionItem,
+    type DataGridSortOption,
+    type DataGridSortState,
+    useDataGridColumnVisibility,
 } from '@haluvatech/design-system/react';
 import { Head, router, useForm } from '@inertiajs/react';
-import { AlertTriangle, Check, FolderPlus, Layers, Lock, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Check, Eye, FolderPlus, Lock, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 
 import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
@@ -23,11 +38,11 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
-import { IconTooltip } from '@/components/ui/icon-tooltip';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
 import AppLayout from '@/layouts/AppLayout';
+import { formatNumber } from '@/lib/format';
 import {
     type DataDictionaryTemplate,
     type DictionaryCategory,
@@ -232,6 +247,142 @@ export default function Index({ templates, suggestions, categories, activeColumn
     }, [mergedCategories, columnFilter, searchQuery, filteredSuggestions]);
 
     const [activeTab, setActiveTab] = useState<'suggestions' | 'business'>('suggestions');
+    const [sugSort, setSugSort] = useState<DataGridSortState | null>({ key: 'target', direction: 'asc' });
+    const [bizSort, setBizSort] = useState<DataGridSortState | null>({ key: 'column_key', direction: 'asc' });
+    const [sugPage, setSugPage] = useState(1);
+    const [bizPage, setBizPage] = useState(1);
+    const [pageSize, setPageSize] = useState(10);
+
+    const sugColumns: DataGridColumnOption[] = [
+        { id: 'terms', label: 'Istilah dari berkas', hideable: false },
+        { id: 'target', label: 'Kolom standar', hideable: false },
+        { id: 'scope', label: 'Cakupan aturan', hideable: true },
+        { id: 'status', label: 'Status', hideable: true },
+    ];
+    const bizColumns: DataGridColumnOption[] = [
+        { id: 'column_key', label: 'Kode kolom', hideable: false },
+        { id: 'display_label', label: 'Nama kolom', hideable: false },
+        { id: 'usage', label: 'Status pemakaian', hideable: true },
+        { id: 'rule_count', label: 'Jumlah aturan saran', hideable: true },
+    ];
+
+    const [visibleSugCols, setVisibleSugCols] = useDataGridColumnVisibility(
+        'sier:dict-sug:cols',
+        sugColumns.map((c) => c.id),
+    );
+    const [visibleBizCols, setVisibleBizCols] = useDataGridColumnVisibility(
+        'sier:dict-biz:cols',
+        bizColumns.map((c) => c.id),
+    );
+    const sugVisSet = useMemo(() => new Set(visibleSugCols), [visibleSugCols]);
+    const bizVisSet = useMemo(() => new Set(visibleBizCols), [visibleBizCols]);
+
+    const categoryLabelByKey = useMemo(() => {
+        const m = new Map<string, string>();
+        for (const c of mergedCategories) m.set(c.column_key, c.display_label);
+        return m;
+    }, [mergedCategories]);
+
+    const sugFilterGroups = useMemo<DataGridFilterGroup[]>(
+        () => [
+            {
+                key: 'column_key',
+                label: 'Kolom standar',
+                searchable: true,
+                searchPlaceholder: 'Cari kolom standar...',
+                options: mergedCategories.map((c) => ({
+                    value: c.column_key,
+                    label: `${c.display_label} (${c.column_key})`,
+                })),
+            },
+            {
+                key: 'status',
+                label: 'Status',
+                options: STATUS_OPTIONS.map((s) => ({ value: s.value, label: s.label })),
+            },
+            {
+                key: 'scope',
+                label: 'Cakupan aturan',
+                options: SCOPE_OPTIONS.map((s) => ({ value: s.value, label: s.label })),
+            },
+        ],
+        [mergedCategories],
+    );
+
+    const activeSugChips = useMemo<DataGridActiveFilterChip[]>(() => {
+        const chips: DataGridActiveFilterChip[] = [];
+        if (columnFilter !== 'all') {
+            chips.push({
+                key: `col:${columnFilter}`,
+                groupKey: 'column_key',
+                groupLabel: 'Kolom',
+                label: categoryLabelByKey.get(columnFilter) ?? columnFilter,
+            });
+        }
+        if (activeTab === 'suggestions' && statusFilter !== 'all') {
+            chips.push({
+                key: `status:${statusFilter}`,
+                groupKey: 'status',
+                groupLabel: 'Status',
+                label: getStatusMeta(statusFilter).label,
+            });
+        }
+        if (activeTab === 'suggestions' && scopeFilter !== 'all') {
+            chips.push({
+                key: `scope:${scopeFilter}`,
+                groupKey: 'scope',
+                groupLabel: 'Cakupan',
+                label: scopeFilter === 'value' ? 'Nilai Data' : 'Nama Kolom',
+            });
+        }
+        return chips;
+    }, [activeTab, columnFilter, statusFilter, scopeFilter, categoryLabelByKey]);
+
+    const sortedSuggestions = useMemo(() => {
+        if (!sugSort) return filteredSuggestions;
+        const mul = sugSort.direction === 'asc' ? 1 : -1;
+        return [...filteredSuggestions].sort((a, b) => {
+            if (sugSort.key === 'terms') {
+                return (
+                    (getEffectiveRawTerms(a)[0] ?? a.source_term).localeCompare(
+                        getEffectiveRawTerms(b)[0] ?? b.source_term,
+                        'id',
+                    ) * mul
+                );
+            }
+            if (sugSort.key === 'scope') return getSuggestionScope(a).localeCompare(getSuggestionScope(b)) * mul;
+            if (sugSort.key === 'status') return a.status.localeCompare(b.status) * mul;
+            return a.target_column_key.localeCompare(b.target_column_key, 'id') * mul;
+        });
+    }, [filteredSuggestions, sugSort]);
+
+    const sortedCategories = useMemo(() => {
+        if (!bizSort) return groupedCategories;
+        const mul = bizSort.direction === 'asc' ? 1 : -1;
+        return [...groupedCategories].sort((a, b) => {
+            if (bizSort.key === 'display_label') return a.display_label.localeCompare(b.display_label, 'id') * mul;
+            if (bizSort.key === 'rule_count') {
+                const ca = suggestions.filter((s) => s.target_column_key === a.column_key).length;
+                const cb = suggestions.filter((s) => s.target_column_key === b.column_key).length;
+                return (ca - cb) * mul;
+            }
+            return a.column_key.localeCompare(b.column_key, 'id') * mul;
+        });
+    }, [groupedCategories, bizSort, suggestions]);
+
+    const sugTotalPages = Math.max(1, Math.ceil(sortedSuggestions.length / pageSize));
+    const safeSugPage = Math.min(sugPage, sugTotalPages);
+    const paginatedSuggestions = useMemo(
+        () => sortedSuggestions.slice((safeSugPage - 1) * pageSize, safeSugPage * pageSize),
+        [sortedSuggestions, safeSugPage, pageSize],
+    );
+
+    const bizTotalPages = Math.max(1, Math.ceil(sortedCategories.length / pageSize));
+    const safeBizPage = Math.min(bizPage, bizTotalPages);
+    const paginatedCategories = useMemo(
+        () => sortedCategories.slice((safeBizPage - 1) * pageSize, safeBizPage * pageSize),
+        [sortedCategories, safeBizPage, pageSize],
+    );
 
     const conflictAnalysis = useMemo(() => {
         const termTargets = new Map<string, Set<string>>();
@@ -416,134 +567,27 @@ export default function Index({ templates, suggestions, categories, activeColumn
                         ? 'Atur istilah yang memiliki arti sama agar sistem dapat mencocokkan nama kolom dari berbagai divisi secara otomatis.'
                         : 'Daftar kolom standar bisnis dari templat dokumen aktif yang menjadi acuan pemetaan data divisi.'
                 }
-                actions={
-                    <>
-                        <HaluvaButton
-                            size="md"
-                            variant="secondary"
-                            onClick={() => {
-                                categoryForm.reset();
-                                categoryForm.clearErrors();
-                                setCategoryDialogOpen(true);
-                            }}
-                        >
-                            <FolderPlus className="size-3.5" />
-                            Tambah Kategori Kolom
-                        </HaluvaButton>
-                        <HaluvaButton size="md" variant="primary" onClick={() => openCreateSuggestion()}>
-                            <Plus className="size-3.5" />
-                            Tambah Kamus Saran
-                        </HaluvaButton>
-                    </>
-                }
             />
 
-            {/* Tab Switcher + Contextual Example */}
-            <div className="space-y-3">
-                <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--haluva-border)] pb-3">
-                    <HaluvaButton
-                        size="md"
-                        variant={activeTab === 'suggestions' ? 'primary' : 'secondary'}
-                        onClick={() => setActiveTab('suggestions')}
-                    >
-                        Kamus Saran (Pencocokan Otomatis)
-                        <HaluvaBadge variant="neutral" className="ml-1.5">
-                            {suggestions.length}
-                        </HaluvaBadge>
-                    </HaluvaButton>
-                    <HaluvaButton
-                        size="md"
-                        variant={activeTab === 'business' ? 'primary' : 'secondary'}
-                        onClick={() => setActiveTab('business')}
-                    >
-                        Kamus Data Bisnis (Kolom Standar)
-                        <HaluvaBadge variant="neutral" className="ml-1.5">
-                            {mergedCategories.length}
-                        </HaluvaBadge>
-                    </HaluvaButton>
-                </div>
-
-                <div className="rounded-lg border border-[var(--haluva-border)] bg-[var(--haluva-shell-surface)] px-3.5 py-2.5 text-xs text-[var(--haluva-muted-text)]">
-                    {activeTab === 'suggestions' ? (
-                        <p>
-                            <span className="font-semibold text-[var(--haluva-text-color)]">Contoh penggunaan:</span>{' '}
-                            <span className="font-mono">Nama PT</span>,{' '}
-                            <span className="font-mono">Nama Perusahaan</span>, dan{' '}
-                            <span className="font-mono">Nama Penyewa</span> dapat dikenali sebagai{' '}
-                            <span className="font-semibold text-[var(--haluva-text-color)]">Nama Tenant</span> (cakupan{' '}
-                            <em>Nama Kolom</em>), atau <span className="font-mono">Kab. Malang</span> dikenali sebagai{' '}
-                            <span className="font-mono">Kabupaten Malang</span> (cakupan <em>Nilai Data</em>).
-                        </p>
-                    ) : (
-                        <p>
-                            <span className="font-semibold text-[var(--haluva-text-color)]">
-                                Fungsi Kamus Data Bisnis:
-                            </span>{' '}
-                            Menyediakan daftar kode dan nama kolom standar yang digunakan sebagai target pemetaan saat
-                            divisi mengunggah laporan.
-                        </p>
-                    )}
-                </div>
-
-                {/* Filter & Search Toolbar */}
-                <div className="flex flex-wrap items-center gap-2">
-                    <HaluvaInput
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Cari kolom atau istilah..."
-                        aria-label="Cari kolom atau istilah kamus"
-                        leading={<Search />}
-                        fieldClassName="w-full sm:w-64"
-                    />
-
-                    <SearchableSelect
-                        value={columnFilter}
-                        onValueChange={(val) => applyFilters(val, statusFilter, scopeFilter)}
-                        pinnedOptions={[{ value: 'all', label: 'Semua Kolom Standar' }]}
-                        options={categoryOptions}
-                        limit={100}
-                        placeholder="Semua Kolom Standar"
-                        searchPlaceholder="Cari kolom..."
-                        className="w-60"
-                    />
-
-                    {activeTab === 'suggestions' && (
-                        <>
-                            <SearchableSelect
-                                value={statusFilter}
-                                onValueChange={(val) => applyFilters(columnFilter, val, scopeFilter)}
-                                pinnedOptions={[{ value: 'all', label: 'Semua Status' }]}
-                                options={STATUS_SELECT_OPTIONS}
-                                placeholder="Semua Status"
-                                searchPlaceholder="Cari status..."
-                                className="w-48"
-                            />
-
-                            <SearchableSelect
-                                value={scopeFilter}
-                                onValueChange={(val) => applyFilters(columnFilter, statusFilter, val)}
-                                pinnedOptions={[{ value: 'all', label: 'Semua Cakupan' }]}
-                                options={SCOPE_OPTIONS}
-                                placeholder="Semua Cakupan"
-                                searchPlaceholder="Cari cakupan..."
-                                className="w-44"
-                            />
-                        </>
-                    )}
-
-                    {(searchQuery || columnFilter !== 'all' || statusFilter !== 'all' || scopeFilter !== 'all') && (
-                        <HaluvaButton
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => {
-                                setSearchQuery('');
-                                applyFilters('all', 'all', 'all');
-                            }}
-                        >
-                            Reset Filter
-                        </HaluvaButton>
-                    )}
-                </div>
+            <div className="rounded-lg border border-[var(--haluva-border)] bg-[var(--haluva-shell-surface)] px-3.5 py-2.5 text-xs text-[var(--haluva-muted-text)]">
+                {activeTab === 'suggestions' ? (
+                    <p>
+                        <span className="font-semibold text-[var(--haluva-text-color)]">Contoh penggunaan:</span>{' '}
+                        <span className="font-mono">Nama PT</span>, <span className="font-mono">Nama Perusahaan</span>,
+                        dan <span className="font-mono">Nama Penyewa</span> dapat dikenali sebagai{' '}
+                        <span className="font-semibold text-[var(--haluva-text-color)]">Nama Tenant</span> (cakupan{' '}
+                        <em>Nama Kolom</em>), atau <span className="font-mono">Kab. Malang</span> dikenali sebagai{' '}
+                        <span className="font-mono">Kabupaten Malang</span> (cakupan <em>Nilai Data</em>).
+                    </p>
+                ) : (
+                    <p>
+                        <span className="font-semibold text-[var(--haluva-text-color)]">
+                            Fungsi Kamus Data Bisnis:
+                        </span>{' '}
+                        Menyediakan daftar kode dan nama kolom standar yang digunakan sebagai target pemetaan saat
+                        divisi mengunggah laporan.
+                    </p>
+                )}
             </div>
 
             {conflictAnalysis.totalConflictingRules > 0 && (
@@ -564,306 +608,548 @@ export default function Index({ templates, suggestions, categories, activeColumn
             )}
 
             {activeTab === 'business' ? (
-                groupedCategories.length === 0 ? (
-                    <HaluvaCard>
-                        <HaluvaEmptyState
-                            title={
-                                mergedCategories.length === 0 ? 'Belum ada kolom standar' : 'Pencarian tidak ditemukan'
+                <HaluvaDataGrid
+                    label="Daftar Kolom Standar Bisnis"
+                    toolbar={
+                        <DataGridToolbar
+                            left={
+                                <DataGridTabs
+                                    ariaLabel="Pilih tampilan kamus"
+                                    value={activeTab}
+                                    onChange={(val) => setActiveTab(val as 'suggestions' | 'business')}
+                                    tabs={[
+                                        { value: 'suggestions', label: 'Kamus Saran', count: suggestions.length },
+                                        { value: 'business', label: 'Kamus Data Bisnis', count: mergedCategories.length },
+                                    ]}
+                                />
                             }
-                            description={
-                                mergedCategories.length === 0
-                                    ? 'Belum ada kategori kolom bisnis yang terdaftar.'
-                                    : 'Tidak ada kolom standar yang cocok dengan pencarian atau filter.'
+                            right={
+                                <>
+                                    <DataGridColumnVisibility
+                                        columns={bizColumns}
+                                        visibleColumns={visibleBizCols}
+                                        onChange={setVisibleBizCols}
+                                        defaultVisibleColumns={bizColumns.map((c) => c.id)}
+                                        labels={{
+                                            tooltip: 'Atur kolom',
+                                            title: 'Atur kolom',
+                                            showAll: 'Tampilkan semua',
+                                            reset: 'Kembali ke bawaan',
+                                        }}
+                                    />
+                                    <DataGridSort
+                                        options={[
+                                            { key: 'column_key', label: 'Kode kolom', ascLabel: 'A–Z', descLabel: 'Z–A' },
+                                            { key: 'display_label', label: 'Nama kolom', ascLabel: 'A–Z', descLabel: 'Z–A' },
+                                            {
+                                                key: 'rule_count',
+                                                label: 'Jumlah aturan',
+                                                ascLabel: 'Terkecil',
+                                                descLabel: 'Terbesar',
+                                            },
+                                        ]}
+                                        value={bizSort}
+                                        onChange={(next) => {
+                                            setBizSort(next);
+                                            setBizPage(1);
+                                        }}
+                                        labels={{
+                                            tooltip: 'Urutkan data',
+                                            title: 'Urutkan berdasarkan',
+                                            reset: 'Kembalikan bawaan',
+                                        }}
+                                    />
+                                    <DataGridSearch
+                                        value={searchQuery}
+                                        onChange={(val) => {
+                                            setSearchQuery(val);
+                                            setBizPage(1);
+                                        }}
+                                        placeholder="Cari kode atau nama kolom..."
+                                        tooltip="Cari data"
+                                        clearLabel="Hapus pencarian"
+                                    />
+                                    <DataGridToolbarSeparator />
+                                    <HaluvaButton
+                                        size="md"
+                                        variant="primary"
+                                        onClick={() => {
+                                            categoryForm.reset();
+                                            categoryForm.clearErrors();
+                                            setCategoryDialogOpen(true);
+                                        }}
+                                    >
+                                        <FolderPlus className="size-3.5" />
+                                        Tambah Kategori
+                                    </HaluvaButton>
+                                </>
                             }
                         />
-                    </HaluvaCard>
-                ) : (
-                    <HaluvaDataGrid
-                        label="Daftar Kolom Standar Bisnis"
-                        footer={
-                            <HaluvaText as="span" variant="caption" muted>
-                                Menampilkan {groupedCategories.length} kolom standar bisnis
-                            </HaluvaText>
-                        }
-                    >
-                        <thead>
-                            <tr>
-                                <th scope="col">Kode Kolom</th>
-                                <th scope="col">Nama Kolom</th>
-                                <th scope="col">Status Pemakaian</th>
-                                <th scope="col">Jumlah Aturan Saran</th>
-                                <th scope="col" className="haluva-data-grid__actions">
-                                    Aksi
-                                </th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {groupedCategories.map((cat) => {
+                    }
+                    footer={
+                        <DataGridPagination
+                            page={safeBizPage}
+                            pageSize={pageSize}
+                            totalItems={sortedCategories.length}
+                            pageSizeOptions={[10, 25, 50, 100]}
+                            onPageChange={setBizPage}
+                            onPageSizeChange={(n) => {
+                                setPageSize(n);
+                                setBizPage(1);
+                                setSugPage(1);
+                            }}
+                            labels={{
+                                summary: ({ from, to, total }) =>
+                                    `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} kolom standar`,
+                                rowsPerPage: 'Baris per halaman',
+                                previous: 'Halaman sebelumnya',
+                                next: 'Halaman berikutnya',
+                                navigation: 'Navigasi halaman kamus bisnis',
+                            }}
+                        />
+                    }
+                >
+                    <thead>
+                        <tr>
+                            {bizVisSet.has('column_key') && (
+                                <DataGridSortHeader sortKey="column_key" sort={bizSort} onSortChange={setBizSort}>
+                                    Kode kolom
+                                </DataGridSortHeader>
+                            )}
+                            {bizVisSet.has('display_label') && (
+                                <DataGridSortHeader sortKey="display_label" sort={bizSort} onSortChange={setBizSort}>
+                                    Nama kolom
+                                </DataGridSortHeader>
+                            )}
+                            {bizVisSet.has('usage') && <th scope="col">Status pemakaian</th>}
+                            {bizVisSet.has('rule_count') && (
+                                <DataGridSortHeader
+                                    sortKey="rule_count"
+                                    sort={bizSort}
+                                    onSortChange={setBizSort}
+                                    align="number"
+                                >
+                                    Jumlah aturan saran
+                                </DataGridSortHeader>
+                            )}
+                            <th scope="col" className="haluva-data-grid__actions w-24">
+                                Aksi
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {paginatedCategories.length === 0 ? (
+                            <DataGridEmptyRow
+                                colSpan={visibleBizCols.length + 1}
+                                title={
+                                    mergedCategories.length === 0
+                                        ? 'Belum ada kolom standar'
+                                        : 'Kolom tidak ditemukan'
+                                }
+                                description={
+                                    mergedCategories.length === 0
+                                        ? 'Tambahkan kategori kolom bisnis pertama.'
+                                        : 'Coba gunakan kata kunci lain.'
+                                }
+                                action={
+                                    searchQuery ? (
+                                        <HaluvaButton
+                                            variant="secondary"
+                                            size="sm"
+                                            onClick={() => {
+                                                setSearchQuery('');
+                                                applyFilters('all', 'all', 'all');
+                                            }}
+                                        >
+                                            Hapus filter
+                                        </HaluvaButton>
+                                    ) : undefined
+                                }
+                            />
+                        ) : (
+                            paginatedCategories.map((cat) => {
                                 const inActive = Boolean(cat.in_active_template || activeKeySet.has(cat.column_key));
+                                const canDeleteCategory = Boolean(cat.id) && !inActive;
                                 const ruleCount = suggestions.filter(
                                     (s) => s.target_column_key === cat.column_key,
                                 ).length;
+                                const rowItems: DataGridRowActionItem[] = [
+                                    {
+                                        key: 'view-sug',
+                                        label: 'Lihat saran',
+                                        icon: <Eye className="size-3.5" />,
+                                        onSelect: () => {
+                                            setActiveTab('suggestions');
+                                            applyFilters(cat.column_key, statusFilter, scopeFilter);
+                                        },
+                                    },
+                                    {
+                                        key: 'add-sug',
+                                        label: 'Tambah saran',
+                                        icon: <Plus className="size-3.5" />,
+                                        onSelect: () => openCreateSuggestion(cat.column_key),
+                                    },
+                                ];
+                                if (cat.id) {
+                                    rowItems.push({
+                                        key: 'delete-cat',
+                                        label: 'Hapus kategori',
+                                        icon: <Trash2 className="size-3.5" />,
+                                        destructive: true,
+                                        separatorBefore: true,
+                                        disabled: !canDeleteCategory,
+                                        disabledReason: inActive
+                                            ? 'Dipakai templat aktif dan tidak dapat dihapus'
+                                            : undefined,
+                                        onSelect: () => deleteCategory(cat),
+                                    });
+                                }
                                 return (
                                     <tr key={cat.column_key}>
-                                        <td className="font-mono text-xs">{cat.column_key}</td>
-                                        <td className="font-medium">{cat.display_label}</td>
-                                        <td>
-                                            {inActive ? (
-                                                <HaluvaBadge variant="success" className="gap-1">
-                                                    <Lock className="size-3" />
-                                                    Dipakai Templat Aktif
-                                                </HaluvaBadge>
-                                            ) : (
-                                                <HaluvaBadge variant="neutral">Kategori Tambahan</HaluvaBadge>
-                                            )}
-                                        </td>
-                                        <td className="text-xs text-[var(--haluva-muted-text)]">
-                                            {ruleCount} aturan pencocokan
-                                        </td>
+                                        {bizVisSet.has('column_key') && (
+                                            <td className="font-mono text-xs">{cat.column_key}</td>
+                                        )}
+                                        {bizVisSet.has('display_label') && (
+                                            <td className="font-medium">{cat.display_label}</td>
+                                        )}
+                                        {bizVisSet.has('usage') && (
+                                            <td>
+                                                {inActive ? (
+                                                    <HaluvaBadge variant="success" className="gap-1">
+                                                        <Lock className="size-3" />
+                                                        Dipakai Templat Aktif
+                                                    </HaluvaBadge>
+                                                ) : (
+                                                    <HaluvaBadge variant="neutral">Kategori Tambahan</HaluvaBadge>
+                                                )}
+                                            </td>
+                                        )}
+                                        {bizVisSet.has('rule_count') && (
+                                            <td className="haluva-data-grid__number">
+                                                {formatNumber(ruleCount)} aturan
+                                            </td>
+                                        )}
                                         <td className="haluva-data-grid__actions">
-                                            <HaluvaButton
-                                                variant="secondary"
-                                                size="sm"
-                                                onClick={() => {
-                                                    setActiveTab('suggestions');
-                                                    applyFilters(cat.column_key, statusFilter, scopeFilter);
-                                                }}
-                                            >
-                                                Lihat Saran
-                                            </HaluvaButton>
+                                            <DataGridRowActions
+                                                label="Aksi"
+                                                ariaLabel={`Aksi kategori ${cat.display_label}`}
+                                                items={rowItems}
+                                            />
                                         </td>
                                     </tr>
                                 );
-                            })}
-                        </tbody>
-                    </HaluvaDataGrid>
-                )
-            ) : groupedCategories.length === 0 ? (
-                <HaluvaCard>
-                    <HaluvaEmptyState
-                        title={mergedCategories.length === 0 ? 'Belum ada aturan saran' : 'Pencarian tidak ditemukan'}
-                        description={
-                            mergedCategories.length === 0
-                                ? 'Belum ada kategori kolom atau aturan kamus saran.'
-                                : 'Tidak ada kamus saran yang cocok dengan pencarian atau filter ini.'
-                        }
-                    />
-                </HaluvaCard>
+                            })
+                        )}
+                    </tbody>
+                </HaluvaDataGrid>
             ) : (
-                <div className="space-y-4">
-                    {groupedCategories.map((cat) => {
-                        const groupItems = filteredSuggestions.filter((s) => s.target_column_key === cat.column_key);
-                        const inActive = Boolean(cat.in_active_template || activeKeySet.has(cat.column_key));
-                        const canDeleteCategory = Boolean(cat.id) && !inActive;
-
-                        return (
-                            <HaluvaCard
-                                key={cat.column_key}
-                                className="[&_.haluva-card__body]:p-0"
-                                header={
-                                    <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-                                        <div className="flex flex-wrap items-center gap-2">
-                                            <Layers className="size-4 text-[var(--haluva-action)]" />
-                                            <HaluvaText as="h3" variant="label" className="font-semibold">
-                                                {cat.display_label}
-                                            </HaluvaText>
-                                            <HaluvaBadge variant="neutral" appearance="outline" className="font-mono">
-                                                {cat.column_key}
-                                            </HaluvaBadge>
-                                            <HaluvaBadge variant="neutral">{groupItems.length} pemetaan</HaluvaBadge>
-                                            {inActive && (
-                                                <HaluvaBadge variant="success" className="gap-1">
-                                                    <Lock className="size-3" />
-                                                    Dipakai Templat Aktif
-                                                </HaluvaBadge>
-                                            )}
-                                        </div>
-                                        <div className="flex items-center gap-1.5">
-                                            <HaluvaButton
-                                                variant="secondary"
-                                                size="sm"
-                                                onClick={() => openCreateSuggestion(cat.column_key)}
-                                            >
-                                                <Plus className="size-3.5" />
-                                                Tambah Saran
-                                            </HaluvaButton>
-                                            {cat.id && (
-                                                <IconTooltip
-                                                    label={
-                                                        inActive
-                                                            ? 'Kategori dipakai oleh templat aktif dan tidak dapat dihapus'
-                                                            : `Hapus kategori ${cat.display_label}`
-                                                    }
-                                                >
-                                                    <HaluvaButton
-                                                        variant="ghost"
-                                                        size="sm"
-                                                        disabled={!canDeleteCategory}
-                                                        onClick={() => deleteCategory(cat)}
-                                                        aria-label={`Hapus kategori ${cat.display_label}`}
-                                                    >
-                                                        <Trash2
-                                                            className={
-                                                                canDeleteCategory
-                                                                    ? 'size-3.5 text-[var(--haluva-danger-text)]'
-                                                                    : 'size-3.5 text-[var(--haluva-muted-text)] opacity-40'
-                                                            }
-                                                        />
-                                                    </HaluvaButton>
-                                                </IconTooltip>
-                                            )}
-                                        </div>
-                                    </div>
-                                }
-                            >
-                                {groupItems.length === 0 ? (
-                                    <div className="px-4 py-6 text-center text-sm text-[var(--haluva-muted-text)]">
-                                        {searchQuery || statusFilter !== 'all' || scopeFilter !== 'all'
-                                            ? 'Tidak ada aturan pencocokan yang cocok dengan filter pada kolom ini.'
-                                            : 'Belum ada istilah dari berkas yang dipetakan ke kolom ini.'}
-                                    </div>
-                                ) : (
-                                    <HaluvaDataGrid
-                                        label={`Aturan pencocokan untuk ${cat.display_label}`}
-                                        className="rounded-none border-0"
+                <HaluvaDataGrid
+                    label="Daftar Kamus Saran Pencocokan"
+                    toolbar={
+                        <DataGridToolbar
+                            left={
+                                <DataGridTabs
+                                    ariaLabel="Pilih tampilan kamus"
+                                    value={activeTab}
+                                    onChange={(val) => setActiveTab(val as 'suggestions' | 'business')}
+                                    tabs={[
+                                        { value: 'suggestions', label: 'Kamus Saran', count: suggestions.length },
+                                        { value: 'business', label: 'Kamus Data Bisnis', count: mergedCategories.length },
+                                    ]}
+                                />
+                            }
+                            right={
+                                <>
+                                    <DataGridFilter
+                                        groups={sugFilterGroups}
+                                        value={{
+                                            column_key: columnFilter === 'all' ? '' : columnFilter,
+                                            status: statusFilter === 'all' ? '' : statusFilter,
+                                            scope: scopeFilter === 'all' ? '' : scopeFilter,
+                                        }}
+                                        onChange={(next) => {
+                                            const c = typeof next.column_key === 'string' && next.column_key ? next.column_key : 'all';
+                                            const st = typeof next.status === 'string' && next.status ? next.status : 'all';
+                                            const sc = typeof next.scope === 'string' && next.scope ? next.scope : 'all';
+                                            setSugPage(1);
+                                            applyFilters(c, st, sc);
+                                        }}
+                                        onReset={() => {
+                                            setSugPage(1);
+                                            applyFilters('all', 'all', 'all');
+                                        }}
+                                        labels={{
+                                            tooltip: 'Filter data',
+                                            title: 'Filter kamus saran',
+                                            all: 'Semua',
+                                            reset: 'Atur ulang',
+                                            searchPlaceholder: 'Cari opsi...',
+                                            emptySearch: 'Opsi tidak ditemukan',
+                                        }}
+                                    />
+                                    <DataGridColumnVisibility
+                                        columns={sugColumns}
+                                        visibleColumns={visibleSugCols}
+                                        onChange={setVisibleSugCols}
+                                        defaultVisibleColumns={sugColumns.map((c) => c.id)}
+                                        labels={{
+                                            tooltip: 'Atur kolom',
+                                            title: 'Atur kolom',
+                                            showAll: 'Tampilkan semua',
+                                            reset: 'Kembali ke bawaan',
+                                        }}
+                                    />
+                                    <DataGridSort
+                                        options={[
+                                            { key: 'target', label: 'Kolom standar', ascLabel: 'A–Z', descLabel: 'Z–A' },
+                                            { key: 'terms', label: 'Istilah berkas', ascLabel: 'A–Z', descLabel: 'Z–A' },
+                                            { key: 'scope', label: 'Cakupan aturan', ascLabel: 'A–Z', descLabel: 'Z–A' },
+                                            { key: 'status', label: 'Status', ascLabel: 'A–Z', descLabel: 'Z–A' },
+                                        ] as DataGridSortOption[]}
+                                        value={sugSort}
+                                        onChange={(next) => {
+                                            setSugSort(next);
+                                            setSugPage(1);
+                                        }}
+                                        labels={{
+                                            tooltip: 'Urutkan data',
+                                            title: 'Urutkan berdasarkan',
+                                            reset: 'Kembalikan bawaan',
+                                        }}
+                                    />
+                                    <DataGridSearch
+                                        value={searchQuery}
+                                        onChange={(val) => {
+                                            setSearchQuery(val);
+                                            setSugPage(1);
+                                        }}
+                                        placeholder="Cari kolom atau istilah..."
+                                        tooltip="Cari data"
+                                        clearLabel="Hapus pencarian"
+                                    />
+                                    <DataGridToolbarSeparator />
+                                    <HaluvaButton
+                                        size="md"
+                                        variant="secondary"
+                                        onClick={() => {
+                                            categoryForm.reset();
+                                            categoryForm.clearErrors();
+                                            setCategoryDialogOpen(true);
+                                        }}
                                     >
-                                        <thead>
-                                            <tr>
-                                                <th scope="col">Istilah dari Berkas</th>
-                                                <th scope="col">Kolom Standar</th>
-                                                <th scope="col">Cakupan Aturan</th>
-                                                <th scope="col">Status</th>
-                                                <th scope="col" className="haluva-data-grid__actions">
-                                                    Aksi
-                                                </th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {groupItems.map((item) => {
-                                                const terms = getEffectiveRawTerms(item);
-                                                const statusMeta = getStatusMeta(item.status);
-                                                const itemScope = getSuggestionScope(item);
-                                                const conflictingHits =
-                                                    conflictAnalysis.suggestionConflicts.get(item.id) ?? [];
+                                        <FolderPlus className="size-3.5" />
+                                        Kategori
+                                    </HaluvaButton>
+                                    <HaluvaButton size="md" variant="primary" onClick={() => openCreateSuggestion()}>
+                                        <Plus className="size-3.5" />
+                                        Tambah Saran
+                                    </HaluvaButton>
+                                </>
+                            }
+                        />
+                    }
+                    activeFilters={
+                        <DataGridActiveFilters
+                            chips={activeSugChips}
+                            onRemove={(chip) => {
+                                if (chip.groupKey === 'column_key') applyFilters('all', statusFilter, scopeFilter);
+                                else if (chip.groupKey === 'status') applyFilters(columnFilter, 'all', scopeFilter);
+                                else if (chip.groupKey === 'scope') applyFilters(columnFilter, statusFilter, 'all');
+                                setSugPage(1);
+                            }}
+                            onReset={() => {
+                                setSugPage(1);
+                                applyFilters('all', 'all', 'all');
+                            }}
+                            resetLabel="Hapus filter"
+                        />
+                    }
+                    footer={
+                        <DataGridPagination
+                            page={safeSugPage}
+                            pageSize={pageSize}
+                            totalItems={sortedSuggestions.length}
+                            pageSizeOptions={[10, 25, 50, 100]}
+                            onPageChange={setSugPage}
+                            onPageSizeChange={(n) => {
+                                setPageSize(n);
+                                setSugPage(1);
+                                setBizPage(1);
+                            }}
+                            labels={{
+                                summary: ({ from, to, total }) =>
+                                    `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} aturan saran`,
+                                rowsPerPage: 'Baris per halaman',
+                                previous: 'Halaman sebelumnya',
+                                next: 'Halaman berikutnya',
+                                navigation: 'Navigasi halaman kamus saran',
+                            }}
+                        />
+                    }
+                >
+                    <thead>
+                        <tr>
+                            {sugVisSet.has('terms') && (
+                                <DataGridSortHeader sortKey="terms" sort={sugSort} onSortChange={setSugSort}>
+                                    Istilah dari berkas
+                                </DataGridSortHeader>
+                            )}
+                            {sugVisSet.has('target') && (
+                                <DataGridSortHeader sortKey="target" sort={sugSort} onSortChange={setSugSort}>
+                                    Kolom standar
+                                </DataGridSortHeader>
+                            )}
+                            {sugVisSet.has('scope') && (
+                                <DataGridSortHeader sortKey="scope" sort={sugSort} onSortChange={setSugSort}>
+                                    Cakupan aturan
+                                </DataGridSortHeader>
+                            )}
+                            {sugVisSet.has('status') && (
+                                <DataGridSortHeader sortKey="status" sort={sugSort} onSortChange={setSugSort}>
+                                    Status
+                                </DataGridSortHeader>
+                            )}
+                            <th scope="col" className="haluva-data-grid__actions w-24">
+                                Aksi
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {paginatedSuggestions.length === 0 ? (
+                            <DataGridEmptyRow
+                                colSpan={visibleSugCols.length + 1}
+                                title={
+                                    suggestions.length === 0 ? 'Belum ada aturan saran' : 'Aturan saran tidak ditemukan'
+                                }
+                                description={
+                                    suggestions.length === 0
+                                        ? 'Tambahkan aturan saran pertama untuk pencocokan kolom atau nilai otomatis.'
+                                        : 'Coba gunakan kata kunci lain atau ubah filter.'
+                                }
+                                action={
+                                    suggestions.length === 0 ? (
+                                        <HaluvaButton size="md" variant="primary" onClick={() => openCreateSuggestion()}>
+                                            <Plus className="size-3.5" />
+                                            Tambah Saran
+                                        </HaluvaButton>
+                                    ) : (
+                                        <HaluvaButton
+                                            variant="secondary"
+                                            size="sm"
+                                            onClick={() => {
+                                                setSearchQuery('');
+                                                setSugPage(1);
+                                                applyFilters('all', 'all', 'all');
+                                            }}
+                                        >
+                                            Hapus filter
+                                        </HaluvaButton>
+                                    )
+                                }
+                            />
+                        ) : (
+                            paginatedSuggestions.map((item) => {
+                                const terms = getEffectiveRawTerms(item);
+                                const statusMeta = getStatusMeta(item.status);
+                                const itemScope = getSuggestionScope(item);
+                                const conflictingHits = conflictAnalysis.suggestionConflicts.get(item.id) ?? [];
+                                const targetLabel =
+                                    categoryLabelByKey.get(item.target_column_key) ??
+                                    formatColumnLabel(item.target_column_key);
 
-                                                return (
-                                                    <tr
-                                                        key={item.id}
-                                                        className={
-                                                            conflictingHits.length > 0
-                                                                ? 'bg-[var(--haluva-caution-surface)]/60'
-                                                                : undefined
-                                                        }
-                                                    >
-                                                        <td>
-                                                            <div className="flex flex-wrap gap-1.5">
-                                                                {terms.map((term) => (
-                                                                    <HaluvaBadge
-                                                                        key={term}
-                                                                        variant={
-                                                                            conflictingHits.includes(term)
-                                                                                ? 'caution'
-                                                                                : 'neutral'
-                                                                        }
-                                                                        appearance={
-                                                                            conflictingHits.includes(term)
-                                                                                ? 'soft'
-                                                                                : 'outline'
-                                                                        }
-                                                                        className="font-mono"
-                                                                    >
-                                                                        {term}
-                                                                    </HaluvaBadge>
-                                                                ))}
-                                                            </div>
-                                                        </td>
-                                                        <td className="text-xs font-medium">
-                                                            {itemScope === 'value' ? (
-                                                                <HaluvaBadge
-                                                                    variant="info"
-                                                                    appearance="soft"
-                                                                    className="font-mono"
-                                                                >
-                                                                    {item.source_term}
-                                                                </HaluvaBadge>
-                                                            ) : (
-                                                                <span className="font-mono text-[var(--haluva-muted-text)]">
-                                                                    {item.target_column_key}
-                                                                </span>
-                                                            )}
-                                                        </td>
-                                                        <td className="whitespace-nowrap">
-                                                            <HaluvaBadge
-                                                                variant={itemScope === 'value' ? 'info' : 'neutral'}
-                                                            >
-                                                                {itemScope === 'value' ? 'Nilai Data' : 'Nama Kolom'}
-                                                            </HaluvaBadge>
-                                                        </td>
-                                                        <td>
-                                                            <div className="flex flex-wrap items-center gap-1.5">
-                                                                <HaluvaBadge variant={statusMeta.variant}>
-                                                                    {statusMeta.label}
-                                                                </HaluvaBadge>
-                                                                {conflictingHits.length > 0 && (
-                                                                    <HaluvaBadge variant="caution">
-                                                                        Konflik Aturan
-                                                                    </HaluvaBadge>
-                                                                )}
-                                                            </div>
-                                                        </td>
-                                                        <td className="haluva-data-grid__actions">
-                                                            <div className="inline-flex justify-end gap-1">
-                                                                {item.status !== 'approved' && (
-                                                                    <IconTooltip label="Setujui aturan saran">
-                                                                        <HaluvaButton
-                                                                            variant="ghost"
-                                                                            size="sm"
-                                                                            onClick={() =>
-                                                                                updateSuggestionStatus(item, 'approved')
-                                                                            }
-                                                                            aria-label={`Setujui ${terms[0] ?? item.source_term}`}
-                                                                        >
-                                                                            <Check className="size-3.5 text-emerald-700" />
-                                                                        </HaluvaButton>
-                                                                    </IconTooltip>
-                                                                )}
-                                                                <IconTooltip label="Edit aturan saran">
-                                                                    <HaluvaButton
-                                                                        variant="ghost"
-                                                                        size="sm"
-                                                                        onClick={() => openEditSuggestion(item)}
-                                                                        aria-label={`Edit ${terms[0] ?? item.source_term}`}
-                                                                    >
-                                                                        <Pencil className="size-3.5" />
-                                                                    </HaluvaButton>
-                                                                </IconTooltip>
-                                                                <IconTooltip label="Hapus aturan saran">
-                                                                    <HaluvaButton
-                                                                        variant="ghost"
-                                                                        size="sm"
-                                                                        onClick={() =>
-                                                                            router.delete(
-                                                                                `/dictionary/suggestions/${item.id}`,
-                                                                                { preserveScroll: true },
-                                                                            )
-                                                                        }
-                                                                        aria-label={`Hapus ${terms[0] ?? item.source_term}`}
-                                                                    >
-                                                                        <Trash2 className="size-3.5 text-[var(--haluva-danger-text)]" />
-                                                                    </HaluvaButton>
-                                                                </IconTooltip>
-                                                            </div>
-                                                        </td>
-                                                    </tr>
-                                                );
-                                            })}
-                                        </tbody>
-                                    </HaluvaDataGrid>
-                                )}
-                            </HaluvaCard>
-                        );
-                    })}
-                </div>
+                                const rowItems: DataGridRowActionItem[] = [];
+                                if (item.status !== 'approved') {
+                                    rowItems.push({
+                                        key: 'approve',
+                                        label: 'Setujui aturan',
+                                        icon: <Check className="size-3.5 text-emerald-700" />,
+                                        onSelect: () => updateSuggestionStatus(item, 'approved'),
+                                    });
+                                }
+                                rowItems.push(
+                                    {
+                                        key: 'edit',
+                                        label: 'Edit aturan',
+                                        icon: <Pencil className="size-3.5" />,
+                                        onSelect: () => openEditSuggestion(item),
+                                    },
+                                    {
+                                        key: 'delete',
+                                        label: 'Hapus aturan',
+                                        icon: <Trash2 className="size-3.5" />,
+                                        destructive: true,
+                                        separatorBefore: true,
+                                        onSelect: () =>
+                                            router.delete(`/dictionary/suggestions/${item.id}`, {
+                                                preserveScroll: true,
+                                            }),
+                                    },
+                                );
+
+                                return (
+                                    <tr key={item.id}>
+                                        {sugVisSet.has('terms') && (
+                                            <td>
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {terms.map((term) => (
+                                                        <HaluvaBadge
+                                                            key={term}
+                                                            variant={
+                                                                conflictingHits.includes(term) ? 'caution' : 'neutral'
+                                                            }
+                                                            appearance={
+                                                                conflictingHits.includes(term) ? 'soft' : 'outline'
+                                                            }
+                                                            className="font-mono"
+                                                        >
+                                                            {term}
+                                                        </HaluvaBadge>
+                                                    ))}
+                                                </div>
+                                            </td>
+                                        )}
+                                        {sugVisSet.has('target') && (
+                                            <td>
+                                                <span className="haluva-data-grid__cell-primary">{targetLabel}</span>
+                                                <span className="haluva-data-grid__cell-secondary font-mono">
+                                                    {itemScope === 'value'
+                                                        ? `${item.target_column_key} → ${item.source_term}`
+                                                        : item.target_column_key}
+                                                </span>
+                                            </td>
+                                        )}
+                                        {sugVisSet.has('scope') && (
+                                            <td className="whitespace-nowrap">
+                                                <HaluvaBadge variant={itemScope === 'value' ? 'info' : 'neutral'}>
+                                                    {itemScope === 'value' ? 'Nilai Data' : 'Nama Kolom'}
+                                                </HaluvaBadge>
+                                            </td>
+                                        )}
+                                        {sugVisSet.has('status') && (
+                                            <td>
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    <HaluvaBadge variant={statusMeta.variant}>
+                                                        {statusMeta.label}
+                                                    </HaluvaBadge>
+                                                    {conflictingHits.length > 0 && (
+                                                        <HaluvaBadge variant="caution">Konflik Aturan</HaluvaBadge>
+                                                    )}
+                                                </div>
+                                            </td>
+                                        )}
+                                        <td className="haluva-data-grid__actions">
+                                            <DataGridRowActions
+                                                label="Aksi"
+                                                ariaLabel={`Aksi aturan ${terms[0] ?? item.source_term}`}
+                                                items={rowItems}
+                                            />
+                                        </td>
+                                    </tr>
+                                );
+                            })
+                        )}
+                    </tbody>
+                </HaluvaDataGrid>
             )}
 
             <Dialog open={categoryDialogOpen} onOpenChange={setCategoryDialogOpen}>
