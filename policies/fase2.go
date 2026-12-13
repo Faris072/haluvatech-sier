@@ -25,7 +25,7 @@ func SubmitData() auth.Ability[models.User] {
 		if user == nil || !user.IsActive {
 			return auth.Allow(false)
 		}
-		if user.IsAdminOrTI() {
+		if user.IsTI() {
 			return nil
 		}
 		if user.HasRole(models.RolePicDivisi) && user.DivisiID != nil && user.InstansiID != nil {
@@ -40,7 +40,7 @@ func AccessBatch(batch models.ImportBatch) auth.Ability[models.User] {
 		if user == nil || !user.IsActive {
 			return auth.Allow(false)
 		}
-		if user.IsAdminOrTI() {
+		if user.IsTI() {
 			return nil
 		}
 		if user.HasRole(models.RolePicDivisi) && user.DivisiID != nil && *user.DivisiID == batch.DivisiID {
@@ -64,7 +64,7 @@ func SubmitEvidence(batch models.ImportBatch) auth.Ability[models.User] {
 		if user == nil || !user.IsActive {
 			return auth.Allow(false)
 		}
-		if user.IsAdminOrTI() {
+		if user.IsTI() {
 			return nil
 		}
 		if user.HasRole(models.RolePicDivisi) && user.DivisiID != nil && *user.DivisiID == batch.DivisiID {
@@ -79,7 +79,7 @@ func ViewSubmissionFlow() auth.Ability[models.User] {
 		if user == nil || !user.IsActive {
 			return auth.Allow(false)
 		}
-		if user.IsAdminOrTI() {
+		if user.IsTI() {
 			return nil
 		}
 		if user.HasRole(models.RolePicDivisi) && user.DivisiID != nil && user.InstansiID != nil {
