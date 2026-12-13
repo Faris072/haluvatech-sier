@@ -2,6 +2,7 @@ import '@haluvatech/design-system/styles.css';
 import '../../css/haluva-admin.css';
 
 import { Avatar as HaluvaAvatar } from '@haluvatech/design-system/affect/avatar';
+import { Breadcrumb as HaluvaBreadcrumb, type BreadcrumbItem } from '@haluvatech/design-system/affect/breadcrumb';
 import {
     AppShell,
     Badge as HaluvaBadge,
@@ -26,9 +27,6 @@ import {
     LogOut,
     type LucideIcon,
     MapPin,
-    Menu,
-    PanelLeftClose,
-    PanelLeftOpen,
     TableProperties,
     User as UserIcon,
     Users,
@@ -300,46 +298,56 @@ export default function HaluvaAdminShell({ title, children }: HaluvaAdminShellPr
         </div>
     );
 
-    const headingNode = (
-        <div className="flex min-w-0 items-center gap-2">
-            <span className="inline-flex lg:hidden">
-                <HaluvaButton
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setMobileOpen(true)}
-                    aria-label="Buka menu navigasi"
-                >
-                    <Menu className="size-4" />
-                </HaluvaButton>
-            </span>
-            <span className="hidden lg:inline-flex">
-                <IconTooltip label={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}>
-                    <HaluvaButton
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setSidebarCollapsed((prev) => !prev)}
-                        aria-label={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
-                        aria-expanded={!sidebarCollapsed}
-                    >
-                        {sidebarCollapsed ? (
-                            <PanelLeftOpen className="size-4" />
-                        ) : (
-                            <PanelLeftClose className="size-4" />
-                        )}
-                    </HaluvaButton>
-                </IconTooltip>
-            </span>
-            <Text as="h1" variant="title" className="truncate font-semibold">
-                {title}
-            </Text>
-        </div>
-    );
+    const pathOnly = url.split('?')[0] || '/';
+
+    const breadcrumbItems: BreadcrumbItem[] = (() => {
+        const makeLink = (label: string, href: string): BreadcrumbItem => ({
+            label,
+            href,
+            onClick: (e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                router.visit(href);
+            },
+        });
+
+        for (const group of navGroups) {
+            for (const item of group.items) {
+                if (item.href === pathOnly) {
+                    return [{ label: group.title }, { label: item.label }];
+                }
+                if (
+                    item.href === '/submissions/status' &&
+                    (pathOnly.startsWith('/submissions') || pathOnly.startsWith('/reconciliation'))
+                ) {
+                    return [{ label: group.title }, makeLink(item.label, item.href), { label: title }];
+                }
+                if (item.href !== '/dashboard' && pathOnly.startsWith(`${item.href}/`)) {
+                    return [{ label: group.title }, makeLink(item.label, item.href), { label: title }];
+                }
+            }
+        }
+
+        if (pathOnly.startsWith('/profile')) {
+            return [{ label: 'Akun' }, { label: title }];
+        }
+        if (pathOnly.startsWith('/instansis')) {
+            return [{ label: 'Data Referensi' }, { label: title }];
+        }
+        if (pathOnly.startsWith('/roles')) {
+            return [{ label: 'Pengaturan' }, { label: title }];
+        }
+
+        return [{ label: title }];
+    })();
+
+    const breadcrumbsNode = <HaluvaBreadcrumb items={breadcrumbItems} separator="chevron" />;
 
     const actionsNode = user ? (
         <div className="flex shrink-0 items-center gap-2.5">
-            <HaluvaBadge variant="success" className="hidden sm:inline-flex">
-                {ROLE_LABELS[user.role] ?? user.role}
-            </HaluvaBadge>
+            <span className="hidden sm:inline-flex">
+                <HaluvaBadge variant="success">{ROLE_LABELS[user.role] ?? user.role}</HaluvaBadge>
+            </span>
 
             <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -385,9 +393,10 @@ export default function HaluvaAdminShell({ title, children }: HaluvaAdminShellPr
                 mobileNavigation={renderNavList(true)}
                 drawerHeader={drawerHeaderNode}
                 sidebarCollapsed={sidebarCollapsed}
+                onSidebarCollapsedChange={setSidebarCollapsed}
                 mobileOpen={mobileOpen}
                 onMobileOpenChange={setMobileOpen}
-                heading={headingNode}
+                breadcrumbs={breadcrumbsNode}
                 actions={actionsNode}
             >
                 <div className="mx-auto max-w-6xl space-y-5">
