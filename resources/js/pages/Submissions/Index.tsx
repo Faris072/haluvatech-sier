@@ -926,21 +926,53 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
                                             id="admin-hf-file"
                                             ref={hardfileInputRef}
                                             type="file"
-                                            accept=".pdf,.jpg,.jpeg,.png"
+                                            accept=".jpg,.jpeg,.png,image/jpeg,image/png"
                                             className="hidden"
                                             onChange={(e) => hardfileForm.setData('file', e.target.files?.[0] ?? null)}
                                         />
-                                        <div className="flex size-10 items-center justify-center rounded-full bg-[var(--haluva-shell-surface)] text-[var(--haluva-action)]">
-                                            <ScanText className="size-4" />
-                                        </div>
+                                        {photoPreviewUrl ? (
+                                            <img
+                                                src={photoPreviewUrl}
+                                                alt="Pratinjau foto dokumen"
+                                                className="max-h-40 rounded-md border border-[var(--haluva-border)] object-contain"
+                                            />
+                                        ) : (
+                                            <div className="flex size-10 items-center justify-center rounded-full bg-[var(--haluva-shell-surface)] text-[var(--haluva-action)]">
+                                                <ScanText className="size-4" />
+                                            </div>
+                                        )}
                                         <p className="text-sm font-medium text-[var(--haluva-text-color)]">
                                             {hardfileForm.data.file
                                                 ? hardfileForm.data.file.name
-                                                : 'Seret dan lepas berkas pindai di sini, atau klik untuk memilih'}
+                                                : 'Seret dan lepas foto dokumen kertas di sini, atau klik untuk memilih'}
                                         </p>
                                         <p className="text-xs text-[var(--haluva-muted-text)]">
-                                            Mendukung format .pdf, .jpg, dan .png untuk ekstraksi otomatis (OCR)
+                                            Format JPG atau PNG, satu halaman per foto. Tabel dibaca otomatis (OCR).
                                         </p>
+                                    </div>
+                                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                                        <p className="text-xs text-[var(--haluva-muted-text)]">
+                                            Tips: letakkan kertas di permukaan datar, foto tegak lurus dari atas dengan
+                                            cahaya terang tanpa bayangan, dan pastikan seluruh tabel termasuk baris
+                                            judul kolomnya ikut terfoto.
+                                        </p>
+                                        <input
+                                            ref={cameraInputRef}
+                                            type="file"
+                                            accept="image/jpeg,image/png"
+                                            capture="environment"
+                                            className="hidden"
+                                            onChange={(e) => hardfileForm.setData('file', e.target.files?.[0] ?? null)}
+                                        />
+                                        <HaluvaButton
+                                            type="button"
+                                            variant="secondary"
+                                            size="md"
+                                            onClick={() => cameraInputRef.current?.click()}
+                                        >
+                                            <Camera className="size-3.5" />
+                                            Ambil Foto
+                                        </HaluvaButton>
                                     </div>
                                     {hardfileForm.errors.file && (
                                         <p className="text-xs text-destructive">{hardfileForm.errors.file}</p>
