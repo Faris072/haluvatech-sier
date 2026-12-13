@@ -334,7 +334,7 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
                     <Button asChild variant="ghost" size="sm" className="-ml-2">
                         <Link href="/templates">
                             <ArrowLeft className="size-4" />
-                            Kembali ke Template Master Data
+                            Kembali ke Template Dokumen
                         </Link>
                     </Button>
 

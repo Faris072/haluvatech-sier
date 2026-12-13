@@ -169,14 +169,14 @@ export default function Index({ templates }: TemplatesIndexProps) {
     };
 
     return (
-        <AppLayout title="Template Master Data">
-            <Head title="Template Master Data" />
+        <AppLayout title="Template Dokumen">
+            <Head title="Template Dokumen" />
 
             <div className="space-y-6">
                 <Card>
                     <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                         <div>
-                            <CardTitle>Versioning Template Master Data</CardTitle>
+                            <CardTitle>Versioning Template Dokumen</CardTitle>
                             <CardDescription>
                                 Kelola daftar versi template dokumen Master Data dan tentukan versi aktif. Buka detail
                                 versi untuk mengatur format kolom-kolom dokumen.
@@ -379,7 +379,7 @@ export default function Index({ templates }: TemplatesIndexProps) {
                                 id="tpl-name"
                                 value={templateForm.data.name}
                                 onChange={(e) => templateForm.setData('name', e.target.value)}
-                                placeholder="Contoh: Template Master Data v1"
+                                placeholder="Contoh: Template Dokumen v1"
                                 required
                             />
                             {templateForm.errors.name && (

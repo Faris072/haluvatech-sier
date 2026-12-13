@@ -77,7 +77,11 @@ function getStatusMeta(status: string) {
 function getEffectiveRawTerms(item: SuggestionDictionary): string[] {
     const seen = new Set<string>();
     const out: string[] = [];
-    for (const t of [...(item.raw_terms ?? []), item.source_term]) {
+    const candidates =
+        getSuggestionScope(item) === 'value'
+            ? [...(item.raw_terms ?? [])]
+            : [...(item.raw_terms ?? []), item.source_term];
+    for (const t of candidates) {
         const trimmed = (t ?? '').trim();
         if (!trimmed) continue;
         const key = trimmed.toLowerCase();
@@ -111,7 +115,6 @@ function formatColumnLabel(key: string): string {
 export default function Index({
     templates,
     suggestions,
-    instansis,
     categories,
     activeColumnKeys,
     filters,
@@ -175,9 +178,9 @@ export default function Index({
 
     const suggestionForm = useForm({
         raw_terms: [] as string[],
+        canonical_target: '',
         target_column_key: mergedCategories[0]?.column_key ?? '',
         scope: 'column' as 'column' | 'value',
-        instansi_id: 'none',
         status: 'approved' as 'approved' | 'ai_suggested' | 'ambiguous' | 'disabled',
     });
 
@@ -188,11 +191,6 @@ export default function Index({
                 label: `${cat.display_label} (${cat.column_key})`,
             })),
         [mergedCategories],
-    );
-
-    const instansiOptions = useMemo<SearchableSelectOption[]>(
-        () => instansis.map((ins) => ({ value: String(ins.id), label: `${ins.code} — ${ins.name}` })),
-        [instansis],
     );
 
     const filteredSuggestions = suggestions.filter((s) => {
@@ -253,10 +251,10 @@ export default function Index({
         setRawTermInput('');
         suggestionForm.setData({
             raw_terms: [],
+            canonical_target: '',
             target_column_key:
                 defaultColumnKey ?? (columnFilter !== 'all' ? columnFilter : (mergedCategories[0]?.column_key ?? '')),
             scope: scopeFilter === 'value' ? 'value' : 'column',
-            instansi_id: 'none',
             status: 'approved',
         });
         suggestionForm.clearErrors();
@@ -267,20 +265,22 @@ export default function Index({
         setEditingSuggestion(item);
         setRawTermInput('');
         const normalizedStatus: SuggestionStatus = item.status === 'pending' ? 'ambiguous' : item.status;
+        const itemScope = getSuggestionScope(item);
         suggestionForm.setData({
             raw_terms: getEffectiveRawTerms(item),
+            canonical_target: itemScope === 'value' ? item.source_term : '',
             target_column_key: item.target_column_key,
-            scope: getSuggestionScope(item),
-            instansi_id: item.instansi_id ? String(item.instansi_id) : 'none',
+            scope: itemScope,
             status: normalizedStatus as 'approved' | 'ai_suggested' | 'ambiguous' | 'disabled',
         });
         suggestionForm.clearErrors();
         setSuggestionDialogOpen(true);
     };
 
-    const addRawTermChips = () => {
-        if (!rawTermInput.trim()) return;
-        const next = parseRawTermsInput(rawTermInput, suggestionForm.data.raw_terms);
+    const addRawTermChips = (inputOverride?: string) => {
+        const value = inputOverride ?? rawTermInput;
+        if (!value.trim()) return;
+        const next = parseRawTermsInput(value, suggestionForm.data.raw_terms);
         suggestionForm.setData('raw_terms', next);
         setRawTermInput('');
     };
@@ -295,14 +295,15 @@ export default function Index({
     const submitSuggestion = (e: FormEvent) => {
         e.preventDefault();
         const terms = parseRawTermsInput(rawTermInput, suggestionForm.data.raw_terms);
+        const canonical = suggestionForm.data.canonical_target.trim();
 
         const payload = {
             entity_type: editingSuggestion?.entity_type ?? 'tenant',
-            source_term: terms[0] ?? '',
+            source_term: suggestionForm.data.scope === 'value' && canonical ? canonical : (terms[0] ?? ''),
             raw_terms: terms,
             target_column_key: suggestionForm.data.target_column_key,
             scope: suggestionForm.data.scope,
-            instansi_id: suggestionForm.data.instansi_id === 'none' ? null : Number(suggestionForm.data.instansi_id),
+            instansi_id: null,
             status: suggestionForm.data.status,
         };
 
@@ -483,8 +484,8 @@ export default function Index({
                                         <TableHeader>
                                             <TableRow>
                                                 <TableHead>Istilah Sumber (Raw Terms)</TableHead>
+                                                <TableHead>Target Standar</TableHead>
                                                 <TableHead>Cakupan</TableHead>
-                                                <TableHead>Instansi</TableHead>
                                                 <TableHead>Status</TableHead>
                                                 <TableHead className="text-right">Aksi</TableHead>
                                             </TableRow>
@@ -520,13 +521,21 @@ export default function Index({
                                                                     ))}
                                                                 </div>
                                                             </TableCell>
+                                                            <TableCell className="text-xs font-medium">
+                                                                {itemScope === 'value' ? (
+                                                                    <Badge variant="default" className="font-mono">
+                                                                        {item.source_term}
+                                                                    </Badge>
+                                                                ) : (
+                                                                    <span className="font-mono text-muted-foreground">
+                                                                        {item.target_column_key}
+                                                                    </span>
+                                                                )}
+                                                            </TableCell>
                                                             <TableCell className="whitespace-nowrap">
                                                                 <Badge variant={itemScope === 'value' ? 'secondary' : 'outline'}>
                                                                     {itemScope === 'value' ? 'Nilai / Value' : 'Nama Kolom'}
                                                                 </Badge>
-                                                            </TableCell>
-                                                            <TableCell className="text-xs text-muted-foreground">
-                                                                {item.instansi ? item.instansi.code : 'Global'}
                                                             </TableCell>
                                                             <TableCell>
                                                                 <Badge variant={statusMeta.variant}>
@@ -682,59 +691,86 @@ export default function Index({
                             />
                         </div>
 
-                        <div className="space-y-2">
-                            <Label htmlFor="sug-raw-terms">Istilah Sumber / Raw Terms (pisahkan koma)</Label>
-                            <div className="flex gap-2">
+                        {suggestionForm.data.scope === 'value' && (
+                            <div className="space-y-2">
+                                <Label htmlFor="sug-canonical-target">Istilah Target Standar</Label>
                                 <Input
+                                    id="sug-canonical-target"
+                                    value={suggestionForm.data.canonical_target}
+                                    onChange={(e) => suggestionForm.setData('canonical_target', e.target.value)}
+                                    placeholder="Contoh: Kabupaten Malang"
+                                    required
+                                />
+                                <p className="text-xs text-muted-foreground">
+                                    Nilai baku yang diharapkan sebagai standar dari seluruh istilah sumber di bawah.
+                                </p>
+                            </div>
+                        )}
+
+                        <div className="space-y-2">
+                            <Label htmlFor="sug-raw-terms">Istilah Sumber / Raw Terms</Label>
+                            <div className="flex flex-wrap items-center gap-1.5 rounded-md border bg-background px-2.5 py-2 focus-within:ring-2 focus-within:ring-ring">
+                                {suggestionForm.data.raw_terms.map((term) => (
+                                    <Badge key={term} variant="secondary" className="gap-1 font-mono text-xs">
+                                        {term}
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="icon"
+                                            className="size-4 p-0 hover:bg-transparent"
+                                            onClick={() => removeRawTermChip(term)}
+                                            aria-label={`Hapus istilah ${term}`}
+                                        >
+                                            <X className="size-3" />
+                                        </Button>
+                                    </Badge>
+                                ))}
+                                <input
                                     id="sug-raw-terms"
+                                    type="text"
                                     value={rawTermInput}
-                                    onChange={(e) => setRawTermInput(e.target.value)}
+                                    onChange={(e) => {
+                                        const val = e.target.value;
+                                        if (val.includes(',')) {
+                                            addRawTermChips(val);
+                                        } else {
+                                            setRawTermInput(val);
+                                        }
+                                    }}
                                     onKeyDown={(e) => {
                                         if (e.key === 'Enter') {
                                             e.preventDefault();
                                             addRawTermChips();
+                                        } else if (
+                                            e.key === 'Backspace' &&
+                                            rawTermInput === '' &&
+                                            suggestionForm.data.raw_terms.length > 0
+                                        ) {
+                                            const last =
+                                                suggestionForm.data.raw_terms[suggestionForm.data.raw_terms.length - 1];
+                                            removeRawTermChip(last);
                                         }
                                     }}
-                                    placeholder="Nama Perusahaan, PT / CV, tenant_name"
+                                    placeholder={
+                                        suggestionForm.data.raw_terms.length === 0
+                                            ? 'Ketik istilah lalu tekan Enter atau koma...'
+                                            : 'Tambah istilah lagi...'
+                                    }
+                                    className="min-w-[160px] flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
                                 />
-                                <Button type="button" variant="outline" onClick={addRawTermChips}>
-                                    Tambah
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-7 px-2.5 text-xs"
+                                    onClick={() => addRawTermChips()}
+                                >
+                                    + Tambah
                                 </Button>
                             </div>
-                            {suggestionForm.data.raw_terms.length > 0 && (
-                                <div className="flex flex-wrap gap-1.5 pt-1">
-                                    {suggestionForm.data.raw_terms.map((term) => (
-                                        <Badge key={term} variant="secondary" className="gap-1 font-mono text-xs">
-                                            {term}
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="icon"
-                                                className="size-4 p-0 hover:bg-transparent"
-                                                onClick={() => removeRawTermChip(term)}
-                                                aria-label={`Hapus istilah ${term}`}
-                                            >
-                                                <X className="size-3" />
-                                            </Button>
-                                        </Badge>
-                                    ))}
-                                </div>
-                            )}
                             {suggestionForm.errors.raw_terms && (
                                 <p className="text-xs text-destructive">{suggestionForm.errors.raw_terms}</p>
                             )}
-                        </div>
-
-                        <div className="space-y-2">
-                            <Label>Instansi (Opsional)</Label>
-                            <SearchableSelect
-                                value={suggestionForm.data.instansi_id}
-                                onValueChange={(v) => suggestionForm.setData('instansi_id', v)}
-                                pinnedOptions={[{ value: 'none', label: 'Berlaku Global (Semua Instansi)' }]}
-                                options={instansiOptions}
-                                placeholder="Pilih instansi..."
-                                searchPlaceholder="Cari instansi..."
-                            />
                         </div>
 
                         <DialogFooter>
