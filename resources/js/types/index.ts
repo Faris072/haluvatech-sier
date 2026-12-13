@@ -333,9 +333,14 @@ export interface RecapDivisionSummary {
     divisi_code: string;
     divisi_name: string;
     submitted_batches: number;
+    draft_batches?: number;
+    draft_batch_id?: number | null;
     total_rows: number;
+    validation_flagged_rows?: number;
     published_rows: number;
     conflict_rows: number;
+    needs_evidence_rows?: number;
+    pending_review_rows?: number;
     is_complete: boolean;
 }
 
@@ -368,6 +373,10 @@ export interface DashboardStats {
     instansi_count?: number;
     divisi_count?: number;
     active_users_count?: number;
+    total_batches?: number;
+    submitted_batches?: number;
+    draft_batches?: number;
+    total_published_masters?: number;
     master_counts?: Partial<Record<EntityType, number>>;
     reconciliation_counts?: {
         clean?: number;

@@ -1,12 +1,19 @@
+import {
+    Badge as HaluvaBadge,
+    Button as HaluvaButton,
+    Card as HaluvaCard,
+    Checkbox as HaluvaCheckbox,
+    DataGrid as HaluvaDataGrid,
+    EmptyState as HaluvaEmptyState,
+    Input as HaluvaInput,
+    Text as HaluvaText,
+} from '@haluvatech/design-system/react';
 import { Head, router, useForm } from '@inertiajs/react';
 import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 
+import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import { Pagination } from '@/components/Pagination';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Checkbox } from '@/components/ui/checkbox';
 import {
     Dialog,
     DialogContent,
@@ -15,11 +22,11 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
+import { IconTooltip } from '@/components/ui/icon-tooltip';
 import { Label } from '@/components/ui/label';
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
+import { formatNumber } from '@/lib/format';
 import type { Divisi, Instansi, Paginator } from '@/types';
 
 interface DivisiIndexProps {
@@ -37,6 +44,8 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
     const [dialogOpen, setDialogOpen] = useState(false);
     const [editing, setEditing] = useState<Divisi | null>(null);
     const [deleting, setDeleting] = useState<Divisi | null>(null);
+
+    const hasActiveFilters = Boolean(filters?.search || (filters?.instansi_id && filters.instansi_id !== 'all'));
 
     const form = useForm({
         instansi_id: instansis[0] ? String(instansis[0].id) : '',
@@ -115,129 +124,164 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
     };
 
     return (
-        <AppLayout title="Manajemen Divisi">
-            <Head title="Manajemen Divisi" />
+        <AppLayout title="Divisi">
+            <Head title="Divisi" />
 
-            <Card>
-                <CardHeader className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                    <div>
-                        <CardTitle>Daftar Divisi</CardTitle>
-                        <CardDescription>
-                            Kelola unit divisi di bawah masing-masing kawasan atau instansi.
-                        </CardDescription>
-                    </div>
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
-                        <SearchableSelect
-                            value={instansiFilter}
-                            onValueChange={(value) => {
-                                setInstansiFilter(value);
-                                applyFilters(search, value);
-                            }}
-                            pinnedOptions={[{ value: 'all', label: 'Semua Kawasan / Instansi' }]}
-                            options={instansis.map((ins) => ({
-                                value: String(ins.id),
-                                label: `${ins.code} — ${ins.name}`,
-                            }))}
-                            searchEndpoint="/lookups/instansis"
-                            placeholder="Semua Kawasan / Instansi"
-                            className="w-52"
-                        />
+            <HaluvaPageHeader
+                title="Data Referensi Divisi"
+                description="Kelola daftar divisi resmi di bawah kawasan atau instansi sebagai acuan pengajuan dan hak akses."
+                actions={
+                    <HaluvaButton variant="primary" size="md" onClick={openCreate}>
+                        <Plus className="size-3.5" />
+                        Tambah Divisi
+                    </HaluvaButton>
+                }
+            />
 
-                        <form onSubmit={handleSearch} className="flex items-center gap-2">
-                            <div className="relative">
-                                <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
-                                <Input
-                                    value={search}
-                                    onChange={(e) => setSearch(e.target.value)}
-                                    placeholder="Cari kode atau nama..."
-                                    className="w-48 pl-8"
-                                />
-                            </div>
-                            <Button type="submit" variant="outline" size="sm">
-                                Cari
-                            </Button>
-                        </form>
+            <div className="flex flex-wrap items-center gap-2">
+                <SearchableSelect
+                    value={instansiFilter}
+                    onValueChange={(value) => {
+                        setInstansiFilter(value);
+                        applyFilters(search, value);
+                    }}
+                    pinnedOptions={[{ value: 'all', label: 'Semua Kawasan / Instansi' }]}
+                    options={instansis.map((ins) => ({
+                        value: String(ins.id),
+                        label: `${ins.code} — ${ins.name}`,
+                    }))}
+                    searchEndpoint="/lookups/instansis"
+                    placeholder="Semua Kawasan / Instansi"
+                    className="w-56"
+                />
 
-                        <Button onClick={openCreate} size="sm">
-                            <Plus className="size-4" />
-                            Tambah Divisi
-                        </Button>
-                    </div>
-                </CardHeader>
+                <form onSubmit={handleSearch} className="flex items-center gap-2">
+                    <HaluvaInput
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Cari kode atau nama..."
+                        aria-label="Cari kode atau nama divisi"
+                        leading={<Search />}
+                        fieldClassName="w-56"
+                    />
+                    <HaluvaButton type="submit" variant="secondary" size="md">
+                        Cari
+                    </HaluvaButton>
+                </form>
 
-                <CardContent>
-                    <Table>
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead>Kawasan / Instansi</TableHead>
-                                <TableHead>Kode</TableHead>
-                                <TableHead>Nama Divisi</TableHead>
-                                <TableHead>Status</TableHead>
-                                <TableHead className="text-right">Aksi</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {divisis.data.length === 0 ? (
-                                <TableRow>
-                                    <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
-                                        Tidak ada data divisi.
-                                    </TableCell>
-                                </TableRow>
-                            ) : (
-                                divisis.data.map((item) => (
-                                    <TableRow key={item.id}>
-                                        <TableCell>
-                                            <Badge variant="outline">
-                                                {item.instansi?.code ?? `#${item.instansi_id}`}
-                                            </Badge>
-                                        </TableCell>
-                                        <TableCell className="font-mono font-medium">{item.code}</TableCell>
-                                        <TableCell>{item.name}</TableCell>
-                                        <TableCell>
-                                            <Badge variant={item.is_active ? 'success' : 'secondary'}>
-                                                {item.is_active ? 'Aktif' : 'Nonaktif'}
-                                            </Badge>
-                                        </TableCell>
-                                        <TableCell className="text-right">
-                                            <div className="flex justify-end gap-1">
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    onClick={() => openEdit(item)}
-                                                    aria-label={`Edit ${item.name}`}
-                                                >
-                                                    <Pencil className="size-4" />
-                                                </Button>
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    onClick={() => setDeleting(item)}
-                                                    aria-label={`Hapus ${item.name}`}
-                                                >
-                                                    <Trash2 className="size-4 text-destructive" />
-                                                </Button>
-                                            </div>
-                                        </TableCell>
-                                    </TableRow>
-                                ))
-                            )}
-                        </TableBody>
-                    </Table>
+                {hasActiveFilters && (
+                    <HaluvaButton
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                            setSearch('');
+                            setInstansiFilter('all');
+                            applyFilters('', 'all');
+                        }}
+                    >
+                        Reset Filter
+                    </HaluvaButton>
+                )}
+            </div>
 
-                    <Pagination paginator={divisis} />
-                </CardContent>
-            </Card>
+            {divisis.data.length === 0 ? (
+                <HaluvaCard>
+                    <HaluvaEmptyState
+                        title={hasActiveFilters ? 'Pencarian tidak ditemukan' : 'Belum ada data divisi'}
+                        description={
+                            hasActiveFilters
+                                ? 'Tidak ada divisi yang cocok dengan pencarian atau filter yang dipilih.'
+                                : 'Tambahkan divisi pertama untuk mulai mengelola unit kerja.'
+                        }
+                        action={
+                            !hasActiveFilters ? (
+                                <HaluvaButton variant="primary" size="md" onClick={openCreate}>
+                                    <Plus className="size-3.5" />
+                                    Tambah Divisi
+                                </HaluvaButton>
+                            ) : undefined
+                        }
+                    />
+                </HaluvaCard>
+            ) : (
+                <HaluvaDataGrid
+                    label="Daftar Divisi"
+                    footer={
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <HaluvaText as="span" variant="caption" muted>
+                                Menampilkan {formatNumber(divisis.data.length)} dari {formatNumber(divisis.total)}{' '}
+                                divisi
+                            </HaluvaText>
+                            <Pagination paginator={divisis} />
+                        </div>
+                    }
+                >
+                    <thead>
+                        <tr>
+                            <th scope="col">Kawasan / Instansi</th>
+                            <th scope="col">Kode</th>
+                            <th scope="col">Nama Divisi</th>
+                            <th scope="col">Status</th>
+                            <th scope="col" className="haluva-data-grid__actions">
+                                Aksi
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {divisis.data.map((item) => (
+                            <tr key={item.id}>
+                                <td>
+                                    <HaluvaBadge variant="neutral">
+                                        {item.instansi?.code ?? `#${item.instansi_id}`}
+                                    </HaluvaBadge>
+                                </td>
+                                <td className="font-semibold">{item.code}</td>
+                                <td>{item.name}</td>
+                                <td>
+                                    <HaluvaBadge variant={item.is_active ? 'success' : 'neutral'}>
+                                        {item.is_active ? 'Aktif' : 'Nonaktif'}
+                                    </HaluvaBadge>
+                                </td>
+                                <td className="haluva-data-grid__actions">
+                                    <div className="inline-flex justify-end gap-1">
+                                        <IconTooltip label="Edit divisi">
+                                            <HaluvaButton
+                                                variant="ghost"
+                                                size="sm"
+                                                onClick={() => openEdit(item)}
+                                                aria-label={`Edit ${item.name}`}
+                                            >
+                                                <Pencil className="size-3.5" />
+                                            </HaluvaButton>
+                                        </IconTooltip>
+                                        <IconTooltip label="Hapus divisi">
+                                            <HaluvaButton
+                                                variant="ghost"
+                                                size="sm"
+                                                onClick={() => setDeleting(item)}
+                                                aria-label={`Hapus ${item.name}`}
+                                            >
+                                                <Trash2 className="size-3.5 text-[var(--haluva-danger-text)]" />
+                                            </HaluvaButton>
+                                        </IconTooltip>
+                                    </div>
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </HaluvaDataGrid>
+            )}
 
             <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
                 <DialogContent>
                     <DialogHeader>
                         <DialogTitle>{editing ? 'Edit Divisi' : 'Tambah Divisi'}</DialogTitle>
                         <DialogDescription>
-                            Pilih kawasan / instansi induk dan masukkan kode serta nama divisi.
+                            Pilih kawasan atau instansi induk dan masukkan kode serta nama divisi.
                         </DialogDescription>
                     </DialogHeader>
                     <form onSubmit={submitForm} className="space-y-4">
-                        <div className="space-y-2">
+                        <div className="space-y-1.5">
                             <Label>Kawasan / Instansi</Label>
                             <SearchableSelect
                                 value={form.data.instansi_id}
@@ -254,50 +298,39 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
                             )}
                         </div>
 
-                        <div className="space-y-2">
-                            <Label htmlFor="divisi-code">Kode</Label>
-                            <Input
-                                id="divisi-code"
-                                value={form.data.code}
-                                onChange={(e) => form.setData('code', e.target.value.toUpperCase())}
-                                placeholder="TI"
-                                required
-                                aria-invalid={Boolean(form.errors.code)}
-                            />
-                            {form.errors.code && <p className="text-xs text-destructive">{form.errors.code}</p>}
-                        </div>
+                        <HaluvaInput
+                            id="divisi-code"
+                            label="Kode Divisi"
+                            value={form.data.code}
+                            onChange={(e) => form.setData('code', e.target.value.toUpperCase())}
+                            placeholder="TI"
+                            error={form.errors.code}
+                            required
+                        />
 
-                        <div className="space-y-2">
-                            <Label htmlFor="divisi-name">Nama Divisi</Label>
-                            <Input
-                                id="divisi-name"
-                                value={form.data.name}
-                                onChange={(e) => form.setData('name', e.target.value)}
-                                placeholder="Teknologi Informasi"
-                                required
-                                aria-invalid={Boolean(form.errors.name)}
-                            />
-                            {form.errors.name && <p className="text-xs text-destructive">{form.errors.name}</p>}
-                        </div>
+                        <HaluvaInput
+                            id="divisi-name"
+                            label="Nama Divisi"
+                            value={form.data.name}
+                            onChange={(e) => form.setData('name', e.target.value)}
+                            placeholder="Teknologi Informasi"
+                            error={form.errors.name}
+                            required
+                        />
 
-                        <div className="flex items-center gap-2">
-                            <Checkbox
-                                id="divisi-active"
-                                checked={form.data.is_active}
-                                onCheckedChange={(checked) => form.setData('is_active', checked === true)}
-                            />
-                            <Label htmlFor="divisi-active" className="cursor-pointer font-normal">
-                                Divisi aktif
-                            </Label>
-                        </div>
+                        <HaluvaCheckbox
+                            checked={form.data.is_active}
+                            onChange={(e) => form.setData('is_active', e.target.checked)}
+                            label="Divisi aktif"
+                        />
 
                         <DialogFooter>
-                            <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
+                            <HaluvaButton variant="secondary" onClick={() => setDialogOpen(false)}>
                                 Batal
-                            </Button>
-                            <Button type="submit" disabled={form.processing}>
+                            </HaluvaButton>
+                            <HaluvaButton type="submit" variant="primary" disabled={form.processing}>
                                 {form.processing ? 'Menyimpan...' : 'Simpan'}
-                            </Button>
+                            </HaluvaButton>
                         </DialogFooter>
                     </form>
                 </DialogContent>
@@ -308,17 +341,17 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
                     <DialogHeader>
                         <DialogTitle>Hapus Divisi</DialogTitle>
                         <DialogDescription>
-                            Apakah Anda yakin ingin menghapus divisi{' '}
-                            <span className="font-semibold text-foreground">{deleting?.name}</span>?
+                            Yakin ingin menghapus divisi <span className="font-semibold">{deleting?.name}</span> (
+                            <span className="font-mono">{deleting?.code}</span>)?
                         </DialogDescription>
                     </DialogHeader>
                     <DialogFooter>
-                        <Button variant="outline" onClick={() => setDeleting(null)}>
+                        <HaluvaButton variant="secondary" onClick={() => setDeleting(null)}>
                             Batal
-                        </Button>
-                        <Button variant="destructive" onClick={confirmDelete}>
+                        </HaluvaButton>
+                        <HaluvaButton variant="destructive" onClick={confirmDelete}>
                             Hapus
-                        </Button>
+                        </HaluvaButton>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

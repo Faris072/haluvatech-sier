@@ -1,12 +1,19 @@
+import {
+    Badge as HaluvaBadge,
+    Button as HaluvaButton,
+    Card as HaluvaCard,
+    Checkbox as HaluvaCheckbox,
+    DataGrid as HaluvaDataGrid,
+    EmptyState as HaluvaEmptyState,
+    Input as HaluvaInput,
+    Text as HaluvaText,
+} from '@haluvatech/design-system/react';
 import { Head, router, useForm, usePage } from '@inertiajs/react';
 import { Pencil, Plus, Search, UserX } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 
+import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import { Pagination } from '@/components/Pagination';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Checkbox } from '@/components/ui/checkbox';
 import {
     Dialog,
     DialogContent,
@@ -15,12 +22,12 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
+import { IconTooltip } from '@/components/ui/icon-tooltip';
 import { Label } from '@/components/ui/label';
 import { PasswordInput } from '@/components/ui/password-input';
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
+import { formatNumber } from '@/lib/format';
 import {
     type Divisi,
     type Instansi,
@@ -30,6 +37,13 @@ import {
     type SharedProps,
     type User,
 } from '@/types';
+
+const ROLE_DESCRIPTIONS: Record<Role, string> = {
+    pic_divisi: 'Mengunggah laporan divisi, melengkapi wizard pemetaan kolom, serta mengirim bukti klarifikasi.',
+    pic_master: 'Memeriksa pengajuan divisi, menangani konflik rekonsiliasi, dan menerbitkan data ke data bersama.',
+    admin: 'Mengelola organisasi, templat dokumen, kamus data, pengguna, serta memantau laporan tanpa aksi mutasi pengajuan.',
+    ti: 'Akses penuh seluruh fitur sistem termasuk konfigurasi templat, manajemen pengguna TI, pengajuan, dan rekonsiliasi.',
+};
 
 interface UsersIndexProps {
     users: Paginator<User>;
@@ -56,6 +70,13 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
     const [dialogOpen, setDialogOpen] = useState(false);
     const [editing, setEditing] = useState<User | null>(null);
     const [deactivating, setDeactivating] = useState<User | null>(null);
+
+    const hasActiveFilters = Boolean(
+        filters?.search ||
+        (filters?.role && filters.role !== 'all') ||
+        (filters?.instansi_id && filters.instansi_id !== 'all') ||
+        viewTab === 'admin',
+    );
 
     const form = useForm({
         name: '',
@@ -173,214 +194,244 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
         <AppLayout title="Manajemen Pengguna">
             <Head title="Manajemen Pengguna" />
 
-            <Card>
-                <CardHeader className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-                    <div>
-                        <CardTitle>Daftar Pengguna</CardTitle>
-                        <CardDescription>
-                            Kelola akun pengguna, peran RBAC, akses data sensitif, dan unit organisasi.
-                        </CardDescription>
-                    </div>
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
-                        <div className="flex items-center rounded-md border p-0.5">
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant={viewTab === 'all' ? 'default' : 'ghost'}
-                                className="h-7 px-2.5 text-xs"
-                                onClick={() => setViewTab('all')}
-                            >
-                                Semua User
-                            </Button>
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant={viewTab === 'admin' ? 'default' : 'ghost'}
-                                className="h-7 px-2.5 text-xs"
-                                onClick={() => {
-                                    setViewTab('admin');
-                                    if (roleFilter !== 'all' && roleFilter !== 'admin' && roleFilter !== 'ti') {
-                                        setRoleFilter('all');
-                                        applyFilters(search, 'all', instansiFilter);
-                                    }
-                                }}
-                            >
-                                Manajemen Admin
-                            </Button>
+            <HaluvaPageHeader
+                title="Manajemen Pengguna"
+                description="Kelola akun pengguna, peran dan hak akses, izin data sensitif, serta unit organisasi."
+                actions={
+                    <HaluvaButton variant="primary" size="md" onClick={openCreate}>
+                        <Plus className="size-3.5" />
+                        Tambah Pengguna
+                    </HaluvaButton>
+                }
+            />
+
+            {/* Filter & Search Toolbar */}
+            <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1">
+                    <HaluvaButton
+                        size="sm"
+                        variant={viewTab === 'all' ? 'primary' : 'secondary'}
+                        onClick={() => setViewTab('all')}
+                    >
+                        Semua Pengguna
+                    </HaluvaButton>
+                    <HaluvaButton
+                        size="sm"
+                        variant={viewTab === 'admin' ? 'primary' : 'secondary'}
+                        onClick={() => {
+                            setViewTab('admin');
+                            if (roleFilter !== 'all' && roleFilter !== 'admin' && roleFilter !== 'ti') {
+                                setRoleFilter('all');
+                                applyFilters(search, 'all', instansiFilter);
+                            }
+                        }}
+                    >
+                        Admin &amp; TI
+                    </HaluvaButton>
+                </div>
+
+                <SearchableSelect
+                    value={roleFilter}
+                    onValueChange={(value) => {
+                        setRoleFilter(value);
+                        applyFilters(search, value, instansiFilter);
+                    }}
+                    pinnedOptions={[{ value: 'all', label: 'Semua Peran' }]}
+                    options={ALL_ROLES.map((role) => ({ value: role, label: ROLE_LABELS[role] }))}
+                    placeholder="Semua Peran"
+                    className="w-40"
+                />
+
+                <SearchableSelect
+                    value={instansiFilter}
+                    onValueChange={(value) => {
+                        setInstansiFilter(value);
+                        applyFilters(search, roleFilter, value);
+                    }}
+                    pinnedOptions={[{ value: 'all', label: 'Semua Kawasan / Instansi' }]}
+                    options={instansis.map((ins) => ({
+                        value: String(ins.id),
+                        label: `${ins.code} — ${ins.name}`,
+                    }))}
+                    searchEndpoint="/lookups/instansis"
+                    placeholder="Semua Kawasan / Instansi"
+                    className="w-52"
+                />
+
+                <form onSubmit={handleSearch} className="flex items-center gap-2">
+                    <HaluvaInput
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Cari nama atau email..."
+                        aria-label="Cari nama atau email pengguna"
+                        leading={<Search />}
+                        fieldClassName="w-52"
+                    />
+                    <HaluvaButton type="submit" variant="secondary" size="md">
+                        Cari
+                    </HaluvaButton>
+                </form>
+
+                {hasActiveFilters && (
+                    <HaluvaButton
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                            setSearch('');
+                            setRoleFilter('all');
+                            setInstansiFilter('all');
+                            setViewTab('all');
+                            applyFilters('', 'all', 'all');
+                        }}
+                    >
+                        Reset Filter
+                    </HaluvaButton>
+                )}
+            </div>
+
+            {displayedUsers.length === 0 ? (
+                <HaluvaCard>
+                    <HaluvaEmptyState
+                        title={hasActiveFilters ? 'Pencarian tidak ditemukan' : 'Belum ada pengguna'}
+                        description={
+                            hasActiveFilters
+                                ? 'Tidak ada pengguna yang cocok dengan pencarian atau filter yang dipilih.'
+                                : 'Tambahkan pengguna pertama untuk memberikan akses ke SIER Data Hub.'
+                        }
+                    />
+                </HaluvaCard>
+            ) : (
+                <HaluvaDataGrid
+                    label="Daftar Pengguna"
+                    footer={
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <HaluvaText as="span" variant="caption" muted>
+                                Menampilkan {formatNumber(displayedUsers.length)} dari {formatNumber(users.total)}{' '}
+                                pengguna
+                            </HaluvaText>
+                            <Pagination paginator={users} />
                         </div>
-                        <SearchableSelect
-                            value={roleFilter}
-                            onValueChange={(value) => {
-                                setRoleFilter(value);
-                                applyFilters(search, value, instansiFilter);
-                            }}
-                            pinnedOptions={[{ value: 'all', label: 'Semua Peran' }]}
-                            options={ALL_ROLES.map((role) => ({ value: role, label: ROLE_LABELS[role] }))}
-                            placeholder="Semua Peran"
-                            className="w-40"
-                        />
-
-                        <SearchableSelect
-                            value={instansiFilter}
-                            onValueChange={(value) => {
-                                setInstansiFilter(value);
-                                applyFilters(search, roleFilter, value);
-                            }}
-                            pinnedOptions={[{ value: 'all', label: 'Semua Kawasan / Instansi' }]}
-                            options={instansis.map((ins) => ({
-                                value: String(ins.id),
-                                label: `${ins.code} — ${ins.name}`,
-                            }))}
-                            searchEndpoint="/lookups/instansis"
-                            placeholder="Semua Kawasan / Instansi"
-                            className="w-52"
-                        />
-
-                        <form onSubmit={handleSearch} className="flex items-center gap-2">
-                            <div className="relative">
-                                <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
-                                <Input
-                                    value={search}
-                                    onChange={(e) => setSearch(e.target.value)}
-                                    placeholder="Cari nama atau email..."
-                                    className="w-48 pl-8"
-                                />
-                            </div>
-                            <Button type="submit" variant="outline" size="sm">
-                                Cari
-                            </Button>
-                        </form>
-
-                        <Button onClick={openCreate} size="sm">
-                            <Plus className="size-4" />
-                            Tambah Pengguna
-                        </Button>
-                    </div>
-                </CardHeader>
-
-                <CardContent>
-                    <Table>
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead>Nama & Email</TableHead>
-                                <TableHead>Peran</TableHead>
-                                <TableHead>Kawasan / Instansi / Divisi</TableHead>
-                                <TableHead>Data Sensitif</TableHead>
-                                <TableHead>Status</TableHead>
-                                <TableHead className="text-right">Aksi</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {displayedUsers.length === 0 ? (
-                                <TableRow>
-                                    <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
-                                        {viewTab === 'admin'
-                                            ? 'Tidak ada akun Admin atau TI pada halaman ini.'
-                                            : 'Tidak ada data pengguna.'}
-                                    </TableCell>
-                                </TableRow>
-                            ) : (
-                                displayedUsers.map((item) => {
-                                    const canModify = isTI || item.role !== 'ti';
-                                    const isSelf = item.id === currentUser?.id;
-                                    return (
-                                        <TableRow key={item.id}>
-                                            <TableCell>
-                                                <div className="font-medium">{item.name}</div>
-                                                <div className="text-xs text-muted-foreground">{item.email}</div>
-                                            </TableCell>
-                                            <TableCell>
-                                                <Badge variant={item.role === 'ti' ? 'default' : 'secondary'}>
-                                                    {ROLE_LABELS[item.role] ?? item.role}
-                                                </Badge>
-                                            </TableCell>
-                                            <TableCell className="text-sm">
-                                                <div>{item.instansi?.code ?? '—'}</div>
-                                                <div className="text-xs text-muted-foreground">
-                                                    {item.divisi ? `${item.divisi.code} — ${item.divisi.name}` : '—'}
-                                                </div>
-                                            </TableCell>
-                                            <TableCell>
-                                                <Badge variant={item.can_view_sensitive ? 'warning' : 'outline'}>
-                                                    {item.can_view_sensitive ? 'Sensitif' : 'Standar'}
-                                                </Badge>
-                                            </TableCell>
-                                            <TableCell>
-                                                <Badge variant={item.is_active ? 'success' : 'secondary'}>
-                                                    {item.is_active ? 'Aktif' : 'Nonaktif'}
-                                                </Badge>
-                                            </TableCell>
-                                            <TableCell className="text-right">
-                                                <div className="flex justify-end gap-1">
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        disabled={!canModify}
-                                                        onClick={() => openEdit(item)}
-                                                        aria-label={`Edit ${item.name}`}
-                                                    >
-                                                        <Pencil className="size-4" />
-                                                    </Button>
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        disabled={!canModify || isSelf || !item.is_active}
-                                                        onClick={() => setDeactivating(item)}
-                                                        aria-label={`Nonaktifkan ${item.name}`}
-                                                    >
-                                                        <UserX className="size-4 text-destructive" />
-                                                    </Button>
-                                                </div>
-                                            </TableCell>
-                                        </TableRow>
-                                    );
-                                })
-                            )}
-                        </TableBody>
-                    </Table>
-
-                    <Pagination paginator={users} />
-                </CardContent>
-            </Card>
+                    }
+                >
+                    <thead>
+                        <tr>
+                            <th scope="col">Nama &amp; Email</th>
+                            <th scope="col">Peran</th>
+                            <th scope="col">Kawasan &amp; Divisi</th>
+                            <th scope="col">Data Sensitif</th>
+                            <th scope="col">Status</th>
+                            <th scope="col" className="haluva-data-grid__actions">
+                                Aksi
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {displayedUsers.map((item) => {
+                            const canModify = isTI || item.role !== 'ti';
+                            const isSelf = item.id === currentUser?.id;
+                            return (
+                                <tr key={item.id}>
+                                    <td>
+                                        <div className="font-medium">{item.name}</div>
+                                        <div className="text-xs text-[var(--haluva-muted-text)]">{item.email}</div>
+                                    </td>
+                                    <td>
+                                        <HaluvaBadge variant={item.role === 'ti' ? 'info' : 'neutral'}>
+                                            {ROLE_LABELS[item.role] ?? item.role}
+                                        </HaluvaBadge>
+                                    </td>
+                                    <td className="text-xs">
+                                        <div className="font-medium">{item.instansi?.code ?? '—'}</div>
+                                        <div className="text-[var(--haluva-muted-text)]">
+                                            {item.divisi ? `${item.divisi.code} — ${item.divisi.name}` : '—'}
+                                        </div>
+                                    </td>
+                                    <td>
+                                        <HaluvaBadge variant={item.can_view_sensitive ? 'warning' : 'neutral'}>
+                                            {item.can_view_sensitive ? 'Diizinkan' : 'Standar'}
+                                        </HaluvaBadge>
+                                    </td>
+                                    <td>
+                                        <HaluvaBadge variant={item.is_active ? 'success' : 'neutral'}>
+                                            {item.is_active ? 'Aktif' : 'Nonaktif'}
+                                        </HaluvaBadge>
+                                    </td>
+                                    <td className="haluva-data-grid__actions">
+                                        <div className="inline-flex justify-end gap-1">
+                                            <IconTooltip
+                                                label={canModify ? 'Edit pengguna' : 'Tidak dapat mengubah akun TI'}
+                                            >
+                                                <HaluvaButton
+                                                    variant="ghost"
+                                                    size="sm"
+                                                    disabled={!canModify}
+                                                    onClick={() => openEdit(item)}
+                                                    aria-label={`Edit ${item.name}`}
+                                                >
+                                                    <Pencil className="size-3.5" />
+                                                </HaluvaButton>
+                                            </IconTooltip>
+                                            <IconTooltip
+                                                label={
+                                                    isSelf
+                                                        ? 'Tidak dapat menonaktifkan akun sendiri'
+                                                        : !item.is_active
+                                                          ? 'Akun sudah nonaktif'
+                                                          : 'Nonaktifkan pengguna'
+                                                }
+                                            >
+                                                <HaluvaButton
+                                                    variant="ghost"
+                                                    size="sm"
+                                                    disabled={!canModify || isSelf || !item.is_active}
+                                                    onClick={() => setDeactivating(item)}
+                                                    aria-label={`Nonaktifkan ${item.name}`}
+                                                >
+                                                    <UserX className="size-3.5 text-[var(--haluva-danger-text)]" />
+                                                </HaluvaButton>
+                                            </IconTooltip>
+                                        </div>
+                                    </td>
+                                </tr>
+                            );
+                        })}
+                    </tbody>
+                </HaluvaDataGrid>
+            )}
 
             <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
                 <DialogContent className="sm:max-w-lg">
                     <DialogHeader>
                         <DialogTitle>{editing ? 'Edit Pengguna' : 'Tambah Pengguna'}</DialogTitle>
-                        <DialogDescription>Atur identitas, peran RBAC, dan unit organisasi pengguna.</DialogDescription>
+                        <DialogDescription>
+                            Atur identitas, peran dan hak akses, serta unit organisasi pengguna.
+                        </DialogDescription>
                     </DialogHeader>
                     <form onSubmit={submitForm} className="space-y-4">
                         <div className="grid gap-4 sm:grid-cols-2">
-                            <div className="space-y-2">
-                                <Label htmlFor="user-name">Nama Lengkap</Label>
-                                <Input
-                                    id="user-name"
-                                    value={form.data.name}
-                                    onChange={(e) => form.setData('name', e.target.value)}
-                                    required
-                                    aria-invalid={Boolean(form.errors.name)}
-                                />
-                                {form.errors.name && <p className="text-xs text-destructive">{form.errors.name}</p>}
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label htmlFor="user-email">Email</Label>
-                                <Input
-                                    id="user-email"
-                                    type="email"
-                                    value={form.data.email}
-                                    onChange={(e) => form.setData('email', e.target.value)}
-                                    required
-                                    aria-invalid={Boolean(form.errors.email)}
-                                />
-                                {form.errors.email && <p className="text-xs text-destructive">{form.errors.email}</p>}
-                            </div>
+                            <HaluvaInput
+                                id="user-name"
+                                label="Nama Lengkap"
+                                value={form.data.name}
+                                onChange={(e) => form.setData('name', e.target.value)}
+                                error={form.errors.name}
+                                required
+                            />
+                            <HaluvaInput
+                                id="user-email"
+                                label="Email"
+                                type="email"
+                                value={form.data.email}
+                                onChange={(e) => form.setData('email', e.target.value)}
+                                error={form.errors.email}
+                                required
+                            />
                         </div>
 
                         <div className="grid gap-4 sm:grid-cols-2">
-                            <div className="space-y-2">
+                            <div className="space-y-1.5">
                                 <Label htmlFor="user-password">
-                                    {editing ? 'Password Baru (Opsional)' : 'Password'}
+                                    {editing ? 'Kata Sandi Baru (Opsional)' : 'Kata Sandi'}
                                 </Label>
                                 <PasswordInput
                                     id="user-password"
@@ -395,8 +446,8 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                                 )}
                             </div>
 
-                            <div className="space-y-2">
-                                <Label>Peran (Role)</Label>
+                            <div className="space-y-1.5">
+                                <Label>Peran dan Hak Akses</Label>
                                 <SearchableSelect
                                     value={form.data.role}
                                     onValueChange={(value) => form.setData('role', value as Role)}
@@ -407,8 +458,17 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                             </div>
                         </div>
 
+                        {form.data.role && ROLE_DESCRIPTIONS[form.data.role] && (
+                            <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                                <span className="font-semibold text-foreground">
+                                    Hak akses {ROLE_LABELS[form.data.role]}:
+                                </span>{' '}
+                                {ROLE_DESCRIPTIONS[form.data.role]}
+                            </div>
+                        )}
+
                         <div className="grid gap-4 sm:grid-cols-2">
-                            <div className="space-y-2">
+                            <div className="space-y-1.5">
                                 <Label>Kawasan / Instansi</Label>
                                 <SearchableSelect
                                     value={form.data.instansi_id}
@@ -426,7 +486,7 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                                 )}
                             </div>
 
-                            <div className="space-y-2">
+                            <div className="space-y-1.5">
                                 <Label>Divisi</Label>
                                 <SearchableSelect
                                     value={form.data.divisi_id}
@@ -450,37 +510,28 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                             </div>
                         </div>
 
-                        <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:gap-6">
-                            <div className="flex items-center gap-2">
-                                <Checkbox
-                                    id="user-sensitive"
-                                    checked={form.data.can_view_sensitive}
-                                    onCheckedChange={(checked) => form.setData('can_view_sensitive', checked === true)}
-                                />
-                                <Label htmlFor="user-sensitive" className="cursor-pointer font-normal">
-                                    Dapat melihat data sensitif
-                                </Label>
-                            </div>
-
-                            <div className="flex items-center gap-2">
-                                <Checkbox
-                                    id="user-active"
-                                    checked={form.data.is_active}
-                                    onCheckedChange={(checked) => form.setData('is_active', checked === true)}
-                                />
-                                <Label htmlFor="user-active" className="cursor-pointer font-normal">
-                                    Akun aktif
-                                </Label>
-                            </div>
+                        <div className="space-y-2.5">
+                            <HaluvaCheckbox
+                                variant="card"
+                                checked={form.data.can_view_sensitive}
+                                onChange={(e) => form.setData('can_view_sensitive', e.target.checked)}
+                                label="Izinkan melihat data sensitif"
+                                description="Konsekuensi: pengguna dapat melihat nilai asli kolom sensitif (seperti nilai kontrak atau data rahasia) tanpa sensor pada halaman yang dapat diaksesnya."
+                            />
+                            <HaluvaCheckbox
+                                checked={form.data.is_active}
+                                onChange={(e) => form.setData('is_active', e.target.checked)}
+                                label="Akun aktif (dapat masuk ke sistem)"
+                            />
                         </div>
 
                         <DialogFooter>
-                            <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
+                            <HaluvaButton variant="secondary" onClick={() => setDialogOpen(false)}>
                                 Batal
-                            </Button>
-                            <Button type="submit" disabled={form.processing}>
+                            </HaluvaButton>
+                            <HaluvaButton type="submit" variant="primary" disabled={form.processing}>
                                 {form.processing ? 'Menyimpan...' : 'Simpan'}
-                            </Button>
+                            </HaluvaButton>
                         </DialogFooter>
                     </form>
                 </DialogContent>
@@ -496,12 +547,12 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                         </DialogDescription>
                     </DialogHeader>
                     <DialogFooter>
-                        <Button variant="outline" onClick={() => setDeactivating(null)}>
+                        <HaluvaButton variant="secondary" onClick={() => setDeactivating(null)}>
                             Batal
-                        </Button>
-                        <Button variant="destructive" onClick={confirmDeactivate}>
+                        </HaluvaButton>
+                        <HaluvaButton variant="destructive" onClick={confirmDeactivate}>
                             Nonaktifkan
-                        </Button>
+                        </HaluvaButton>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

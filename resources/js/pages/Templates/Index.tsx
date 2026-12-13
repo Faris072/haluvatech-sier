@@ -1,3 +1,13 @@
+import {
+    Badge as HaluvaBadge,
+    Button as HaluvaButton,
+    Card as HaluvaCard,
+    Checkbox as HaluvaCheckbox,
+    DataGrid as HaluvaDataGrid,
+    EmptyState as HaluvaEmptyState,
+    Input as HaluvaInput,
+    Text as HaluvaText,
+} from '@haluvatech/design-system/react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import {
     CheckCircle2,
@@ -12,10 +22,8 @@ import {
 } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Checkbox } from '@/components/ui/checkbox';
+import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
     Dialog,
     DialogContent,
@@ -24,11 +32,11 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
+import { IconTooltip } from '@/components/ui/icon-tooltip';
 import { Label } from '@/components/ui/label';
 import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
+import { formatDateTime, formatNumber } from '@/lib/format';
 import { type DataDictionaryTemplate } from '@/types';
 
 interface TemplatesIndexProps {
@@ -169,234 +177,263 @@ export default function Index({ templates }: TemplatesIndexProps) {
     };
 
     return (
-        <AppLayout title="Template Dokumen">
-            <Head title="Template Dokumen" />
+        <AppLayout title="Templat Dokumen">
+            <Head title="Templat Dokumen" />
 
-            <div className="space-y-6">
-                <Card>
-                    <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <HaluvaPageHeader
+                title="Versi Templat Dokumen"
+                description="Kelola versi templat standar dan tentukan versi aktif. Pergantian versi hanya berlaku untuk pengajuan baru dan tidak menghilangkan akses ke data terdahulu."
+                actions={
+                    <HaluvaButton variant="primary" size="md" onClick={openCreateTemplate}>
+                        <Plus className="size-3.5" />
+                        Buat Versi Baru
+                    </HaluvaButton>
+                }
+            />
+
+            {/* KPI Strip with vertical dividers */}
+            <HaluvaCard className="overflow-hidden [&_.haluva-card__body]:p-0">
+                <div className="grid divide-y divide-[var(--haluva-border)] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                    <div className="flex items-center gap-3 p-4">
+                        <FileSpreadsheet className="size-5 shrink-0 text-[var(--haluva-action)]" />
                         <div>
-                            <CardTitle>Versioning Template Dokumen</CardTitle>
-                            <CardDescription>
-                                Kelola daftar versi template dokumen Master Data dan tentukan versi aktif. Buka detail
-                                versi untuk mengatur format kolom-kolom dokumen.
-                            </CardDescription>
+                            <HaluvaText as="p" variant="caption" muted>
+                                Total Versi Templat
+                            </HaluvaText>
+                            <HaluvaText as="p" variant="title" className="font-semibold">
+                                {formatNumber(stats.total)}
+                            </HaluvaText>
                         </div>
-                        <Button size="sm" className="shrink-0" onClick={openCreateTemplate}>
-                            <Plus className="size-4" />
-                            Buat Versi Baru
-                        </Button>
-                    </CardHeader>
-
-                    <CardContent className="space-y-4">
-                        <div className="grid gap-3 sm:grid-cols-3">
-                            <div className="flex items-center gap-3 rounded-lg border bg-muted/20 px-4 py-3">
-                                <FileSpreadsheet className="size-5 text-primary" />
-                                <div>
-                                    <p className="text-xs text-muted-foreground">Total Versi Template</p>
-                                    <p className="text-lg font-semibold">{stats.total}</p>
-                                </div>
-                            </div>
-                            <div className="flex items-center gap-3 rounded-lg border bg-muted/20 px-4 py-3">
-                                <CheckCircle2 className="size-5 text-emerald-600" />
-                                <div>
-                                    <p className="text-xs text-muted-foreground">Versi Aktif</p>
-                                    <p className="text-lg font-semibold">{stats.active}</p>
-                                </div>
-                            </div>
-                            <div className="flex items-center gap-3 rounded-lg border bg-muted/20 px-4 py-3">
-                                <Columns3 className="size-5 text-muted-foreground" />
-                                <div>
-                                    <p className="text-xs text-muted-foreground">Versi Arsip</p>
-                                    <p className="text-lg font-semibold">{stats.archived}</p>
-                                </div>
-                            </div>
+                    </div>
+                    <div className="flex items-center gap-3 p-4">
+                        <CheckCircle2 className="size-5 shrink-0 text-emerald-700" />
+                        <div>
+                            <HaluvaText as="p" variant="caption" muted>
+                                Versi Aktif
+                            </HaluvaText>
+                            <HaluvaText as="p" variant="title" className="font-semibold">
+                                {formatNumber(stats.active)}
+                            </HaluvaText>
                         </div>
-
-                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                            <div className="relative flex-1 sm:max-w-sm">
-                                <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground" />
-                                <Input
-                                    value={searchQuery}
-                                    onChange={(e) => setSearchQuery(e.target.value)}
-                                    placeholder="Cari nama versi atau keterangan..."
-                                    className="pl-9"
-                                />
-                            </div>
-
-                            <div className="inline-flex items-center gap-1 self-start rounded-lg border bg-muted/30 p-1">
-                                {(
-                                    [
-                                        { key: 'all', label: 'Semua' },
-                                        { key: 'active', label: 'Aktif' },
-                                        { key: 'archived', label: 'Arsip' },
-                                    ] as const
-                                ).map((tab) => (
-                                    <Button
-                                        key={tab.key}
-                                        variant={statusFilter === tab.key ? 'default' : 'ghost'}
-                                        size="sm"
-                                        className="h-7 px-2.5 text-xs"
-                                        onClick={() => setStatusFilter(tab.key)}
-                                    >
-                                        {tab.label}
-                                    </Button>
-                                ))}
-                            </div>
+                    </div>
+                    <div className="flex items-center gap-3 p-4">
+                        <Columns3 className="size-5 shrink-0 text-[var(--haluva-muted-text)]" />
+                        <div>
+                            <HaluvaText as="p" variant="caption" muted>
+                                Versi Arsip
+                            </HaluvaText>
+                            <HaluvaText as="p" variant="title" className="font-semibold">
+                                {formatNumber(stats.archived)}
+                            </HaluvaText>
                         </div>
-                    </CardContent>
-                </Card>
+                    </div>
+                </div>
+            </HaluvaCard>
 
-                <Card>
-                    <CardContent className="p-0">
-                        <Table>
-                            <TableHeader>
-                                <TableRow>
-                                    <TableHead className="w-20">Versi</TableHead>
-                                    <TableHead>Nama Template</TableHead>
-                                    <TableHead>Kolom</TableHead>
-                                    <TableHead>Status</TableHead>
-                                    <TableHead className="text-right">Aksi</TableHead>
-                                </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                                {filteredTemplates.length === 0 ? (
-                                    <TableRow>
-                                        <TableCell colSpan={5} className="py-12 text-center text-muted-foreground">
-                                            Belum ada versi template dokumen. Klik{' '}
-                                            <span className="font-medium text-foreground">Buat Versi Baru</span> untuk
-                                            memulai.
-                                        </TableCell>
-                                    </TableRow>
-                                ) : (
-                                    filteredTemplates.map((tpl) => (
-                                        <TableRow key={tpl.id}>
-                                            <TableCell>
-                                                <Badge variant="secondary" className="font-mono">
-                                                    v{tpl.version}
-                                                </Badge>
-                                            </TableCell>
-                                            <TableCell>
-                                                <Link
-                                                    href={`/templates/${tpl.id}`}
-                                                    className="font-medium text-foreground hover:text-primary hover:underline"
-                                                >
-                                                    {tpl.name}
-                                                </Link>
-                                                <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
-                                                    {tpl.description?.trim()
-                                                        ? tpl.description
-                                                        : 'Tidak ada keterangan tambahan.'}
-                                                </p>
-                                            </TableCell>
-                                            <TableCell>
-                                                <Link
-                                                    href={`/templates/${tpl.id}`}
-                                                    className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-primary"
-                                                >
-                                                    <Columns3 className="size-3.5" />
-                                                    <span>{tpl.columns?.length ?? 0} kolom</span>
-                                                </Link>
-                                            </TableCell>
-                                            <TableCell>
-                                                <Badge variant={tpl.is_active ? 'success' : 'secondary'}>
-                                                    {tpl.is_active ? 'Aktif' : 'Arsip'}
-                                                </Badge>
-                                            </TableCell>
-                                            <TableCell className="text-right">
-                                                <div className="flex items-center justify-end gap-1.5">
-                                                    <Button asChild variant="outline" size="sm">
-                                                        <Link href={`/templates/${tpl.id}`}>
-                                                            <SlidersHorizontal className="size-3.5" />
-                                                            Detail & Kolom
-                                                        </Link>
-                                                    </Button>
-                                                    {!tpl.is_active && (
-                                                        <Button
-                                                            variant="outline"
-                                                            size="sm"
-                                                            onClick={() => openActivateTemplate(tpl)}
-                                                        >
-                                                            <Power className="size-3.5" />
-                                                            Aktifkan
-                                                        </Button>
-                                                    )}
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        onClick={() => openEditTemplate(tpl)}
-                                                        aria-label={`Edit versi ${tpl.name}`}
-                                                    >
-                                                        <Pencil className="size-4" />
-                                                    </Button>
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        disabled={tpl.is_active}
-                                                        onClick={() => setDeletingTemplate(tpl)}
-                                                        aria-label={`Hapus versi ${tpl.name}`}
-                                                        title={
-                                                            tpl.is_active
-                                                                ? 'Versi aktif tidak dapat dihapus'
-                                                                : 'Hapus versi'
-                                                        }
-                                                    >
-                                                        <Trash2
-                                                            className={
-                                                                tpl.is_active
-                                                                    ? 'size-4 text-muted-foreground/40'
-                                                                    : 'size-4 text-destructive'
-                                                            }
-                                                        />
-                                                    </Button>
-                                                </div>
-                                            </TableCell>
-                                        </TableRow>
-                                    ))
-                                )}
-                            </TableBody>
-                        </Table>
-                    </CardContent>
-                </Card>
+            {/* Filter & Search Toolbar */}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <HaluvaInput
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari nama versi atau catatan..."
+                    aria-label="Cari versi templat"
+                    leading={<Search />}
+                    fieldClassName="flex-1 sm:max-w-sm"
+                />
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                        [
+                            { key: 'all', label: 'Semua' },
+                            { key: 'active', label: 'Aktif' },
+                            { key: 'archived', label: 'Arsip' },
+                        ] as const
+                    ).map((tab) => (
+                        <HaluvaButton
+                            key={tab.key}
+                            variant={statusFilter === tab.key ? 'primary' : 'secondary'}
+                            size="sm"
+                            onClick={() => setStatusFilter(tab.key)}
+                        >
+                            {tab.label}
+                        </HaluvaButton>
+                    ))}
+                </div>
             </div>
+
+            {filteredTemplates.length === 0 ? (
+                <HaluvaCard>
+                    <HaluvaEmptyState
+                        title={templates.length === 0 ? 'Belum ada versi templat' : 'Pencarian tidak ditemukan'}
+                        description={
+                            templates.length === 0
+                                ? 'Buat versi templat dokumen pertama untuk menentukan struktur kolom standar.'
+                                : 'Tidak ada versi templat yang cocok dengan pencarian atau filter yang dipilih.'
+                        }
+                        action={
+                            templates.length === 0 ? (
+                                <HaluvaButton variant="primary" size="md" onClick={openCreateTemplate}>
+                                    <Plus className="size-3.5" />
+                                    Buat Versi Baru
+                                </HaluvaButton>
+                            ) : (
+                                <HaluvaButton
+                                    variant="secondary"
+                                    size="sm"
+                                    onClick={() => {
+                                        setSearchQuery('');
+                                        setStatusFilter('all');
+                                    }}
+                                >
+                                    Reset Filter
+                                </HaluvaButton>
+                            )
+                        }
+                    />
+                </HaluvaCard>
+            ) : (
+                <HaluvaDataGrid
+                    label="Daftar Versi Templat Dokumen"
+                    footer={
+                        <HaluvaText as="span" variant="caption" muted>
+                            Menampilkan {formatNumber(filteredTemplates.length)} dari {formatNumber(templates.length)}{' '}
+                            versi templat
+                        </HaluvaText>
+                    }
+                >
+                    <thead>
+                        <tr>
+                            <th scope="col" className="w-20">
+                                Versi
+                            </th>
+                            <th scope="col">Nama Templat &amp; Riwayat</th>
+                            <th scope="col">Kolom</th>
+                            <th scope="col">Status</th>
+                            <th scope="col" className="haluva-data-grid__actions">
+                                Aksi
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {filteredTemplates.map((tpl) => (
+                            <tr key={tpl.id}>
+                                <td>
+                                    <HaluvaBadge variant="neutral" className="font-mono">
+                                        v{tpl.version}
+                                    </HaluvaBadge>
+                                </td>
+                                <td>
+                                    <Link
+                                        href={`/templates/${tpl.id}`}
+                                        className="font-medium text-[var(--haluva-text-color)] hover:text-[var(--haluva-action)] hover:underline"
+                                    >
+                                        {tpl.name}
+                                    </Link>
+                                    <p className="mt-0.5 line-clamp-1 text-xs text-[var(--haluva-muted-text)]">
+                                        {tpl.description?.trim() ? tpl.description : 'Tidak ada catatan perubahan.'}
+                                    </p>
+                                    <p className="mt-0.5 text-[11px] text-[var(--haluva-muted-text)]">
+                                        Diperbarui {formatDateTime(tpl.updated_at || tpl.created_at)}
+                                    </p>
+                                </td>
+                                <td className="whitespace-nowrap">
+                                    <Link
+                                        href={`/templates/${tpl.id}`}
+                                        className="inline-flex items-center gap-1.5 text-xs text-[var(--haluva-muted-text)] hover:text-[var(--haluva-action)]"
+                                    >
+                                        <Columns3 className="size-3.5" />
+                                        <span>{formatNumber(tpl.columns?.length ?? 0)} kolom</span>
+                                    </Link>
+                                </td>
+                                <td className="whitespace-nowrap">
+                                    <HaluvaBadge variant={tpl.is_active ? 'success' : 'neutral'}>
+                                        {tpl.is_active ? 'Aktif' : 'Arsip'}
+                                    </HaluvaBadge>
+                                </td>
+                                <td className="haluva-data-grid__actions">
+                                    <div className="inline-flex items-center justify-end gap-1.5">
+                                        <Link href={`/templates/${tpl.id}`} className="no-underline">
+                                            <HaluvaButton variant="secondary" size="sm">
+                                                <SlidersHorizontal className="size-3.5" />
+                                                Detail &amp; Kolom
+                                            </HaluvaButton>
+                                        </Link>
+                                        {!tpl.is_active && (
+                                            <HaluvaButton
+                                                variant="secondary"
+                                                size="sm"
+                                                onClick={() => openActivateTemplate(tpl)}
+                                            >
+                                                <Power className="size-3.5" />
+                                                Aktifkan
+                                            </HaluvaButton>
+                                        )}
+                                        <IconTooltip label="Edit informasi versi">
+                                            <HaluvaButton
+                                                variant="ghost"
+                                                size="sm"
+                                                onClick={() => openEditTemplate(tpl)}
+                                                aria-label={`Edit versi ${tpl.name}`}
+                                            >
+                                                <Pencil className="size-3.5" />
+                                            </HaluvaButton>
+                                        </IconTooltip>
+                                        <IconTooltip
+                                            label={tpl.is_active ? 'Versi aktif tidak dapat dihapus' : 'Hapus versi'}
+                                        >
+                                            <HaluvaButton
+                                                variant="ghost"
+                                                size="sm"
+                                                disabled={tpl.is_active}
+                                                onClick={() => setDeletingTemplate(tpl)}
+                                                aria-label={`Hapus versi ${tpl.name}`}
+                                            >
+                                                <Trash2
+                                                    className={
+                                                        tpl.is_active
+                                                            ? 'size-3.5 text-[var(--haluva-muted-text)]/40'
+                                                            : 'size-3.5 text-[var(--haluva-danger-text)]'
+                                                    }
+                                                />
+                                            </HaluvaButton>
+                                        </IconTooltip>
+                                    </div>
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </HaluvaDataGrid>
+            )}
 
             <Dialog open={templateDialogOpen} onOpenChange={setTemplateDialogOpen}>
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>
-                            {editingTemplate ? 'Edit Versi Template' : 'Buat Versi Template Baru'}
-                        </DialogTitle>
+                        <DialogTitle>{editingTemplate ? 'Edit Versi Templat' : 'Buat Versi Templat Baru'}</DialogTitle>
                         <DialogDescription>
                             {editingTemplate
-                                ? 'Perbarui informasi versi template dokumen Master Data.'
-                                : 'Buat versi baru template dokumen. Pengaturan kolom dilakukan di halaman detail versi.'}
+                                ? 'Perbarui informasi versi templat dokumen.'
+                                : 'Buat versi baru templat dokumen. Pengaturan kolom dilakukan di halaman detail versi.'}
                         </DialogDescription>
                     </DialogHeader>
                     <form onSubmit={submitTemplate} className="space-y-4">
-                        <div className="space-y-2">
-                            <Label htmlFor="tpl-name">Nama Versi Template</Label>
-                            <Input
-                                id="tpl-name"
-                                value={templateForm.data.name}
-                                onChange={(e) => templateForm.setData('name', e.target.value)}
-                                placeholder="Contoh: Template Dokumen v1"
-                                required
-                            />
-                            {templateForm.errors.name && (
-                                <p className="text-xs text-destructive">{templateForm.errors.name}</p>
-                            )}
-                        </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="tpl-desc">Keterangan / Catatan Versi (Opsional)</Label>
-                            <Input
-                                id="tpl-desc"
-                                value={templateForm.data.description}
-                                onChange={(e) => templateForm.setData('description', e.target.value)}
-                                placeholder="Ringkasan perubahan atau cakupan versi template"
-                            />
-                        </div>
+                        <HaluvaInput
+                            id="tpl-name"
+                            label="Nama Versi Templat"
+                            value={templateForm.data.name}
+                            onChange={(e) => templateForm.setData('name', e.target.value)}
+                            placeholder="Contoh: Templat Dokumen v1"
+                            error={templateForm.errors.name}
+                            required
+                        />
+                        <HaluvaInput
+                            id="tpl-desc"
+                            label="Catatan Perubahan (Opsional)"
+                            value={templateForm.data.description}
+                            onChange={(e) => templateForm.setData('description', e.target.value)}
+                            placeholder="Ringkasan perubahan atau cakupan versi templat"
+                        />
                         {!editingTemplate && templates.length > 0 && (
-                            <div className="space-y-2">
+                            <div className="space-y-1.5">
                                 <Label>Salin Kolom dari Versi Sebelumnya (Opsional)</Label>
                                 <SearchableSelect
                                     value={templateForm.data.source_template_id}
@@ -404,20 +441,22 @@ export default function Index({ templates }: TemplatesIndexProps) {
                                     pinnedOptions={[
                                         {
                                             value: 'none',
-                                            label: 'Mulai dengan 3 kolom default (Divisi, Kavling, Tenant)',
+                                            label: 'Mulai dengan 3 kolom bawaan (Divisi, Kavling, Tenant)',
                                         },
                                     ]}
                                     options={sourceTemplateOptions}
                                     placeholder="Pilih versi sumber..."
-                                    searchPlaceholder="Cari versi template..."
+                                    searchPlaceholder="Cari versi templat..."
                                 />
                             </div>
                         )}
                         <DialogFooter>
-                            <Button type="button" variant="outline" onClick={() => setTemplateDialogOpen(false)}>
+                            <HaluvaButton variant="secondary" onClick={() => setTemplateDialogOpen(false)}>
                                 Batal
-                            </Button>
-                            <Button type="submit">{editingTemplate ? 'Simpan Perubahan' : 'Simpan Versi'}</Button>
+                            </HaluvaButton>
+                            <HaluvaButton type="submit" variant="primary">
+                                {editingTemplate ? 'Simpan Perubahan' : 'Simpan Versi'}
+                            </HaluvaButton>
                         </DialogFooter>
                     </form>
                 </DialogContent>
@@ -426,23 +465,24 @@ export default function Index({ templates }: TemplatesIndexProps) {
             <Dialog open={Boolean(deletingTemplate)} onOpenChange={(open) => !open && setDeletingTemplate(null)}>
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>Hapus Versi Template</DialogTitle>
+                        <DialogTitle>Hapus Versi Templat</DialogTitle>
                         <DialogDescription>
                             Yakin ingin menghapus versi{' '}
-                            <span className="font-semibold">{deletingTemplate?.name}</span> (v
+                            <span className="font-semibold text-foreground">{deletingTemplate?.name}</span> (v
                             {deletingTemplate?.version})? Semua pengaturan kolom pada versi ini akan ikut terhapus.
                         </DialogDescription>
                     </DialogHeader>
                     <DialogFooter>
-                        <Button type="button" variant="outline" onClick={() => setDeletingTemplate(null)}>
+                        <HaluvaButton variant="secondary" onClick={() => setDeletingTemplate(null)}>
                             Batal
-                        </Button>
-                        <Button type="button" variant="destructive" onClick={confirmDeleteTemplate}>
+                        </HaluvaButton>
+                        <HaluvaButton variant="destructive" onClick={confirmDeleteTemplate}>
                             Hapus Versi
-                        </Button>
+                        </HaluvaButton>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
+
             <Dialog
                 open={Boolean(activatingTemplate)}
                 onOpenChange={(open) => {
@@ -454,39 +494,45 @@ export default function Index({ templates }: TemplatesIndexProps) {
             >
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>Konfirmasi Aktivasi Versi Template</DialogTitle>
+                        <DialogTitle>Konfirmasi Aktivasi Versi Templat</DialogTitle>
                         <DialogDescription>
                             Anda akan mengaktifkan{' '}
                             <span className="font-semibold text-foreground">{activatingTemplate?.name}</span> (v
-                            {activatingTemplate?.version}). Versi template yang sedang aktif saat ini akan otomatis
-                            diarsipkan dan seluruh dokumen baru akan mengikuti struktur kolom versi ini.
+                            {activatingTemplate?.version}). Versi templat aktif saat ini akan otomatis diarsipkan,
+                            sedangkan data pengajuan dan data terbit terdahulu tetap tersimpan dan dapat diakses.
                         </DialogDescription>
                     </DialogHeader>
-                    <div className="flex items-start gap-2.5 rounded-md border bg-muted/30 p-3">
-                        <Checkbox
-                            id="confirm-activate-index"
-                            checked={activateConfirmed}
-                            onCheckedChange={(checked) => setActivateConfirmed(checked === true)}
-                        />
-                        <Label htmlFor="confirm-activate-index" className="cursor-pointer text-xs leading-relaxed">
-                            Saya memahami bahwa versi template aktif sebelumnya akan diarsipkan dan versi ini akan
-                            digunakan sebagai standar aktif.
-                        </Label>
-                    </div>
+                    {(activatingTemplate?.columns?.length ?? 0) === 0 && (
+                        <Alert variant="destructive">
+                            <AlertDescription>
+                                <p className="leading-relaxed">
+                                    <strong>Peringatan:</strong> Templat ini belum memiliki kolom. Mengaktifkan templat
+                                    kosong akan membuat divisi tidak memiliki struktur kolom standar saat mengunggah
+                                    laporan.
+                                </p>
+                            </AlertDescription>
+                        </Alert>
+                    )}
+                    <HaluvaCheckbox
+                        variant="card"
+                        checked={activateConfirmed}
+                        onChange={(e) => setActivateConfirmed(e.target.checked)}
+                        label="Konfirmasi pergantian versi aktif"
+                        description="Saya memahami bahwa versi templat aktif sebelumnya akan diarsipkan dan versi ini digunakan sebagai standar aktif untuk pengajuan berikutnya."
+                    />
                     <DialogFooter>
-                        <Button
-                            type="button"
-                            variant="outline"
+                        <HaluvaButton
+                            variant="secondary"
                             onClick={() => {
                                 setActivatingTemplate(null);
                                 setActivateConfirmed(false);
                             }}
                         >
                             Batal
-                        </Button>
-                        <Button type="button" disabled={!activateConfirmed} onClick={confirmActivateTemplate}>
+                        </HaluvaButton>
+                        <HaluvaButton variant="primary" disabled={!activateConfirmed} onClick={confirmActivateTemplate}>
                             Ya, Aktifkan Versi Ini
-                        </Button>
+                        </HaluvaButton>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
