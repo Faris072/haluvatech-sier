@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -316,56 +317,19 @@ func ImportCSV(r *web.Request) *web.Response {
 		return web.Invalid("file", "Berkas tidak memiliki baris data.")
 	}
 
-	suggestedMapping := actions.SuggestColumnMapping(r, form.EntityType, &instansiID, headers, cols)
-
-	headersJSON := db.NewJSON(headers)
-	mappingJSON := db.NewJSON(suggestedMapping)
 	fileName := form.File.Name
-
 	batch := models.ImportBatch{
-		InstansiID:    instansiID,
-		DivisiID:      divisiID,
-		UploadedBy:    user.ID,
-		EntityType:    form.EntityType,
-		TemplateID:    tmpl.ID,
-		PeriodMonth:   form.PeriodMonth,
-		FileName:      &fileName,
-		SourceType:    sourceType,
-		SourceHeaders: &headersJSON,
-		ColumnMapping: &mappingJSON,
-		Status:        models.BatchDraft,
+		InstansiID:  instansiID,
+		DivisiID:    divisiID,
+		UploadedBy:  user.ID,
+		EntityType:  form.EntityType,
+		TemplateID:  tmpl.ID,
+		PeriodMonth: form.PeriodMonth,
+		FileName:    &fileName,
+		SourceType:  sourceType,
+		Status:      models.BatchDraft,
 	}
-
-	err = db.Transaction(r, func(ctx context.Context) error {
-		if err := model.Create(ctx, &batch); err != nil {
-			return err
-		}
-
-		for i, rowMap := range parsedRows {
-			rawMap := make(map[string]any, len(rowMap))
-			for k, v := range rowMap {
-				rawMap[k] = v
-			}
-			row := models.SubmissionRow{
-				BatchID:              batch.ID,
-				RowNumber:            i + 1,
-				RawData:              db.NewJSON(rawMap),
-				OperationType:        "new",
-				ValidationStatus:     models.RowValid,
-				ReconciliationStatus: models.ReconcilePending,
-			}
-			if err := model.Create(ctx, &row); err != nil {
-				return err
-			}
-		}
-
-		return nil
-	})
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	if err := actions.ValidateBatchRows(r, &batch, cols); err != nil {
+	if err := storeTabularBatch(r, &batch, headers, parsedRows, cols, nil); err != nil {
 		return web.Fail(err)
 	}
 
@@ -469,58 +433,115 @@ func StoreHardfileOCR(r *web.Request) *web.Response {
 
 	f, err := form.File.Open()
 	if err != nil {
-		return web.Invalid("file", "Gagal membaca berkas hardfile.")
+		return web.Invalid("file", "Gagal membaca foto dokumen.")
 	}
 	content, readErr := io.ReadAll(f)
 	_ = f.Close()
 	if readErr != nil {
-		return web.Invalid("file", "Gagal membaca isi berkas hardfile.")
+		return web.Invalid("file", "Gagal membaca isi foto dokumen.")
 	}
 
-	ocrRes, err := services.From(r).OCR.ExtractText(r, form.File.Name, form.File.ContentType(), content)
-	if err != nil {
+	table, err := services.From(r).TableOCR.ExtractTable(r, form.File.Name, content)
+	switch {
+	case errors.Is(err, services.ErrUnsupportedPhoto):
+		return web.Invalid("file", "Format foto tidak didukung. Unggah foto atau hasil scan dalam format JPG atau PNG.")
+	case errors.Is(err, services.ErrOCRUnavailable):
+		return web.Invalid("file", "Mesin pembaca foto (OCR) belum terpasang di server. Hubungi tim TI.")
+	case err != nil:
+		return web.Fail(err)
+	}
+	if len(table.Headers) == 0 || len(table.Rows) == 0 {
+		return web.Invalid("file", "Tabel tidak terbaca dari foto. Pastikan foto tegak, terang, fokus, dan seluruh tabel beserta baris judul kolomnya terlihat.")
+	}
+
+	headers, rows := tableToRecords(table)
+	fileName := form.File.Name
+	batch := models.ImportBatch{
+		InstansiID:  instansiID,
+		DivisiID:    divisiID,
+		UploadedBy:  user.ID,
+		EntityType:  form.EntityType,
+		TemplateID:  tmpl.ID,
+		PeriodMonth: form.PeriodMonth,
+		FileName:    &fileName,
+		SourceType:  models.SourceHardfile,
+		Status:      models.BatchDraft,
+		WizardStep:  2,
+	}
+	if err := storeTabularBatch(r, &batch, headers, rows, cols, &table.Text); err != nil {
 		return web.Fail(err)
 	}
 
-	parsedRows := parseOCRTextToRows(ocrRes.ExtractedText, cols)
-	headers := make([]string, len(cols))
-	colMapping := make(map[string]string, len(cols))
-	for i, c := range cols {
-		headers[i] = c.ColumnKey
-		colMapping[c.ColumnKey] = c.ColumnKey
+	inertia.Flash(r, "toast", fmt.Sprintf(
+		"Foto dokumen terbaca: %d baris, %d kolom (keyakinan OCR %.0f%%). Periksa kolom dan nilainya sebelum diajukan.",
+		len(rows), len(headers), table.Confidence*100,
+	))
+	return web.Redirect(fmt.Sprintf("/submissions/%d", batch.ID))
+}
+
+// tableToRecords keys each OCR row by its header, giving blank or repeated
+// headers a unique name so no column is lost.
+func tableToRecords(table services.OCRTable) ([]string, []map[string]string) {
+	headers := make([]string, len(table.Headers))
+	seen := make(map[string]int, len(headers))
+	for i, h := range table.Headers {
+		name := strings.TrimSpace(h)
+		if name == "" {
+			name = fmt.Sprintf("Kolom %d", i+1)
+		}
+		seen[name]++
+		if seen[name] > 1 {
+			name = fmt.Sprintf("%s (%d)", name, seen[name])
+		}
+		headers[i] = name
 	}
+
+	rows := make([]map[string]string, 0, len(table.Rows))
+	for _, cells := range table.Rows {
+		row := make(map[string]string, len(headers))
+		for i, h := range headers {
+			if i < len(cells) {
+				row[h] = cells[i]
+			}
+		}
+		rows = append(rows, row)
+	}
+	return headers, rows
+}
+
+// storeTabularBatch saves a draft batch with its rows, pre-maps the headers
+// that need no user decision, and validates the rows against the template.
+func storeTabularBatch(
+	ctx context.Context,
+	batch *models.ImportBatch,
+	headers []string,
+	rows []map[string]string,
+	cols []models.DataDictionaryColumn,
+	ocrText *string,
+) error {
+	instansiID := batch.InstansiID
 	headersJSON := db.NewJSON(headers)
-	mappingJSON := db.NewJSON(colMapping)
+	mappingJSON := db.NewJSON(actions.SuggestColumnMapping(ctx, batch.EntityType, &instansiID, headers, cols))
+	batch.SourceHeaders = &headersJSON
+	batch.ColumnMapping = &mappingJSON
 
-	batch := models.ImportBatch{
-		InstansiID:    instansiID,
-		DivisiID:      divisiID,
-		UploadedBy:    user.ID,
-		EntityType:    form.EntityType,
-		TemplateID:    tmpl.ID,
-		PeriodMonth:   form.PeriodMonth,
-		FileName:      &form.File.Name,
-		SourceType:    models.SourceHardfile,
-		SourceHeaders: &headersJSON,
-		ColumnMapping: &mappingJSON,
-		Status:        models.BatchDraft,
-		WizardStep:    2,
-	}
-
-	ocrText := ocrRes.ExtractedText
-	err = db.Transaction(r, func(ctx context.Context) error {
-		if err := model.Create(ctx, &batch); err != nil {
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		if err := model.Create(ctx, batch); err != nil {
 			return err
 		}
-		for idx, rawRow := range parsedRows {
+		for i, rowMap := range rows {
+			raw := make(map[string]any, len(rowMap))
+			for k, v := range rowMap {
+				raw[k] = v
+			}
 			row := models.SubmissionRow{
 				BatchID:              batch.ID,
-				RowNumber:            idx + 1,
-				RawData:              db.NewJSON(rawRow),
+				RowNumber:            i + 1,
+				RawData:              db.NewJSON(raw),
 				OperationType:        "new",
 				ValidationStatus:     models.RowValid,
 				ReconciliationStatus: models.ReconcilePending,
-				OCRExtractedText:     &ocrText,
+				OCRExtractedText:     ocrText,
 			}
 			if err := model.Create(ctx, &row); err != nil {
 				return err
@@ -529,15 +550,10 @@ func StoreHardfileOCR(r *web.Request) *web.Response {
 		return nil
 	})
 	if err != nil {
-		return web.Fail(err)
+		return err
 	}
 
-	if err := actions.ValidateBatchRows(r, &batch, cols); err != nil {
-		return web.Fail(err)
-	}
-
-	inertia.Flash(r, "toast", "Hardfile berhasil dipindai OCR dan disimpan sebagai draf.")
-	return web.Redirect(fmt.Sprintf("/submissions/%d", batch.ID))
+	return actions.ValidateBatchRows(ctx, batch, cols)
 }
 
 func StoreIntegration(r *web.Request) *web.Response {
@@ -624,49 +640,6 @@ func StoreIntegration(r *web.Request) *web.Response {
 
 	inertia.Flash(r, "toast", "Data integrasi berhasil dimuat sebagai draf.")
 	return web.Redirect(fmt.Sprintf("/submissions/%d", batch.ID))
-}
-
-func parseOCRTextToRows(text string, cols []models.DataDictionaryColumn) []map[string]any {
-	lines := strings.Split(text, "\n")
-	rows := make([]map[string]any, 0)
-	kvMap := make(map[string]any)
-
-	for _, rawLine := range lines {
-		line := strings.TrimSpace(rawLine)
-		if line == "" {
-			continue
-		}
-		if strings.Contains(line, ",") {
-			parts := strings.Split(line, ",")
-			row := make(map[string]any, len(cols))
-			for i, c := range cols {
-				if i < len(parts) {
-					row[c.ColumnKey] = strings.TrimSpace(parts[i])
-				}
-			}
-			if len(row) > 0 {
-				rows = append(rows, row)
-			}
-			continue
-		}
-		if key, val, ok := strings.Cut(line, ":"); ok {
-			cleanKey := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(key), " ", "_"))
-			kvMap[cleanKey] = strings.TrimSpace(val)
-		}
-	}
-
-	if len(rows) == 0 {
-		if len(kvMap) > 0 {
-			rows = append(rows, kvMap)
-		} else {
-			fallback := map[string]any{}
-			if len(cols) > 0 {
-				fallback[cols[0].ColumnKey] = strings.TrimSpace(text)
-			}
-			rows = append(rows, fallback)
-		}
-	}
-	return rows
 }
 
 func Show(r *web.Request) *web.Response {

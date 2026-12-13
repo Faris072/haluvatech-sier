@@ -3,13 +3,12 @@ package feature_test
 import (
 	"bytes"
 	"fmt"
-	"net/url"
 	"testing"
 
 	"github.com/xuri/excelize/v2"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
-	"go.laravel.com/webtest"
+	"go.laravel.com/processtest"
 
 	"app/actions"
 	"app/database/factories"
@@ -141,16 +140,11 @@ func TestFase5WizardFlowValueDictionaryAndUnregisteredRef(t *testing.T) {
 	}
 
 	// Hardfile OCR endpoint creates draft batch with source_type=hardfile.
-	client.ActingAs(&picDivisi).
-		From("/submissions").
-		Upload("/submissions/hardfile", url.Values{
-			"entity_type":  {models.EntityTenant},
-			"period_month": {"2026-12"},
-		}, webtest.File{
-			Field:   "file",
-			Name:    "scan-tenant.txt",
-			Content: []byte("TNT-OCR-9,PT Scan OCR,100,aktif"),
-		}).
+	processtest.New(client).Respond("tesseract *", processtest.Result{Output: tesseractTSV(
+		[]ocrCell{{50, "kode_tenant"}, {300, "nama_tenant"}, {600, "luas_m2"}, {800, "status_operasional"}},
+		[]ocrCell{{50, "TNT-OCR-9"}, {300, "PT Scan OCR"}, {600, "100"}, {800, "aktif"}},
+	)})
+	uploadPhoto(client, &picDivisi, "scan-tenant.png", pngPhoto(t, 20, 20)).
 		AssertRedirectContains("/submissions/")
 }
 
