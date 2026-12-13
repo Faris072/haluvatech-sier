@@ -162,6 +162,34 @@ export default function Index({
         return Array.from(byKey.values()).sort((a, b) => a.column_key.localeCompare(b.column_key));
     }, [categories, templates, suggestions, activeKeySet]);
 
+    const activeTemplateCategories = useMemo<DictionaryCategory[]>(() => {
+        const activeTemplates = templates.filter((t) => t.is_active);
+        if (activeTemplates.length === 0) {
+            return mergedCategories;
+        }
+        const byKey = new Map<string, DictionaryCategory>();
+        const catIdByKey = new Map<string, number>();
+        for (const cat of categories ?? []) {
+            if (cat.id) catIdByKey.set(cat.column_key, cat.id);
+        }
+        for (const tpl of activeTemplates) {
+            const cols = [...(tpl.columns ?? [])].sort((a, b) =>
+                a.sort_order !== b.sort_order ? a.sort_order - b.sort_order : a.id - b.id,
+            );
+            for (const col of cols) {
+                if (!byKey.has(col.column_key)) {
+                    byKey.set(col.column_key, {
+                        id: catIdByKey.get(col.column_key),
+                        column_key: col.column_key,
+                        display_label: col.display_label,
+                        in_active_template: true,
+                    });
+                }
+            }
+        }
+        return Array.from(byKey.values());
+    }, [templates, categories, mergedCategories]);
+
     const [columnFilter, setColumnFilter] = useState<string>(filters?.column_key ?? 'all');
     const [statusFilter, setStatusFilter] = useState<string>(filters?.status ?? 'all');
     const [scopeFilter, setScopeFilter] = useState<string>(filters?.scope ?? 'all');
@@ -179,18 +207,18 @@ export default function Index({
     const suggestionForm = useForm({
         raw_terms: [] as string[],
         canonical_target: '',
-        target_column_key: mergedCategories[0]?.column_key ?? '',
+        target_column_key: activeTemplateCategories[0]?.column_key ?? '',
         scope: 'column' as 'column' | 'value',
         status: 'approved' as 'approved' | 'ai_suggested' | 'ambiguous' | 'disabled',
     });
 
     const categoryOptions = useMemo<SearchableSelectOption[]>(
         () =>
-            mergedCategories.map((cat) => ({
+            activeTemplateCategories.map((cat) => ({
                 value: cat.column_key,
                 label: `${cat.display_label} (${cat.column_key})`,
             })),
-        [mergedCategories],
+        [activeTemplateCategories],
     );
 
     const filteredSuggestions = suggestions.filter((s) => {
@@ -202,10 +230,10 @@ export default function Index({
 
     const groupedCategories = useMemo(() => {
         if (columnFilter !== 'all') {
-            return mergedCategories.filter((c) => c.column_key === columnFilter);
+            return activeTemplateCategories.filter((c) => c.column_key === columnFilter);
         }
-        return mergedCategories;
-    }, [mergedCategories, columnFilter]);
+        return activeTemplateCategories;
+    }, [activeTemplateCategories, columnFilter]);
 
     const applyFilters = (nextColumn: string, nextStatus: string, nextScope: string = scopeFilter) => {
         setColumnFilter(nextColumn);
@@ -253,7 +281,8 @@ export default function Index({
             raw_terms: [],
             canonical_target: '',
             target_column_key:
-                defaultColumnKey ?? (columnFilter !== 'all' ? columnFilter : (mergedCategories[0]?.column_key ?? '')),
+                defaultColumnKey ??
+                (columnFilter !== 'all' ? columnFilter : (activeTemplateCategories[0]?.column_key ?? '')),
             scope: scopeFilter === 'value' ? 'value' : 'column',
             status: 'approved',
         });
