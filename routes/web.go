@@ -123,6 +123,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/reconciliation/rows/{row}/approve", reconciliation.Approve)
 		route.Post("/reconciliation/rows/{row}/reject", reconciliation.Reject)
 		route.Post("/reconciliation/rows/{row}/correct", reconciliation.CorrectRow)
+		route.Post("/reconciliation/rows/{row}/reverify-references", reconciliation.ReverifyReferences)
 		route.Post("/reconciliation/rows/{row}/publish", reconciliation.PublishRow)
 		route.Post("/reconciliation/batches/{batch}/publish-clean", reconciliation.PublishCleanBatch)
 
