@@ -305,6 +305,12 @@ export default function Index({
                                     <DataGridTabs
                                         ariaLabel="Pilih kategori templat data terbit"
                                         value={entityType}
+                                        maxVisibleTabs={3}
+                                        tabMaxWidth={160}
+                                        labels={{
+                                            more: (n) => `Tampilkan ${n} templat lainnya`,
+                                            collapse: 'Ringkas daftar templat',
+                                        }}
                                         onChange={(val) => {
                                             setEntityType(val);
                                             setHiddenCols([]);
@@ -313,6 +319,7 @@ export default function Index({
                                         tabs={entityOptions.map((opt) => ({
                                             value: opt.value,
                                             label: opt.label,
+                                            tooltip: opt.label,
                                             count: entityCounts?.[opt.value],
                                         }))}
                                     />
