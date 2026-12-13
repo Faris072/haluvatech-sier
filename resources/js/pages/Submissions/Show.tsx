@@ -658,8 +658,8 @@ export default function Show({ batch, columns, rows, entityTypes, columnDetectio
                             <div>
                                 <CardTitle className="text-base">Tahap 3: Tinjau Nilai Data</CardTitle>
                                 <CardDescription>
-                                    Bandingkan nilai asli (kiri) dengan saran standar kamus (kanan). Anda dapat
-                                    menerima saran otomatis atau mengubah nilai langsung.
+                                    Bandingkan nilai asli (kiri) dengan saran standar kamus (kanan). Anda dapat menerima
+                                    saran otomatis atau mengubah nilai langsung.
                                 </CardDescription>
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
