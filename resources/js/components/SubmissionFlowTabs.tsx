@@ -51,21 +51,21 @@ export default function SubmissionFlowTabs({ active }: SubmissionFlowTabsProps) 
     const steps = [
         {
             key: 'upload' as const,
-            label: '1. Upload & Input',
+            label: 'Tambah Pengajuan',
             href: '/submissions',
             icon: Upload,
             visible: canSubmit,
         },
         {
             key: 'status' as const,
-            label: canSubmit ? '2. Status Pengajuan' : '1. Daftar & Status Pengajuan',
+            label: 'Status Pengajuan',
             href: '/submissions/status',
             icon: FileSpreadsheet,
             visible: true,
         },
         {
             key: 'reconciliation' as const,
-            label: canSubmit ? '3. Rekonsiliasi & Terbit' : '2. Rekonsiliasi & Terbit',
+            label: 'Rekonsiliasi Data',
             href: '/reconciliation',
             icon: GitCompareArrows,
             visible: true,

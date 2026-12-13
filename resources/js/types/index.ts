@@ -162,6 +162,49 @@ export type ReconciliationStatus =
     | 'rejected'
     | 'published';
 
+export type StatusBadgeVariant =
+    | 'default'
+    | 'secondary'
+    | 'destructive'
+    | 'outline'
+    | 'success'
+    | 'success-soft'
+    | 'warning'
+    | 'info'
+    | 'orange'
+    | 'teal'
+    | 'published';
+
+export interface StatusMeta {
+    label: string;
+    variant: StatusBadgeVariant;
+}
+
+export const BATCH_STATUS_META: Record<BatchStatus, StatusMeta> = {
+    draft: { label: 'Draf', variant: 'secondary' },
+    submitted: { label: 'Dalam Pemeriksaan', variant: 'info' },
+    partially_published: { label: 'Terbit Sebagian', variant: 'teal' },
+    published: { label: 'Terbit', variant: 'published' },
+    rejected: { label: 'Perlu Diperbaiki', variant: 'destructive' },
+};
+
+export const RECONCILIATION_STATUS_META: Record<ReconciliationStatus, StatusMeta> = {
+    pending: { label: 'Menunggu Pemeriksaan', variant: 'info' },
+    clean: { label: 'Tanpa Konflik', variant: 'success-soft' },
+    conflict: { label: 'Konflik', variant: 'orange' },
+    needs_evidence: { label: 'Menunggu Bukti', variant: 'warning' },
+    approved: { label: 'Disetujui', variant: 'success' },
+    rejected: { label: 'Perlu Diperbaiki', variant: 'destructive' },
+    published: { label: 'Terbit', variant: 'published' },
+};
+
+export const ROW_VALIDATION_STATUS_META: Record<RowValidationStatus, StatusMeta> = {
+    valid: { label: 'Tanpa Konflik', variant: 'success-soft' },
+    flagged: { label: 'Perlu Diperbaiki', variant: 'destructive' },
+};
+
+export { formatCurrencyID, formatDateID, formatNumberID, formatPeriodMonth } from '@/lib/utils';
+
 export interface ValidationRules {
     enum_values?: string[];
     min?: number | null;
@@ -423,16 +466,32 @@ export interface DashboardStats {
     total_published_masters?: number;
     master_counts?: Partial<Record<EntityType, number>>;
     reconciliation_counts?: {
+        pending?: number;
         clean?: number;
         conflict?: number;
         needs_evidence?: number;
         approved?: number;
+        rejected?: number;
+        published?: number;
     };
     period_status?: {
         period_month: string;
         status_label: string;
         is_complete: boolean;
     };
+    draft_batches_count?: number;
+    needs_fix_count?: number;
+    needs_evidence_count?: number;
+    pending_review_count?: number;
+    duplicate_count?: number;
+    value_conflict_count?: number;
+    ready_to_publish_count?: number;
+    division_completeness?: {
+        completed: number;
+        total: number;
+        percentage: number;
+    };
+    recent_submissions?: ImportBatch[];
 }
 
 export interface SharedProps {

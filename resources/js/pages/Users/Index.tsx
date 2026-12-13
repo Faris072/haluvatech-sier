@@ -164,18 +164,19 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
 
     const submitForm = (e: FormEvent) => {
         e.preventDefault();
-        if (!form.data.divisi_id) {
+        const hasDivisi = Boolean(form.data.divisi_id && form.data.divisi_id !== 'none');
+        if (form.data.role === 'pic_divisi' && !hasDivisi) {
             form.setError('divisi_id', 'Divisi wajib dipilih.');
             return;
         }
-        const selectedDivisi = divisis.find((d) => String(d.id) === form.data.divisi_id);
+        const selectedDivisi = hasDivisi ? divisis.find((d) => String(d.id) === form.data.divisi_id) : undefined;
         const payload = {
             name: form.data.name,
             email: form.data.email,
             password: form.data.password || undefined,
             role: form.data.role,
-            instansi_id: selectedDivisi ? selectedDivisi.instansi_id : null,
-            divisi_id: Number(form.data.divisi_id),
+            instansi_id: selectedDivisi ? selectedDivisi.instansi_id : (editing?.instansi_id ?? null),
+            divisi_id: hasDivisi ? Number(form.data.divisi_id) : null,
             can_view_sensitive: form.data.can_view_sensitive,
             is_active: form.data.is_active,
         };
@@ -620,13 +621,20 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                         )}
 
                         <div className="space-y-1.5">
-                            <Label required>Divisi</Label>
+                            <Label required={form.data.role === 'pic_divisi'}>
+                                Divisi{form.data.role !== 'pic_divisi' ? ' (Opsional)' : ''}
+                            </Label>
                             <SearchableSelect
                                 value={form.data.divisi_id}
                                 onValueChange={(value) => {
                                     form.setData('divisi_id', value);
                                     form.clearErrors('divisi_id');
                                 }}
+                                pinnedOptions={
+                                    form.data.role !== 'pic_divisi'
+                                        ? [{ value: 'none', label: 'Tanpa Divisi (Lintas Divisi)' }]
+                                        : undefined
+                                }
                                 options={divisis.map((div) => ({
                                     value: String(div.id),
                                     label: `${div.code} — ${div.name}`,

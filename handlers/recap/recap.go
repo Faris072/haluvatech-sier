@@ -326,7 +326,9 @@ func GeneratePeriodRemindersForDivisions(ctx context.Context, periodMonth string
 		return 0, nil
 	}
 
-	batchQuery := model.Query[models.ImportBatch]().WhereEq("period_month", periodMonth)
+	batchQuery := model.Query[models.ImportBatch]().
+		WhereEq("period_month", periodMonth).
+		Where("status", "!=", models.BatchDraft)
 	if instansiID != nil && *instansiID > 0 {
 		batchQuery = batchQuery.WhereEq("instansi_id", *instansiID)
 	}
@@ -510,7 +512,9 @@ func BuildRecapSummary(ctx context.Context, periodMonth string, instansiID *int6
 		return RecapSummary{}, err
 	}
 
-	batchQuery := model.Query[models.ImportBatch]().WhereEq("period_month", periodMonth)
+	batchQuery := model.Query[models.ImportBatch]().
+		WhereEq("period_month", periodMonth).
+		Where("status", "!=", models.BatchDraft)
 	if instansiID != nil {
 		batchQuery = batchQuery.WhereEq("instansi_id", *instansiID)
 	}

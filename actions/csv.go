@@ -112,6 +112,26 @@ func SuggestColumnMapping(
 	return mapping
 }
 
+// SuggestColumnMappingUnique maps CSV headers to unique dictionary column_key values (1-to-1)
+// using DetectColumns auto-applied exact and Kamus matches.
+func SuggestColumnMappingUnique(
+	ctx context.Context,
+	entityType string,
+	instansiID *int64,
+	headers []string,
+	cols []models.DataDictionaryColumn,
+) map[string]string {
+	mapping := make(map[string]string, len(headers))
+	usedTargets := make(map[string]bool, len(cols))
+	for _, d := range DetectColumns(ctx, entityType, instansiID, headers, cols) {
+		if d.AutoApply && d.ColumnKey != "" && !usedTargets[d.ColumnKey] {
+			mapping[d.Header] = d.ColumnKey
+			usedTargets[d.ColumnKey] = true
+		}
+	}
+	return mapping
+}
+
 func loadApprovedSuggestions(
 	ctx context.Context,
 	entityType string,

@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 export interface SearchableSelectOption {
     value: string;
     label: string;
+    disabled?: boolean;
 }
 
 interface SearchableSelectProps {
@@ -328,10 +329,12 @@ export function SearchableSelect({
                                                 key={opt.value}
                                                 type="button"
                                                 variant="ghost"
+                                                disabled={opt.disabled}
                                                 onClick={() => handleSelect(opt.value)}
                                                 className={cn(
                                                     'h-auto w-full justify-start gap-2 rounded-sm px-2 py-1.5 text-left text-xs font-normal',
                                                     selected && 'bg-accent/60 font-medium',
+                                                    opt.disabled && 'cursor-not-allowed opacity-50',
                                                 )}
                                             >
                                                 <Check

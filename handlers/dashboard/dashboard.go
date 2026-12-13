@@ -92,6 +92,7 @@ func Show(r *web.Request) *web.Response {
 	}
 	var divisions []recap.RecapDivisionSummary
 
+	var divisionProgress []recap.RecapDivisionSummary
 	if user != nil && (user.IsAdminOrTI() || user.InstansiID != nil) {
 		var instansiID *int64
 		if !user.IsAdminOrTI() {
@@ -105,6 +106,7 @@ func Show(r *web.Request) *web.Response {
 		periodStatus["status_label"] = summary.StatusLabel
 		periodStatus["is_complete"] = summary.IsComplete
 		divisions = summary.Divisions
+		divisionProgress = summary.Divisions
 	}
 
 	reconciliationCounts, err := loadReconciliationCounts(r, user, selectedPeriod)
@@ -127,7 +129,7 @@ func Show(r *web.Request) *web.Response {
 		totalPublishedMasters += c
 	}
 
-	return inertia.Render("Dashboard", inertia.Props{
+	props := inertia.Props{
 		"stats": map[string]int{
 			"instansi_count":          instansiCount,
 			"divisi_count":            divisiCount,
@@ -146,7 +148,20 @@ func Show(r *web.Request) *web.Response {
 		"available_periods":     availablePeriods,
 		"divisions":             divisions,
 		"reminders":             reminders,
-	})
+	}
+
+	if user != nil && user.HasRole(models.RolePicDivisi) && user.DivisiID != nil {
+		if err := enrichPicDivisiProps(r, *user.DivisiID, reconciliationCounts, props); err != nil {
+			return web.Fail(err)
+		}
+	}
+	if user != nil && user.HasRole(models.RolePicMaster) && user.InstansiID != nil {
+		if err := enrichPicMasterProps(r, *user.InstansiID, reconciliationCounts, divisionProgress, props); err != nil {
+			return web.Fail(err)
+		}
+	}
+
+	return inertia.Render("Dashboard", props)
 }
 
 func MarkReminderRead(r *web.Request) *web.Response {
@@ -355,4 +370,117 @@ func loadAvailablePeriods(ctx context.Context, user *models.User, currentMonth, 
 		return strings.Compare(b, a)
 	})
 	return periods, nil
+}
+
+func enrichPicDivisiProps(
+	ctx context.Context,
+	divisiID int64,
+	reconciliationCounts map[string]int,
+	props inertia.Props,
+) error {
+	draftBatches, err := model.Query[models.ImportBatch]().
+		With("instansi", "divisi").
+		WhereEq("divisi_id", divisiID).
+		WhereEq("status", models.BatchDraft).
+		OrderByDesc("id").
+		Get(ctx)
+	if err != nil {
+		return err
+	}
+
+	recentSubmissions, err := model.Query[models.ImportBatch]().
+		With("instansi", "divisi").
+		WhereEq("divisi_id", divisiID).
+		OrderByDesc("id").
+		Limit(5).
+		Get(ctx)
+	if err != nil {
+		return err
+	}
+
+	rejectedCount, err := model.Query[models.ImportBatch]().
+		WhereEq("divisi_id", divisiID).
+		WhereEq("status", models.BatchRejected).
+		Count(ctx)
+	if err != nil {
+		return err
+	}
+
+	needsFixCount := rejectedCount
+	for _, b := range draftBatches {
+		if b.FlaggedRows > 0 {
+			needsFixCount++
+		}
+	}
+
+	props["draft_batches"] = draftBatches
+	props["draft_batches_count"] = len(draftBatches)
+	props["needs_fix_count"] = needsFixCount
+	props["evidence_requests_count"] = reconciliationCounts[models.ReconcileNeedsEvidence]
+	props["recent_submissions"] = recentSubmissions
+	return nil
+}
+
+func enrichPicMasterProps(
+	ctx context.Context,
+	instansiID int64,
+	reconciliationCounts map[string]int,
+	divisionProgress []recap.RecapDivisionSummary,
+	props inertia.Props,
+) error {
+	pendingBatchesCount, err := model.Query[models.ImportBatch]().
+		WhereEq("instansi_id", instansiID).
+		WhereEq("status", models.BatchSubmitted).
+		Count(ctx)
+	if err != nil {
+		return err
+	}
+
+	nonDraftBatches, err := model.Query[models.ImportBatch]().
+		WhereEq("instansi_id", instansiID).
+		Where("status", "!=", models.BatchDraft).
+		Get(ctx)
+	if err != nil {
+		return err
+	}
+
+	duplicateCount := 0
+	evidenceSubmittedCount := 0
+	if len(nonDraftBatches) > 0 {
+		batchIDs := make([]any, 0, len(nonDraftBatches))
+		for _, b := range nonDraftBatches {
+			batchIDs = append(batchIDs, b.ID)
+		}
+
+		rows, err := model.Query[models.SubmissionRow]().
+			WhereIn("batch_id", batchIDs).
+			Get(ctx)
+		if err != nil {
+			return err
+		}
+
+		for _, row := range rows {
+			if row.ReconciliationStatus != models.ReconcilePublished && row.ReconciliationStatus != models.ReconcileRejected {
+				if row.AnomalyType != nil && (*row.AnomalyType == models.AnomalyIntraDuplicate || *row.AnomalyType == models.AnomalyInterDuplicate) {
+					duplicateCount++
+				}
+			}
+			if row.ReconciliationStatus == models.ReconcileConflict || row.ReconciliationStatus == models.ReconcileNeedsEvidence {
+				hasNote := row.EvidenceNote != nil && strings.TrimSpace(*row.EvidenceNote) != ""
+				hasFile := row.EvidenceFileName != nil && strings.TrimSpace(*row.EvidenceFileName) != ""
+				if hasNote || hasFile {
+					evidenceSubmittedCount++
+				}
+			}
+		}
+	}
+
+	props["pending_batches_count"] = pendingBatchesCount
+	props["duplicate_count"] = duplicateCount
+	props["conflict_count"] = reconciliationCounts[models.ReconcileConflict]
+	props["needs_evidence_count"] = reconciliationCounts[models.ReconcileNeedsEvidence]
+	props["evidence_submitted_count"] = evidenceSubmittedCount
+	props["ready_to_publish_count"] = reconciliationCounts[models.ReconcileClean] + reconciliationCounts[models.ReconcileApproved]
+	props["division_progress"] = divisionProgress
+	return nil
 }

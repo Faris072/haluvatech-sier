@@ -185,3 +185,54 @@ func TestUserCannotDeactivateSelf(t *testing.T) {
 		"is_active": true,
 	})
 }
+
+func TestPicMasterCanBeCreatedWithoutDivisiWhilePicDivisiRequiresDivisi(t *testing.T) {
+	client := tests.New(t)
+	admin := client.Create(factories.User.State(factories.AsAdmin))
+	instansi := client.Create(factories.Instansi)
+
+	client.ActingAs(&admin).
+		From("/users").
+		Post("/users", url.Values{
+			"name":        {"PIC Master Tanpa Divisi"},
+			"email":       {"picmaster.nodiv@sier.id"},
+			"password":    {"password123"},
+			"role":        {string(models.RolePicMaster)},
+			"instansi_id": {strconv.FormatInt(instansi.ID, 10)},
+			"is_active":   {"true"},
+		}).
+		AssertRedirectBackWithoutErrors()
+
+	client.AssertDatabaseHas("users", db.Values{
+		"email": "picmaster.nodiv@sier.id",
+		"role":  string(models.RolePicMaster),
+	})
+
+	created, err := model.Query[models.User]().WhereEq("email", "picmaster.nodiv@sier.id").First(client.Context())
+	if err != nil {
+		t.Fatalf("find created user: %v", err)
+	}
+
+	client.ActingAs(&admin).
+		From("/users").
+		Put(fmt.Sprintf("/users/%d", created.ID), url.Values{
+			"name":        {"PIC Master Updated"},
+			"email":       {created.Email},
+			"role":        {string(models.RolePicMaster)},
+			"instansi_id": {strconv.FormatInt(instansi.ID, 10)},
+			"is_active":   {"true"},
+		}).
+		AssertRedirectBackWithoutErrors()
+
+	client.ActingAs(&admin).
+		From("/users").
+		Post("/users", url.Values{
+			"name":        {"PIC Divisi Tanpa Divisi"},
+			"email":       {"picdivisi.nodiv@sier.id"},
+			"password":    {"password123"},
+			"role":        {string(models.RolePicDivisi)},
+			"instansi_id": {strconv.FormatInt(instansi.ID, 10)},
+			"is_active":   {"true"},
+		}).
+		AssertRedirectBackWithErrors("divisi_id")
+}

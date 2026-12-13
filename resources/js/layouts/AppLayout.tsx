@@ -139,19 +139,31 @@ export default function AppLayout({
     const topbarItems: NavItem[] = isPicDivisi
         ? [
               {
-                  label: 'Upload Baru',
+                  label: 'Dashboard',
+                  href: '/dashboard',
+                  icon: LayoutDashboard,
+                  visible: true,
+              },
+              {
+                  label: 'Tambah Pengajuan',
                   href: '/submissions',
                   icon: Upload,
                   visible: true,
               },
               {
-                  label: 'Status Pengajuan Laporan',
+                  label: 'Status Pengajuan',
                   href: '/submissions/status',
                   icon: FileSpreadsheet,
                   visible: true,
               },
               {
-                  label: 'Profil User',
+                  label: 'Data Terbit',
+                  href: '/master-data',
+                  icon: Database,
+                  visible: true,
+              },
+              {
+                  label: 'Profil',
                   href: '/profile',
                   icon: UserIcon,
                   visible: true,
@@ -160,19 +172,25 @@ export default function AppLayout({
         : isPicMaster
           ? [
                 {
-                    label: 'Laporan Diajukan',
+                    label: 'Dashboard',
+                    href: '/dashboard',
+                    icon: LayoutDashboard,
+                    visible: true,
+                },
+                {
+                    label: 'Rekonsiliasi Data',
                     href: '/reconciliation',
                     icon: GitCompareArrows,
                     visible: true,
                 },
                 {
-                    label: 'Master Data',
+                    label: 'Data Terbit',
                     href: '/master-data',
                     icon: Database,
                     visible: true,
                 },
                 {
-                    label: 'Rekap',
+                    label: 'Rekapitulasi',
                     href: '/recap',
                     icon: BarChart3,
                     visible: true,
@@ -202,13 +220,13 @@ export default function AppLayout({
             title: 'Alur & Data Utama',
             items: [
                 {
-                    label: 'Alur Pengajuan & Terbit',
+                    label: 'Alur Pengajuan',
                     href: '/submissions/status',
                     icon: GitCompareArrows,
                     visible: Boolean(can?.viewSubmissionFlow ?? (can?.submitData || can?.reconcileData)),
                 },
                 {
-                    label: 'Data',
+                    label: 'Data Terbit',
                     href: '/master-data',
                     icon: Database,
                     visible: Boolean(can?.viewMasterData),
@@ -292,7 +310,22 @@ export default function AppLayout({
     ];
 
     const isActive = (href: string) => {
-        if (href === '/submissions/status') {
+        if (useTopbarOnly) {
+            if (href === '/submissions') {
+                return (
+                    url === '/submissions' ||
+                    url.startsWith('/submissions?') ||
+                    (url.startsWith('/submissions/') && !url.startsWith('/submissions/status'))
+                );
+            }
+            if (href === '/submissions/status') {
+                return (
+                    url === '/submissions/status' ||
+                    url.startsWith('/submissions/status?') ||
+                    url.startsWith('/submissions/status/')
+                );
+            }
+        } else if (href === '/submissions/status') {
             return url.startsWith('/submissions') || url.startsWith('/reconciliation');
         }
         return url === href || url.startsWith(`${href}/`) || url.startsWith(`${href}?`);
@@ -359,7 +392,7 @@ export default function AppLayout({
     );
 
     return (
-        <div className="min-h-screen bg-background">
+        <div className="min-h-screen overflow-x-hidden bg-background">
             {!useTopbarOnly && (
                 <>
                     {/* Mobile drawer */}
@@ -387,10 +420,10 @@ export default function AppLayout({
                 </>
             )}
 
-            <div className={cn(!useTopbarOnly && 'lg:pl-64')}>
+            <div className={cn('min-w-0', !useTopbarOnly && 'lg:pl-64')}>
                 <header className="sticky top-0 z-30 border-b bg-card">
                     <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-                        <div className="flex items-center gap-3">
+                        <div className="flex shrink-0 items-center gap-3">
                             {!useTopbarOnly && (
                                 <Button
                                     variant="ghost"
@@ -403,7 +436,7 @@ export default function AppLayout({
                                 </Button>
                             )}
 
-                            {useTopbarOnly && (
+                            {useTopbarOnly ? (
                                 <Link
                                     href={isPicDivisi ? '/submissions' : '/reconciliation'}
                                     aria-label="Sertemu by Haluvatech"
@@ -415,41 +448,41 @@ export default function AppLayout({
                                         <span className="block text-[11px] text-muted-foreground">by Haluvatech</span>
                                     </div>
                                 </Link>
-                            )}
-
-                            {!useTopbarOnly ? (
+                            ) : (
                                 <h1 className="text-base font-semibold text-foreground sm:text-lg">
                                     {title ?? appName}
                                 </h1>
-                            ) : (
-                                <nav className="hidden items-center gap-1 md:flex">
-                                    {topbarItems
-                                        .filter((item) => item.visible)
-                                        .map((item) => {
-                                            const Icon = item.icon;
-                                            const active = isActive(item.href);
-                                            return (
-                                                <Link
-                                                    key={item.href}
-                                                    href={item.href}
-                                                    className={cn(
-                                                        'flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap transition-colors',
-                                                        active
-                                                            ? 'bg-primary text-primary-foreground'
-                                                            : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                                                    )}
-                                                >
-                                                    <Icon className="size-4 shrink-0" />
-                                                    <span>{item.label}</span>
-                                                </Link>
-                                            );
-                                        })}
-                                </nav>
                             )}
                         </div>
 
+                        {useTopbarOnly && (
+                            <nav className="hidden min-w-0 flex-1 items-center justify-center gap-1 md:flex">
+                                {topbarItems
+                                    .filter((item) => item.visible)
+                                    .map((item) => {
+                                        const Icon = item.icon;
+                                        const active = isActive(item.href);
+                                        return (
+                                            <Link
+                                                key={item.href}
+                                                href={item.href}
+                                                className={cn(
+                                                    'flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap transition-colors',
+                                                    active
+                                                        ? 'bg-primary text-primary-foreground'
+                                                        : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                                                )}
+                                            >
+                                                <Icon className="size-4 shrink-0" />
+                                                <span>{item.label}</span>
+                                            </Link>
+                                        );
+                                    })}
+                            </nav>
+                        )}
+
                         {user && (
-                            <div className="flex items-center gap-3">
+                            <div className="flex shrink-0 items-center gap-3">
                                 <Badge variant="secondary" className="hidden sm:inline-flex">
                                     {ROLE_LABELS[user.role] ?? user.role}
                                 </Badge>
@@ -522,10 +555,10 @@ export default function AppLayout({
                     )}
                 </header>
 
-                <main className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">{children}</main>
+                <main className="mx-auto min-w-0 max-w-7xl space-y-6 p-4 sm:p-6">{children}</main>
 
                 {floatingAlert && dismissedMsg !== floatingAlert.message && (
-                    <div className="fixed top-4 right-4 z-[200] w-full max-w-sm animate-in fade-in slide-in-from-top-2">
+                    <div className="fixed inset-x-4 top-4 z-[200] animate-in fade-in slide-in-from-top-2 sm:inset-x-auto sm:right-4 sm:w-full sm:max-w-sm">
                         <Alert
                             variant={floatingAlert.type === 'error' ? 'destructive' : 'success'}
                             className="pr-9 shadow-lg"

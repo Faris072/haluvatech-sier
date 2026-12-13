@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"app/models"
@@ -62,38 +63,69 @@ var codePrefixTokens = map[string]bool{
 }
 
 func (m *MockAIProvider) SuggestMappings(_ context.Context, _ string, unmappedHeaders []string, columns []models.DataDictionaryColumn) ([]AISuggestion, error) {
-	suggestions := make([]AISuggestion, 0)
-	for _, header := range unmappedHeaders {
+	type candidate struct {
+		headerIdx int
+		header    string
+		colKey    string
+		score     float64
+		reason    string
+	}
+
+	var candidates []candidate
+	for idx, header := range unmappedHeaders {
 		tokens := tokenizeHeader(header)
 		if len(tokens) == 0 {
 			continue
 		}
-
-		bestScore := 0.0
-		bestCol := ""
-		bestReason := ""
 		normalizedHeader := strings.Join(tokens, "_")
-
 		for _, col := range columns {
 			score, reason := scoreColumnMatch(normalizedHeader, tokens, col)
-			if score > bestScore {
-				bestScore = score
-				bestCol = col.ColumnKey
-				bestReason = reason
+			if score >= 0.35 {
+				if score > 1.0 {
+					score = 1.0
+				}
+				candidates = append(candidates, candidate{
+					headerIdx: idx,
+					header:    header,
+					colKey:    col.ColumnKey,
+					score:     score,
+					reason:    reason,
+				})
 			}
 		}
+	}
 
-		if bestScore >= 0.35 && bestCol != "" {
-			if bestScore > 1.0 {
-				bestScore = 1.0
-			}
-			suggestions = append(suggestions, AISuggestion{
-				SourceHeader:    header,
-				TargetColumnKey: bestCol,
-				Confidence:      math.Round(bestScore*100) / 100,
-				Reason:          bestReason,
-			})
+	slices.SortFunc(candidates, func(a, b candidate) int {
+		if a.score > b.score {
+			return -1
 		}
+		if a.score < b.score {
+			return 1
+		}
+		if a.headerIdx != b.headerIdx {
+			if a.headerIdx < b.headerIdx {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.colKey, b.colKey)
+	})
+
+	usedHeaders := make(map[string]bool, len(unmappedHeaders))
+	usedTargets := make(map[string]bool, len(columns))
+	suggestions := make([]AISuggestion, 0, len(unmappedHeaders))
+	for _, c := range candidates {
+		if usedHeaders[c.header] || usedTargets[c.colKey] {
+			continue
+		}
+		usedHeaders[c.header] = true
+		usedTargets[c.colKey] = true
+		suggestions = append(suggestions, AISuggestion{
+			SourceHeader:    c.header,
+			TargetColumnKey: c.colKey,
+			Confidence:      math.Round(c.score*100) / 100,
+			Reason:          c.reason,
+		})
 	}
 	return suggestions, nil
 }
@@ -133,13 +165,28 @@ func scoreColumnMatch(normalizedHeader string, headerTokens []string, col models
 		synonymScore = 0.85
 		matchedTerms = append(matchedTerms, normalizedHeader)
 	}
+	hasStemOverlap := false
+	for _, t := range headerTokens {
+		if codePrefixTokens[t] {
+			continue
+		}
+		if colTokens[t] {
+			hasStemOverlap = true
+			break
+		}
+		if targets, ok := domainSynonyms[t]; ok && containsString(targets, colKey) {
+			hasStemOverlap = true
+			break
+		}
+	}
+
 	for _, t := range headerTokens {
 		if targets, ok := domainSynonyms[t]; ok && containsString(targets, colKey) {
 			if synonymScore < 0.75 {
 				synonymScore = 0.75
 			}
 			matchedTerms = append(matchedTerms, t)
-		} else if codePrefixTokens[t] && strings.HasPrefix(colKey, "kode_") {
+		} else if codePrefixTokens[t] && strings.HasPrefix(colKey, "kode_") && hasStemOverlap {
 			if synonymScore < 0.45 {
 				synonymScore = 0.45
 			}

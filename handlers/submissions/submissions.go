@@ -30,15 +30,9 @@ import (
 	"app/services"
 )
 
-type EntityTypeOption struct {
-	Value string `json:"value"`
-	Label string `json:"label"`
-}
-
 const periodMonthPattern = `^\d{4}-(0[1-9]|1[0-2])$`
 
 type ImportCSVForm struct {
-	EntityType  string      `json:"entity_type"`
 	PeriodMonth string      `json:"period_month"`
 	InstansiID  *int64      `json:"instansi_id"`
 	DivisiID    *int64      `json:"divisi_id"`
@@ -51,7 +45,6 @@ func (ImportCSVForm) Authorize(r *web.Request) error {
 
 func (f *ImportCSVForm) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.EntityType, rule.Required, rule.Max(64)),
 		rule.Field(&f.PeriodMonth, rule.Required, rule.Regex(periodMonthPattern)),
 		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
 		rule.Field(&f.DivisiID, model.Exists[models.Divisi]()),
@@ -60,7 +53,6 @@ func (f *ImportCSVForm) Rules() validation.Rules {
 }
 
 type StoreStandardForm struct {
-	EntityType  string           `json:"entity_type"`
 	PeriodMonth string           `json:"period_month"`
 	InstansiID  *int64           `json:"instansi_id"`
 	DivisiID    *int64           `json:"divisi_id"`
@@ -74,7 +66,6 @@ func (StoreStandardForm) Authorize(r *web.Request) error {
 
 func (f *StoreStandardForm) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.EntityType, rule.Required, rule.Max(64)),
 		rule.Field(&f.PeriodMonth, rule.Required, rule.Regex(periodMonthPattern)),
 		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
 		rule.Field(&f.DivisiID, model.Exists[models.Divisi]()),
@@ -82,7 +73,6 @@ func (f *StoreStandardForm) Rules() validation.Rules {
 }
 
 type HardfileOCRForm struct {
-	EntityType  string      `json:"entity_type"`
 	PeriodMonth string      `json:"period_month"`
 	InstansiID  *int64      `json:"instansi_id"`
 	DivisiID    *int64      `json:"divisi_id"`
@@ -95,7 +85,6 @@ func (HardfileOCRForm) Authorize(r *web.Request) error {
 
 func (f *HardfileOCRForm) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.EntityType, rule.Required, rule.Max(64)),
 		rule.Field(&f.PeriodMonth, rule.Required, rule.Regex(periodMonthPattern)),
 		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
 		rule.Field(&f.DivisiID, model.Exists[models.Divisi]()),
@@ -104,7 +93,6 @@ func (f *HardfileOCRForm) Rules() validation.Rules {
 }
 
 type IntegrationForm struct {
-	EntityType  string           `json:"entity_type"`
 	PeriodMonth string           `json:"period_month"`
 	InstansiID  *int64           `json:"instansi_id"`
 	DivisiID    *int64           `json:"divisi_id"`
@@ -118,7 +106,6 @@ func (IntegrationForm) Authorize(r *web.Request) error {
 
 func (f *IntegrationForm) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.EntityType, rule.Required, rule.Max(64)),
 		rule.Field(&f.PeriodMonth, rule.Required, rule.Regex(periodMonthPattern)),
 		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
 		rule.Field(&f.DivisiID, model.Exists[models.Divisi]()),
@@ -127,8 +114,9 @@ func (f *IntegrationForm) Rules() validation.Rules {
 }
 
 type ConfirmValueRow struct {
-	ID   int64          `json:"id"`
-	Data map[string]any `json:"data"`
+	ID      int64          `json:"id"`
+	Data    map[string]any `json:"data"`
+	RawData map[string]any `json:"raw_data"`
 }
 
 type ConfirmValuesForm struct {
@@ -233,10 +221,9 @@ func renderIndex(r *web.Request, view string) *web.Response {
 	}
 
 	return inertia.Render("Submissions/Index", inertia.Props{
-		"batches":     batches,
-		"templates":   templates,
-		"entityTypes": buildEntityTypeOptions(templates),
-		"view":        view,
+		"batches":   batches,
+		"templates": templates,
+		"view":      view,
 	})
 }
 
@@ -301,11 +288,6 @@ func ImportCSV(r *web.Request) *web.Response {
 		return web.Invalid("divisi_id", err.Error())
 	}
 
-	tmpl, cols, err := findActiveTemplate(r, form.EntityType, instansiID)
-	if err != nil {
-		return web.Invalid("entity_type", "Template Format aktif untuk pilihan ini belum tersedia.")
-	}
-
 	file, err := form.File.Open()
 	if err != nil {
 		return web.Invalid("file", "Gagal membaca berkas yang diunggah.")
@@ -325,20 +307,31 @@ func ImportCSV(r *web.Request) *web.Response {
 		return web.Invalid("file", "Berkas tidak memiliki baris data.")
 	}
 
+	tmpl, cols, err := resolveActiveTemplateForSubmission(r, instansiID, headers)
+	if err != nil {
+		return web.Invalid("file", "Templat format aktif belum tersedia. Hubungi admin untuk mengaktifkan templat.")
+	}
+
+	suggestedMapping := actions.SuggestColumnMappingUnique(r, tmpl.EntityType, &instansiID, headers, cols)
+	headersJSON := db.NewJSON(headers)
+	mappingJSON := db.NewJSON(suggestedMapping)
+
 	fileName := form.File.Name
 	filePath, fileMime := persistSubmissionFile(r, form.PeriodMonth, fileName, form.File.ContentType(), content)
 	batch := models.ImportBatch{
-		InstansiID:  instansiID,
-		DivisiID:    divisiID,
-		UploadedBy:  user.ID,
-		EntityType:  form.EntityType,
-		TemplateID:  tmpl.ID,
-		PeriodMonth: form.PeriodMonth,
-		FileName:    &fileName,
-		FilePath:    filePath,
-		FileMime:    fileMime,
-		SourceType:  sourceType,
-		Status:      models.BatchDraft,
+		InstansiID:    instansiID,
+		DivisiID:      divisiID,
+		UploadedBy:    user.ID,
+		EntityType:    tmpl.EntityType,
+		TemplateID:    tmpl.ID,
+		PeriodMonth:   form.PeriodMonth,
+		FileName:      &fileName,
+		FilePath:      filePath,
+		FileMime:      fileMime,
+		SourceType:    sourceType,
+		SourceHeaders: &headersJSON,
+		ColumnMapping: &mappingJSON,
+		Status:        models.BatchDraft,
 	}
 	if err := storeTabularBatch(r, &batch, headers, parsedRows, cols, nil); err != nil {
 		return web.Fail(err)
@@ -365,13 +358,15 @@ func StoreForm(r *web.Request) *web.Response {
 	if len(rowInputs) == 0 && len(form.Data) > 0 {
 		rowInputs = []map[string]any{form.Data}
 	}
+	rowInputs = filterNonEmptyRows(rowInputs)
 	if len(rowInputs) == 0 {
 		return web.Invalid("rows", "Minimal satu baris data harus diisi.")
 	}
 
-	tmpl, cols, err := findActiveTemplate(r, form.EntityType, instansiID)
+	headers := collectRowHeaders(rowInputs)
+	tmpl, cols, err := resolveActiveTemplateForSubmission(r, instansiID, headers)
 	if err != nil {
-		return web.Invalid("entity_type", "Template Format aktif untuk pilihan ini belum tersedia.")
+		return web.Invalid("rows", "Templat format aktif belum tersedia. Hubungi admin untuk mengaktifkan templat.")
 	}
 
 	colMapping := make(map[string]string, len(cols))
@@ -384,7 +379,7 @@ func StoreForm(r *web.Request) *web.Response {
 		InstansiID:    instansiID,
 		DivisiID:      divisiID,
 		UploadedBy:    user.ID,
-		EntityType:    form.EntityType,
+		EntityType:    tmpl.EntityType,
 		TemplateID:    tmpl.ID,
 		PeriodMonth:   form.PeriodMonth,
 		SourceType:    "form",
@@ -437,11 +432,6 @@ func StoreHardfileOCR(r *web.Request) *web.Response {
 		return web.Invalid("divisi_id", err.Error())
 	}
 
-	tmpl, cols, err := findActiveTemplate(r, form.EntityType, instansiID)
-	if err != nil {
-		return web.Invalid("entity_type", "Template Format aktif untuk pilihan ini belum tersedia.")
-	}
-
 	f, err := form.File.Open()
 	if err != nil {
 		return web.Invalid("file", "Gagal membaca foto dokumen.")
@@ -466,13 +456,18 @@ func StoreHardfileOCR(r *web.Request) *web.Response {
 	}
 
 	headers, rows := tableToRecords(table)
+	tmpl, cols, err := resolveActiveTemplateForSubmission(r, instansiID, headers)
+	if err != nil {
+		return web.Invalid("file", "Templat format aktif belum tersedia. Hubungi admin untuk mengaktifkan templat.")
+	}
+
 	fileName := form.File.Name
 	hardfilePath, hardfileMime := persistSubmissionFile(r, form.PeriodMonth, fileName, form.File.ContentType(), content)
 	batch := models.ImportBatch{
 		InstansiID:  instansiID,
 		DivisiID:    divisiID,
 		UploadedBy:  user.ID,
-		EntityType:  form.EntityType,
+		EntityType:  tmpl.EntityType,
 		TemplateID:  tmpl.ID,
 		PeriodMonth: form.PeriodMonth,
 		FileName:    &fileName,
@@ -534,10 +529,14 @@ func storeTabularBatch(
 	ocrText *string,
 ) error {
 	instansiID := batch.InstansiID
-	headersJSON := db.NewJSON(headers)
-	mappingJSON := db.NewJSON(actions.SuggestColumnMapping(ctx, batch.EntityType, &instansiID, headers, cols))
-	batch.SourceHeaders = &headersJSON
-	batch.ColumnMapping = &mappingJSON
+	if batch.SourceHeaders == nil {
+		headersJSON := db.NewJSON(headers)
+		batch.SourceHeaders = &headersJSON
+	}
+	if batch.ColumnMapping == nil {
+		mappingJSON := db.NewJSON(actions.SuggestColumnMappingUnique(ctx, batch.EntityType, &instansiID, headers, cols))
+		batch.ColumnMapping = &mappingJSON
+	}
 
 	err := db.Transaction(ctx, func(ctx context.Context) error {
 		if err := model.Create(ctx, batch); err != nil {
@@ -585,24 +584,15 @@ func StoreIntegration(r *web.Request) *web.Response {
 		return web.Invalid("divisi_id", err.Error())
 	}
 
-	tmpl, cols, err := findActiveTemplate(r, form.EntityType, instansiID)
+	headers := collectRowHeaders(form.Rows)
+	tmpl, cols, err := resolveActiveTemplateForSubmission(r, instansiID, headers)
 	if err != nil {
-		return web.Invalid("entity_type", "Template Format aktif untuk pilihan ini belum tersedia.")
+		return web.Invalid("rows", "Templat format aktif belum tersedia. Hubungi admin untuk mengaktifkan templat.")
 	}
 
-	headerSet := make(map[string]bool)
-	headers := make([]string, 0)
-	for _, row := range form.Rows {
-		for k := range row {
-			if !headerSet[k] {
-				headerSet[k] = true
-				headers = append(headers, k)
-			}
-		}
-	}
 	headersJSON := db.NewJSON(headers)
 
-	suggested := actions.SuggestColumnMapping(r, form.EntityType, &instansiID, headers, cols)
+	suggested := actions.SuggestColumnMappingUnique(r, tmpl.EntityType, &instansiID, headers, cols)
 	mappingJSON := db.NewJSON(suggested)
 
 	var fileName *string
@@ -614,7 +604,7 @@ func StoreIntegration(r *web.Request) *web.Response {
 		InstansiID:    instansiID,
 		DivisiID:      divisiID,
 		UploadedBy:    user.ID,
-		EntityType:    form.EntityType,
+		EntityType:    tmpl.EntityType,
 		TemplateID:    tmpl.ID,
 		PeriodMonth:   form.PeriodMonth,
 		FileName:      fileName,
@@ -686,7 +676,7 @@ func Show(r *web.Request) *web.Response {
 		actions.MaskSubmissionRowForUser(&rows[i], user)
 	}
 
-	entityTypes, _ := loadEntityTypeOptions(r)
+	mappingWarnings, templateMismatch := computeMappingWarnings(batch, cols)
 
 	var detections []actions.ColumnDetection
 	if batch.Status == models.BatchDraft && batch.SourceHeaders != nil {
@@ -695,11 +685,12 @@ func Show(r *web.Request) *web.Response {
 	}
 
 	return inertia.Render("Submissions/Show", inertia.Props{
-		"batch":            batch,
-		"columns":          cols,
-		"rows":             rows,
-		"entityTypes":      entityTypes,
-		"columnDetections": detections,
+		"batch":             batch,
+		"columns":           cols,
+		"rows":              rows,
+		"columnDetections":  detections,
+		"mapping_warnings":  mappingWarnings,
+		"template_mismatch": templateMismatch,
 	})
 }
 
@@ -719,11 +710,17 @@ func UpdateMapping(r *web.Request) *web.Response {
 	}
 
 	cleaned := make(map[string]string, len(form.ColumnMapping))
+	usedTargets := make(map[string]string, len(form.ColumnMapping))
 	for src, target := range form.ColumnMapping {
 		t := strings.TrimSpace(target)
-		if t != "" {
-			cleaned[src] = t
+		if t == "" || t == "__ignore__" {
+			continue
 		}
+		if prevSrc, exists := usedTargets[t]; exists {
+			return web.Invalid("mapping", fmt.Sprintf("Kolom target '%s' tidak boleh dipetakan lebih dari satu kali (duplikat pada '%s' dan '%s').", t, prevSrc, src))
+		}
+		usedTargets[t] = src
+		cleaned[src] = t
 	}
 
 	mappingJSON := db.NewJSON(cleaned)
@@ -799,7 +796,11 @@ func ConfirmValues(r *web.Request) *web.Response {
 			if raw == nil {
 				raw = make(map[string]any)
 			}
-			for k, v := range item.Data {
+			payload := item.Data
+			if len(payload) == 0 && len(item.RawData) > 0 {
+				payload = item.RawData
+			}
+			for k, v := range payload {
 				raw[k] = v
 			}
 			rawJSON := db.NewJSON(raw)
@@ -810,8 +811,7 @@ func ConfirmValues(r *web.Request) *web.Response {
 				return err
 			}
 		}
-
-		return model.Update(ctx, &batch, db.Values{"wizard_step": 4})
+		return nil
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -821,7 +821,17 @@ func ConfirmValues(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", "Nilai baris berhasil dikonfirmasi. Siap untuk diajukan.")
+	nextStep := 3
+	toastMsg := "Nilai baris disimpan, tetapi masih ada baris yang perlu diperbaiki sebelum diajukan."
+	if batch.FlaggedRows == 0 {
+		nextStep = 4
+		toastMsg = "Nilai baris berhasil dikonfirmasi. Siap untuk diajukan."
+	}
+	if err := model.Update(r, &batch, db.Values{"wizard_step": nextStep}); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", toastMsg)
 	return web.Back()
 }
 
@@ -867,7 +877,21 @@ func AISuggest(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	suggestions, err := services.From(r).AI.SuggestMappings(r, batch.EntityType, unmapped, cols)
+	usedTargets := make(map[string]bool, len(existingMapping))
+	for _, target := range existingMapping {
+		t := strings.TrimSpace(target)
+		if t != "" && t != "__ignore__" {
+			usedTargets[t] = true
+		}
+	}
+	availableCols := make([]models.DataDictionaryColumn, 0, len(cols))
+	for _, col := range cols {
+		if !usedTargets[col.ColumnKey] {
+			availableCols = append(availableCols, col)
+		}
+	}
+
+	suggestions, err := services.From(r).AI.SuggestMappings(r, batch.EntityType, unmapped, availableCols)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -1052,9 +1076,8 @@ func resolveActorScope(ctx context.Context, user *models.User, reqInstansiID, re
 	return div.InstansiID, div.ID, nil
 }
 
-func findActiveTemplate(ctx context.Context, entityType string, instansiID int64) (models.DataDictionaryTemplate, []models.DataDictionaryColumn, error) {
+func resolveActiveTemplateForSubmission(ctx context.Context, instansiID int64, headers []string) (models.DataDictionaryTemplate, []models.DataDictionaryColumn, error) {
 	templates, err := model.Query[models.DataDictionaryTemplate]().
-		WhereEq("entity_type", entityType).
 		WhereEq("is_active", true).
 		OrderByDesc("id").
 		Get(ctx)
@@ -1062,72 +1085,93 @@ func findActiveTemplate(ctx context.Context, entityType string, instansiID int64
 		return models.DataDictionaryTemplate{}, nil, fmt.Errorf("template aktif tidak ditemukan")
 	}
 
-	selected := templates[0]
+	var instansiTemplates, globalTemplates []models.DataDictionaryTemplate
 	for _, t := range templates {
 		if t.InstansiID != nil && *t.InstansiID == instansiID {
-			selected = t
-			break
-		}
-		if t.InstansiID == nil {
-			selected = t
+			instansiTemplates = append(instansiTemplates, t)
+		} else if t.InstansiID == nil {
+			globalTemplates = append(globalTemplates, t)
 		}
 	}
 
-	cols, err := loadTemplateColumns(ctx, selected.ID)
-	if err != nil {
-		return models.DataDictionaryTemplate{}, nil, err
-	}
-	return selected, cols, nil
-}
-
-func loadEntityTypeOptions(ctx context.Context) ([]EntityTypeOption, error) {
-	templates, err := model.Query[models.DataDictionaryTemplate]().
-		WhereEq("is_active", true).
-		OrderBy("entity_type").
-		OrderBy("id").
-		Get(ctx)
-	if err != nil {
-		return buildEntityTypeOptions(nil), err
-	}
-	return buildEntityTypeOptions(templates), nil
-}
-
-func buildEntityTypeOptions(templates []models.DataDictionaryTemplate) []EntityTypeOption {
-	knownLabels := map[string]string{
-		models.EntityTenant:   "Tenant",
-		models.EntityAset:     "Aset",
-		models.EntityLokasi:   "Lokasi",
-		models.EntityUtilitas: "Utilitas",
+	candidates := templates
+	if len(instansiTemplates) > 0 {
+		candidates = instansiTemplates
+	} else if len(globalTemplates) > 0 {
+		candidates = globalTemplates
 	}
 
-	seen := make(map[string]bool)
-	options := make([]EntityTypeOption, 0, len(templates))
-	for _, t := range templates {
-		if t.EntityType == "" || seen[t.EntityType] {
+	if len(candidates) == 1 || len(headers) == 0 {
+		selected := candidates[0]
+		cols, err := loadTemplateColumns(ctx, selected.ID)
+		if err != nil {
+			return models.DataDictionaryTemplate{}, nil, err
+		}
+		return selected, cols, nil
+	}
+
+	bestTemplate := candidates[0]
+	var bestCols []models.DataDictionaryColumn
+	bestScore := -1
+
+	for _, t := range candidates {
+		cols, err := loadTemplateColumns(ctx, t.ID)
+		if err != nil {
 			continue
 		}
-		seen[t.EntityType] = true
-		label, ok := knownLabels[t.EntityType]
-		if !ok {
-			label = formatEntityLabel(t.EntityType)
+		score := len(actions.SuggestColumnMappingUnique(ctx, t.EntityType, &instansiID, headers, cols))
+		if score > bestScore {
+			bestScore = score
+			bestTemplate = t
+			bestCols = cols
 		}
-		options = append(options, EntityTypeOption{
-			Value: t.EntityType,
-			Label: label,
-		})
 	}
 
-	return options
+	if bestCols == nil {
+		cols, err := loadTemplateColumns(ctx, bestTemplate.ID)
+		if err != nil {
+			return models.DataDictionaryTemplate{}, nil, err
+		}
+		bestCols = cols
+	}
+
+	return bestTemplate, bestCols, nil
 }
 
-func formatEntityLabel(entityType string) string {
-	parts := strings.Fields(strings.NewReplacer("_", " ", "-", " ").Replace(entityType))
-	for i, part := range parts {
-		if len(part) > 0 {
-			parts[i] = strings.ToUpper(part[:1]) + strings.ToLower(part[1:])
+func collectRowHeaders(rows []map[string]any) []string {
+	seen := make(map[string]bool)
+	headers := make([]string, 0)
+	for _, row := range rows {
+		for k := range row {
+			if !seen[k] {
+				seen[k] = true
+				headers = append(headers, k)
+			}
 		}
 	}
-	return strings.Join(parts, " ")
+	return headers
+}
+
+func extractOCRHeaderHints(text string) []string {
+	seen := make(map[string]bool)
+	var headers []string
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		for _, sep := range []string{":", "="} {
+			if idx := strings.Index(line, sep); idx > 0 {
+				key := strings.TrimSpace(line[:idx])
+				if key != "" && len(key) <= 64 && !seen[key] {
+					seen[key] = true
+					headers = append(headers, key)
+				}
+				break
+			}
+		}
+	}
+	return headers
 }
 
 func loadTemplateColumns(ctx context.Context, templateID int64) ([]models.DataDictionaryColumn, error) {
@@ -1231,4 +1275,73 @@ func persistSubmissionFile(r *web.Request, periodMonth, fileName, contentType st
 		return nil, &mime
 	}
 	return &relPath, &mime
+}
+
+func filterNonEmptyRows(rows []map[string]any) []map[string]any {
+	out := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		hasValue := false
+		for _, v := range row {
+			if v == nil {
+				continue
+			}
+			if strings.TrimSpace(fmt.Sprint(v)) != "" {
+				hasValue = true
+				break
+			}
+		}
+		if hasValue {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+func computeMappingWarnings(batch models.ImportBatch, cols []models.DataDictionaryColumn) ([]string, bool) {
+	if batch.SourceHeaders == nil || len(batch.SourceHeaders.V) == 0 {
+		return nil, false
+	}
+
+	mapping := map[string]string{}
+	if batch.ColumnMapping != nil {
+		mapping = batch.ColumnMapping.V
+	}
+
+	nonEmptyHeaders := 0
+	mappedCount := 0
+	mappedTargets := make(map[string]bool, len(mapping))
+	for _, h := range batch.SourceHeaders.V {
+		if strings.TrimSpace(h) == "" {
+			continue
+		}
+		nonEmptyHeaders++
+		target := strings.TrimSpace(mapping[h])
+		if target != "" && target != "__ignore__" {
+			mappedCount++
+			mappedTargets[target] = true
+		}
+	}
+
+	var warnings []string
+	templateMismatch := false
+	if nonEmptyHeaders > 0 && mappedCount*2 < nonEmptyHeaders {
+		templateMismatch = true
+		warnings = append(warnings, fmt.Sprintf("Hanya %d dari %d kolom sumber yang terpetakan (< 50%%). Periksa kesesuaian berkas dengan templat aktif.", mappedCount, nonEmptyHeaders))
+	}
+
+	var unmappedRequired []string
+	for _, col := range cols {
+		if col.IsRequired && !mappedTargets[col.ColumnKey] {
+			label := strings.TrimSpace(col.DisplayLabel)
+			if label == "" {
+				label = col.ColumnKey
+			}
+			unmappedRequired = append(unmappedRequired, label)
+		}
+	}
+	if len(unmappedRequired) > 0 {
+		warnings = append(warnings, fmt.Sprintf("Kolom wajib belum terpetakan: %s.", strings.Join(unmappedRequired, ", ")))
+	}
+
+	return warnings, templateMismatch
 }
