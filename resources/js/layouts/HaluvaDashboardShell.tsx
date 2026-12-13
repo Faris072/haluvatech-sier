@@ -42,6 +42,7 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { IconTooltip } from '@/components/ui/icon-tooltip';
 import { ROLE_LABELS, type SharedProps } from '@/types';
 
 interface HaluvaDashboardShellProps {
@@ -66,6 +67,15 @@ function getInitials(name?: string | null): string {
         .join('');
 }
 
+function getShortOrgName(fullName?: string | null): string {
+    if (!fullName) return 'PT SIER';
+    const lower = fullName.toLowerCase();
+    if (lower.includes('surabaya industrial estate rungkut')) {
+        return 'PT SIER';
+    }
+    return fullName.length > 22 ? `${fullName.slice(0, 20).trim()}…` : fullName;
+}
+
 export default function HaluvaDashboardShell({ title, children }: HaluvaDashboardShellProps) {
     const { url, props, flash } = usePage<SharedProps>();
     const [mobileOpen, setMobileOpen] = useState(false);
@@ -74,6 +84,15 @@ export default function HaluvaDashboardShell({ title, children }: HaluvaDashboar
     const can = props.auth?.can;
     const toastMessage = typeof flash?.toast === 'string' ? flash.toast : null;
     const statusMessage = typeof props.status === 'string' ? props.status : null;
+    const errors = props.errors as Record<string, string | string[]> | undefined;
+    const firstErrorMessage = (() => {
+        if (!errors) return null;
+        for (const val of Object.values(errors)) {
+            if (typeof val === 'string' && val.trim()) return val;
+            if (Array.isArray(val) && val[0]) return String(val[0]);
+        }
+        return null;
+    })();
 
     const navGroups: { title: string; items: NavEntry[] }[] = [
         {
@@ -88,16 +107,16 @@ export default function HaluvaDashboardShell({ title, children }: HaluvaDashboar
             ],
         },
         {
-            title: 'Alur & Data Utama',
+            title: 'Pengelolaan Data',
             items: [
                 {
-                    label: 'Alur Pengajuan & Terbit',
+                    label: 'Pengajuan Data',
                     href: '/submissions/status',
                     icon: GitCompareArrows,
                     visible: Boolean(can?.viewSubmissionFlow ?? (can?.submitData || can?.reconcileData)),
                 },
                 {
-                    label: 'Master Data',
+                    label: 'Data Terbit',
                     href: '/master-data',
                     icon: Database,
                     visible: Boolean(can?.viewMasterData),
@@ -111,7 +130,7 @@ export default function HaluvaDashboardShell({ title, children }: HaluvaDashboar
             ],
         },
         {
-            title: 'Konfigurasi & Referensi',
+            title: 'Standarisasi Data',
             items: [
                 {
                     label: 'Templat Dokumen',
@@ -128,7 +147,7 @@ export default function HaluvaDashboardShell({ title, children }: HaluvaDashboar
             ],
         },
         {
-            title: 'Organisasi & Entitas',
+            title: 'Data Referensi',
             items: [
                 {
                     label: 'Divisi',
@@ -168,10 +187,10 @@ export default function HaluvaDashboardShell({ title, children }: HaluvaDashboar
             ],
         },
         {
-            title: 'Akses',
+            title: 'Pengaturan',
             items: [
                 {
-                    label: 'Pengguna',
+                    label: 'Manajemen Pengguna',
                     href: '/users',
                     icon: Users,
                     visible: Boolean(can?.manageUsers),
@@ -194,9 +213,12 @@ export default function HaluvaDashboardShell({ title, children }: HaluvaDashboar
         router.visit(href);
     };
 
+    const fullOrgName = user?.instansi?.name ?? 'PT Surabaya Industrial Estate Rungkut';
+    const shortOrgName = getShortOrgName(fullOrgName);
+
     const brandNode = (
-        <Link href="/dashboard" className="flex items-center gap-2.5 text-decoration-none">
-            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--haluva-action)] text-white shadow-xs">
+        <Link href="/dashboard" className="flex items-center gap-2.5 no-underline">
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--haluva-action)] text-white">
                 <ShieldCheck className="size-4" />
             </div>
             <div className="min-w-0 leading-tight">
@@ -212,7 +234,7 @@ export default function HaluvaDashboardShell({ title, children }: HaluvaDashboar
 
     const renderNavList = () => (
         <div className="flex h-full flex-col justify-between gap-4">
-            <div className="space-y-4">
+            <div className="space-y-3.5">
                 {navGroups.map((group) => {
                     const visibleItems = group.items.filter((i) => i.visible);
                     if (visibleItems.length === 0) return null;
@@ -250,21 +272,23 @@ export default function HaluvaDashboardShell({ title, children }: HaluvaDashboar
             {user && (
                 <div className="pt-2">
                     <Separator className="mb-3" />
-                    <div className="rounded-lg border border-[var(--haluva-border)] bg-[var(--haluva-surface)] p-2.5">
-                        <Text as="p" variant="caption" className="truncate font-medium">
-                            {user.instansi?.name ?? 'PT Surabaya Industrial Estate Rungkut'}
-                        </Text>
-                        <Text as="p" variant="caption" muted className="mt-0.5 truncate">
-                            {user.divisi ? `${user.divisi.code} — ${user.divisi.name}` : 'Lintas Divisi'}
-                        </Text>
-                    </div>
+                    <IconTooltip label={fullOrgName}>
+                        <div className="w-full rounded-lg border border-[var(--haluva-border)] bg-[var(--haluva-surface)] px-3 py-2">
+                            <Text as="p" variant="caption" className="truncate font-semibold">
+                                {shortOrgName}
+                            </Text>
+                            <Text as="p" variant="caption" muted className="mt-0.5 truncate">
+                                {user.divisi ? `${user.divisi.code} — ${user.divisi.name}` : 'Lintas Divisi'}
+                            </Text>
+                        </div>
+                    </IconTooltip>
                 </div>
             )}
         </div>
     );
 
     const headingNode = (
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
             <HaluvaButton
                 variant="ghost"
                 size="sm"
@@ -281,7 +305,7 @@ export default function HaluvaDashboardShell({ title, children }: HaluvaDashboar
     );
 
     const actionsNode = user ? (
-        <div className="flex items-center gap-2.5">
+        <div className="flex shrink-0 items-center gap-2.5">
             <HaluvaBadge variant="success" className="hidden sm:inline-flex">
                 {ROLE_LABELS[user.role] ?? user.role}
             </HaluvaBadge>
@@ -342,7 +366,7 @@ export default function HaluvaDashboardShell({ title, children }: HaluvaDashboar
                                 <X className="size-4" />
                             </HaluvaButton>
                         </div>
-                        <div className="flex-1 overflow-y-auto">{renderNavList()}</div>
+                        <div className="flex-1 overflow-y-auto pb-6">{renderNavList()}</div>
                     </aside>
                 </div>
             )}
@@ -355,7 +379,12 @@ export default function HaluvaDashboardShell({ title, children }: HaluvaDashboar
                 actions={actionsNode}
             >
                 <div className="mx-auto max-w-6xl space-y-5">
-                    {(toastMessage || statusMessage) && (
+                    {firstErrorMessage && (
+                        <div className="rounded-lg border border-[var(--haluva-danger-text)]/20 bg-[var(--haluva-danger-surface)] px-3.5 py-2.5 text-sm text-[var(--haluva-danger-text)]">
+                            {firstErrorMessage}
+                        </div>
+                    )}
+                    {!firstErrorMessage && (toastMessage || statusMessage) && (
                         <div className="rounded-lg border border-[var(--haluva-success-text)]/20 bg-[var(--haluva-success-surface)] px-3.5 py-2.5 text-sm text-[var(--haluva-success-text)]">
                             {toastMessage ?? statusMessage}
                         </div>

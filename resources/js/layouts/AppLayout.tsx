@@ -38,6 +38,7 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Separator } from '@/components/ui/separator';
+import HaluvaDashboardShell from '@/layouts/HaluvaDashboardShell';
 import { cn } from '@/lib/utils';
 import { ROLE_LABELS, type SharedProps } from '@/types';
 
@@ -99,6 +100,10 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
         }, 5000);
         return () => window.clearTimeout(timer);
     }, [floatingAlert?.type, floatingAlert?.message]);
+
+    if (user?.role === 'admin' || user?.role === 'ti') {
+        return <HaluvaDashboardShell title={title ?? appName}>{children}</HaluvaDashboardShell>;
+    }
 
     const isPicDivisi = user?.role === 'pic_divisi';
     const isPicMaster = user?.role === 'pic_master';

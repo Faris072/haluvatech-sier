@@ -1,9 +1,10 @@
 @import '@haluvatech/design-system/styles.css';
 
 /*
- * Pilot Migration: Haluva UI Theme scoped exclusively to .haluva-sier-theme
- * Preserves SIER green identity without affecting other pages or roles.
+ * Haluva UI Theme scoped to Admin & Superadmin TI (.haluva-sier-theme)
+ * and any Radix Portals (Dialog/Dropdown) rendered while .haluva-sier-theme is active.
  */
+:root:has(.haluva-sier-theme),
 .haluva-sier-theme {
     --haluva-font-family: 'Instrument Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
     --haluva-action: oklch(0.432 0.095 166.913);
@@ -27,16 +28,21 @@
 
     --haluva-success-surface: #ecfdf5;
     --haluva-success-text: #047857;
-    --haluva-warning-surface: #fffbeb;
-    --haluva-warning-text: #b45309;
+    --haluva-warning-surface: #fefce8;
+    --haluva-warning-text: #a16207;
     --haluva-danger-surface: #fef2f2;
     --haluva-danger-text: #b91c1c;
     --haluva-danger-hover: #dc2626;
     --haluva-info-surface: #eff6ff;
     --haluva-info-text: #1d4ed8;
 
-    --haluva-workspace-sidebar: 248px;
+    --haluva-workspace-sidebar: 244px;
     --haluva-workspace-radius: 12px;
+
+    /* Align hybrid shadcn/ui tokens inside Haluva Admin Shell */
+    --border: #e2e6e4;
+    --input: #d5dbd7;
+    --radius: 0.5rem;
 }
 
 .haluva-sier-theme .haluva-shell__brand {
@@ -62,22 +68,65 @@
 
 .haluva-sier-theme .haluva-card {
     border-radius: 10px;
-    box-shadow: 0 1px 2px rgb(16 24 40 / 0.03);
+    box-shadow: none;
 }
 
 .haluva-sier-theme .haluva-card__header {
-    padding: 16px 20px 12px;
+    padding: 14px 20px;
 }
 
 .haluva-sier-theme .haluva-card__body {
     padding: 16px 20px;
 }
 
-.haluva-sier-theme .haluva-card__header + .haluva-card__body {
-    padding-top: 14px;
+.haluva-sier-theme .haluva-card__footer {
+    padding: 12px 20px;
 }
 
-/* Mobile responsiveness: hide desktop sidebar under 1024px and use drawer */
+/* Prevent Haluva control base padding from overriding icon left-padding */
+.haluva-sier-theme .haluva-control.pl-8 {
+    padding-inline-start: 2.125rem;
+}
+
+/* Prevent duplicate native arrow on styled select controls */
+.haluva-sier-theme select.haluva-control {
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+/* Supplemental semantic badge tints not yet in Haluva core */
+.haluva-sier-theme .haluva-badge--orange {
+    background: #fff7ed;
+    color: #c2410c;
+}
+
+.haluva-sier-theme .haluva-badge--published {
+    background: #047857;
+    color: #ffffff;
+}
+
+/* Clean DataGrid integration inside Haluva Admin pages */
+.haluva-sier-theme .haluva-data-grid {
+    border-radius: 10px;
+    --haluva-grid-min-width: 100%;
+}
+
+.haluva-sier-theme .haluva-data-grid th {
+    background: #f8faf9;
+    font-weight: 600;
+    color: #475467;
+    border-inline-end: 0;
+}
+
+.haluva-sier-theme .haluva-data-grid th.text-right {
+    text-align: end;
+}
+
+.haluva-sier-theme .haluva-data-grid td {
+    border-inline-end: 0;
+}
+
+/* Responsive mobile drawer under 1024px */
 @media (max-width: 1023px) {
     .haluva-sier-theme .haluva-shell__sidebar {
         display: none;
