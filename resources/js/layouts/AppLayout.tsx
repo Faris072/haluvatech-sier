@@ -139,22 +139,16 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
             ],
         },
         {
-            title: 'Tata Kelola Data',
+            title: 'Alur & Data Utama',
             items: [
                 {
-                    label: 'Template Master Data',
-                    href: '/templates',
-                    icon: TableProperties,
-                    visible: Boolean(can?.manageTemplates ?? can?.manageDictionary),
+                    label: 'Alur Pengajuan & Terbit',
+                    href: '/submissions/status',
+                    icon: GitCompareArrows,
+                    visible: Boolean(can?.viewSubmissionFlow ?? (can?.submitData || can?.reconcileData)),
                 },
                 {
-                    label: 'Kamus Data & Saran',
-                    href: '/dictionary',
-                    icon: BookOpen,
-                    visible: Boolean(can?.manageDictionary),
-                },
-                {
-                    label: 'Master Data',
+                    label: 'Data',
                     href: '/master-data',
                     icon: Database,
                     visible: Boolean(can?.viewMasterData),
@@ -165,22 +159,27 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
                     icon: BarChart3,
                     visible: Boolean(can?.viewRecap),
                 },
+            ],
+        },
+        {
+            title: 'Konfigurasi & Referensi',
+            items: [
                 {
-                    label: 'Riwayat Upload Divisi',
-                    href: '/division-uploads',
-                    icon: History,
-                    visible: Boolean(can?.manageDictionary || can?.manageUsers || can?.viewAuditLogs),
+                    label: 'Template Dokumen',
+                    href: '/templates',
+                    icon: TableProperties,
+                    visible: Boolean(can?.manageTemplates ?? can?.manageDictionary),
                 },
                 {
-                    label: 'Alur Pengajuan & Terbit',
-                    href: '/submissions/status',
-                    icon: GitCompareArrows,
-                    visible: Boolean(can?.viewSubmissionFlow ?? (can?.submitData || can?.reconcileData)),
+                    label: 'Kamus Data & Saran',
+                    href: '/dictionary',
+                    icon: BookOpen,
+                    visible: Boolean(can?.manageDictionary),
                 },
             ],
         },
         {
-            title: 'Organisasi',
+            title: 'Master Data',
             items: [
                 {
                     label: 'Divisi',
@@ -203,19 +202,30 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
             ],
         },
         {
-            title: 'Akses & Audit',
+            title: 'Riwayat & Audit',
+            items: [
+                {
+                    label: 'Riwayat Upload Divisi',
+                    href: '/division-uploads',
+                    icon: History,
+                    visible: Boolean(can?.manageDictionary || can?.manageUsers || can?.viewAuditLogs),
+                },
+                {
+                    label: 'Global Log',
+                    href: '/audit-logs',
+                    icon: FileClock,
+                    visible: Boolean(can?.viewAuditLogs),
+                },
+            ],
+        },
+        {
+            title: 'Akses',
             items: [
                 {
                     label: 'Pengguna',
                     href: '/users',
                     icon: Users,
                     visible: Boolean(can?.manageUsers),
-                },
-                {
-                    label: 'Audit Log',
-                    href: '/audit-logs',
-                    icon: FileClock,
-                    visible: Boolean(can?.viewAuditLogs),
                 },
             ],
         },

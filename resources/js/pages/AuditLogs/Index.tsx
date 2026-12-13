@@ -46,13 +46,13 @@ export default function Index({ audit_logs, filters }: AuditLogsIndexProps) {
     };
 
     return (
-        <AppLayout title="Audit Log">
-            <Head title="Audit Log" />
+        <AppLayout title="Global Log">
+            <Head title="Global Log" />
 
             <Card>
                 <CardHeader className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                     <div>
-                        <CardTitle>Riwayat Audit Sistem</CardTitle>
+                        <CardTitle>Riwayat Global Log Sistem</CardTitle>
                         <CardDescription>
                             Telusuri jejak perubahan data, persetujuan, dan aktivitas pengguna pada sistem.
                         </CardDescription>
