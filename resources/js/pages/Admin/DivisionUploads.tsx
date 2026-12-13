@@ -21,12 +21,14 @@ import {
 } from '@haluvatech/design-system/react';
 import { Head, router } from '@inertiajs/react';
 import { FileSpreadsheet } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
+import { DocumentPreviewPanel } from '@/components/DocumentPreviewPanel';
 import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import AppLayout from '@/layouts/AppLayout';
 import { formatNumber, formatPeriodMonth } from '@/lib/format';
 import { getBatchStatusMeta } from '@/lib/status';
+import { cn } from '@/lib/utils';
 import { type Divisi, formatEntityTypeLabel, type ImportBatch, type Instansi, type Paginator } from '@/types';
 
 const UPLOAD_COLUMNS: DataGridColumnOption[] = [
@@ -81,6 +83,16 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
     const [search, setSearch] = useState(filters?.search ?? '');
     const [sort, setSort] = useState<DataGridSortState | null>(null);
     const [visibleCols, setVisibleCols] = useDataGridColumnVisibility('sier:uploads:cols', UPLOAD_DEFAULT_COLS);
+    const [selectedBatch, setSelectedBatch] = useState<ImportBatch | null>(null);
+
+    useEffect(() => {
+        if (!selectedBatch) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setSelectedBatch(null);
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [selectedBatch]);
 
     const visibleSet = useMemo(() => new Set(visibleCols), [visibleCols]);
     const hasActiveFilters = Boolean(instansiId !== 'all' || divisiId !== 'all' || status !== 'all' || search);
@@ -178,13 +190,25 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
         });
     }, [batches.data, sort]);
 
+    const workAreaNode = selectedBatch ? (
+        <DocumentPreviewPanel batch={selectedBatch} onClose={() => setSelectedBatch(null)} />
+    ) : undefined;
+
     return (
-        <AppLayout title="Riwayat Unggahan Divisi">
+        <AppLayout
+            title="Riwayat Unggahan Divisi"
+            workArea={workAreaNode}
+            workAreaLabel="Pratinjau dokumen unggahan"
+            workAreaResizable
+            workAreaDefaultWidth={540}
+            workAreaMinWidth={320}
+            workAreaMaxWidth={920}
+        >
             <Head title="Riwayat Unggahan Divisi" />
 
             <HaluvaPageHeader
                 title="Riwayat Unggahan Divisi"
-                description="Pantau seluruh riwayat pengajuan dan unggahan berkas dari setiap divisi lintas periode."
+                description="Pantau seluruh riwayat pengajuan dan unggahan berkas dari setiap divisi lintas periode. Klik berkas untuk membuka isinya di panel samping."
             />
 
             <HaluvaDataGrid
@@ -368,8 +392,16 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
                         sortedRows.map((batch) => {
                             const meta = getBatchStatusMeta(batch.status);
                             const badgeStyle = mapBatchBadgeVariant(batch.status);
+                            const isSelected = selectedBatch?.id === batch.id;
                             return (
-                                <tr key={batch.id}>
+                                <tr
+                                    key={batch.id}
+                                    onClick={() => setSelectedBatch(isSelected ? null : batch)}
+                                    className={cn(
+                                        'cursor-pointer transition-colors',
+                                        isSelected && 'bg-[var(--haluva-hover-surface)]',
+                                    )}
+                                >
                                     {visibleSet.has('period') && (
                                         <td className="text-xs whitespace-nowrap">
                                             {formatPeriodMonth(batch.period_month)}
@@ -396,12 +428,19 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
                                     )}
                                     {visibleSet.has('file') && (
                                         <td>
-                                            <div className="flex items-center gap-1.5 font-medium">
-                                                <FileSpreadsheet className="size-3.5 shrink-0 text-[var(--haluva-muted-text)]" />
-                                                <span className="max-w-xs truncate">
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setSelectedBatch(isSelected ? null : batch);
+                                                }}
+                                                className="group flex items-center gap-1.5 text-left font-medium text-[var(--haluva-text-color)] hover:text-[var(--haluva-action)]"
+                                            >
+                                                <FileSpreadsheet className="size-3.5 shrink-0 text-[var(--haluva-muted-text)] group-hover:text-[var(--haluva-action)]" />
+                                                <span className="max-w-xs truncate underline-offset-2 group-hover:underline">
                                                     {batch.file_name || 'Input Form Standar'}
                                                 </span>
-                                            </div>
+                                            </button>
                                         </td>
                                     )}
                                     {visibleSet.has('uploader') && (

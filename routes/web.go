@@ -73,6 +73,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 		route.Get("/audit-logs", auditlogs.Index).Name("auditlogs.index")
 		route.Get("/division-uploads", adminviews.DivisionUploads).Name("divisionuploads.index")
+		route.Get("/division-uploads/{batch}/preview", adminviews.PreviewBatchDocument).Name("divisionuploads.preview")
+		route.Get("/division-uploads/{batch}/file", adminviews.ServeBatchDocumentFile).Name("divisionuploads.file")
 
 		route.Get("/lookups/instansis", lookups.Instansis)
 		route.Get("/lookups/divisis", lookups.Divisis)
