@@ -29,7 +29,6 @@ import {
     Menu,
     PanelLeftClose,
     PanelLeftOpen,
-    ShieldCheck,
     TableProperties,
     User as UserIcon,
     Users,
@@ -37,6 +36,7 @@ import {
 } from 'lucide-react';
 import { type MouseEvent, type ReactNode, useEffect, useState } from 'react';
 
+import { BrandMark } from '@/components/BrandMark';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -222,16 +222,18 @@ export default function HaluvaAdminShell({ title, children }: HaluvaAdminShellPr
     const shortOrgName = getShortOrgName(fullOrgName);
 
     const brandNode = (
-        <Link href="/dashboard" className="flex min-w-0 items-center gap-2.5 no-underline">
-            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--haluva-action)] text-white">
-                <ShieldCheck className="size-4" />
-            </div>
+        <Link
+            href="/dashboard"
+            aria-label="Sertemu by Haluvatech"
+            className="flex min-w-0 items-center gap-2.5 no-underline"
+        >
+            <BrandMark size="md" />
             <div className="haluva-shell__brand-text min-w-0 leading-tight">
                 <Text as="div" variant="label" className="truncate font-semibold">
-                    SIER Data Hub
+                    Sertemu
                 </Text>
                 <Text as="div" variant="caption" muted className="truncate">
-                    Platform Data Bersama
+                    by Haluvatech
                 </Text>
             </div>
         </Link>

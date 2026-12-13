@@ -160,7 +160,7 @@ export default function Roles({ roles }: RolesPageProps) {
 
             <HaluvaPageHeader
                 title="Peran dan Hak Akses"
-                description="Matriks kewenangan setiap peran pengguna pada SIER Data Hub."
+                description="Matriks kewenangan setiap peran pengguna pada Sertemu by Haluvatech."
             />
 
             <div className="grid gap-4 md:grid-cols-2">

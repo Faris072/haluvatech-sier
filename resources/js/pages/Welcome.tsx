@@ -1,14 +1,7 @@
 import { Head, Link, usePage } from '@inertiajs/react';
-import {
-    ArrowRight,
-    Building2,
-    FileSpreadsheet,
-    GitCompareArrows,
-    LayoutDashboard,
-    LogIn,
-    ShieldCheck,
-} from 'lucide-react';
+import { ArrowRight, FileSpreadsheet, GitCompareArrows, LayoutDashboard, LogIn, ShieldCheck } from 'lucide-react';
 
+import { BrandMark } from '@/components/BrandMark';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -44,16 +37,19 @@ export default function Welcome() {
 
     return (
         <>
-            <Head title="Platform Data Bersama SIER" />
+            <Head title="Sertemu by Haluvatech" />
 
             <div className="flex min-h-screen flex-col bg-background text-foreground">
                 <header className="border-b bg-card">
                     <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
                         <Link href="/" className="flex items-center gap-2.5 font-semibold tracking-tight">
-                            <span className="flex size-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
-                                <Building2 className="size-4" />
+                            <BrandMark size="md" />
+                            <span className="leading-tight">
+                                <span className="block text-sm font-semibold">Sertemu</span>
+                                <span className="block text-[11px] font-normal text-muted-foreground">
+                                    by Haluvatech
+                                </span>
                             </span>
-                            <span>Platform Data Bersama SIER</span>
                         </Link>
 
                         <Button asChild size="sm">
@@ -81,8 +77,8 @@ export default function Welcome() {
                         </h1>
 
                         <p className="text-base leading-relaxed text-muted-foreground sm:text-lg">
-                            Platform Data Bersama SIER memfasilitasi pengumpulan, standardisasi, dan rekonsiliasi data
-                            lintas instansi serta divisi secara terkendali dan dapat diaudit.
+                            Sertemu by Haluvatech memfasilitasi pengumpulan, standardisasi, dan rekonsiliasi data lintas
+                            instansi serta divisi secara terkendali dan dapat diaudit.
                         </p>
 
                         <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -131,7 +127,7 @@ export default function Welcome() {
                 <footer className="border-t bg-card">
                     <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-4 py-5 text-xs text-muted-foreground sm:flex-row sm:px-6">
                         <span>PT Surabaya Industrial Estate Rungkut (SIER)</span>
-                        <span>Platform Data Bersama &middot; Akses Internal Terkendali</span>
+                        <span>Sertemu by Haluvatech &middot; Akses Internal Terkendali</span>
                     </div>
                 </footer>
             </div>

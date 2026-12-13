@@ -296,7 +296,7 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                         description={
                             hasActiveFilters
                                 ? 'Tidak ada pengguna yang cocok dengan pencarian atau filter yang dipilih.'
-                                : 'Tambahkan pengguna pertama untuk memberikan akses ke SIER Data Hub.'
+                                : 'Tambahkan pengguna pertama untuk memberikan akses ke Sertemu by Haluvatech.'
                         }
                     />
                 </HaluvaCard>
