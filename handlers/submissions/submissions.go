@@ -701,11 +701,18 @@ func Show(r *web.Request) *web.Response {
 
 	entityTypes, _ := loadEntityTypeOptions(r)
 
+	var detections []actions.ColumnDetection
+	if batch.Status == models.BatchDraft && batch.SourceHeaders != nil {
+		instansiID := batch.InstansiID
+		detections = actions.DetectColumns(r, batch.EntityType, &instansiID, batch.SourceHeaders.V, cols)
+	}
+
 	return inertia.Render("Submissions/Show", inertia.Props{
-		"batch":       batch,
-		"columns":     cols,
-		"rows":        rows,
-		"entityTypes": entityTypes,
+		"batch":            batch,
+		"columns":          cols,
+		"rows":             rows,
+		"entityTypes":      entityTypes,
+		"columnDetections": detections,
 	})
 }
 
@@ -739,13 +746,15 @@ func UpdateMapping(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if form.SaveSuggestions {
-		saveMappedSuggestions(r, models.CurrentUser(r), batch, cleaned)
-	}
-
 	cols, err := loadTemplateColumns(r, batch.TemplateID)
 	if err != nil {
 		return web.Fail(err)
+	}
+
+	if form.SaveSuggestions {
+		if err := saveMappedSuggestions(r, models.CurrentUser(r), batch, cleaned, cols); err != nil {
+			return web.Fail(err)
+		}
 	}
 
 	if err := actions.ValidateBatchRows(r, &batch, cols); err != nil {
@@ -875,7 +884,6 @@ func AISuggest(r *web.Request) *web.Response {
 		return web.Back()
 	}
 
-	replacer := strings.NewReplacer(" ", "_", "-", "_")
 	var totalConf float64
 	reasonParts := make([]string, 0, len(suggestions))
 
@@ -884,7 +892,7 @@ func AISuggest(r *web.Request) *web.Response {
 		totalConf += s.Confidence
 		reasonParts = append(reasonParts, fmt.Sprintf("%s -> %s (%.0f%%: %s)", s.SourceHeader, s.TargetColumnKey, s.Confidence*100, s.Reason))
 
-		term := replacer.Replace(strings.ToLower(strings.TrimSpace(s.SourceHeader)))
+		term := actions.NormalizeTerm(s.SourceHeader)
 		if term == "" {
 			continue
 		}
@@ -1138,33 +1146,80 @@ func loadTemplateColumns(ctx context.Context, templateID int64) ([]models.DataDi
 		Get(ctx)
 }
 
-func saveMappedSuggestions(ctx context.Context, actor *models.User, batch models.ImportBatch, mapping map[string]string) {
+// saveMappedSuggestions teaches the Kamus every header the user confirmed under
+// a non-identical name, so the next upload maps it without fuzzy analysis.
+func saveMappedSuggestions(ctx context.Context, actor *models.User, batch models.ImportBatch, mapping map[string]string, cols []models.DataDictionaryColumn) error {
 	var approverID *int64
 	if actor != nil {
 		approverID = &actor.ID
 	}
-	replacer := strings.NewReplacer(" ", "_", "-", "_")
-	for src, target := range mapping {
-		term := replacer.Replace(strings.ToLower(strings.TrimSpace(src)))
-		if term == "" || term == target {
-			continue
-		}
-		count, err := model.Query[models.SuggestionDictionary]().
-			WhereEq("entity_type", batch.EntityType).
-			WhereEq("source_term", term).
-			WhereEq("target_column_key", target).
-			Count(ctx)
-		if err != nil || count > 0 {
-			continue
-		}
-		instansiID := batch.InstansiID
-		_ = model.Create(ctx, &models.SuggestionDictionary{
-			EntityType:      batch.EntityType,
-			SourceTerm:      term,
-			TargetColumnKey: target,
-			InstansiID:      &instansiID,
-			Status:          models.SuggestionApproved,
-			ApprovedBy:      approverID,
-		})
+
+	standardNames := make(map[string]bool, len(cols)*2)
+	validCols := make(map[string]bool, len(cols))
+	for _, col := range cols {
+		validCols[col.ColumnKey] = true
+		standardNames[actions.NormalizeTerm(col.ColumnKey)] = true
+		standardNames[actions.NormalizeTerm(col.DisplayLabel)] = true
 	}
+
+	return db.Transaction(ctx, func(ctx context.Context) error {
+		for src, target := range mapping {
+			term := actions.NormalizeTerm(src)
+			if term == "" || !validCols[target] || standardNames[term] {
+				continue
+			}
+
+			existing, err := model.Query[models.SuggestionDictionary]().
+				WhereEq("entity_type", batch.EntityType).
+				WhereEq("source_term", term).
+				WhereEq("target_column_key", target).
+				WhereEq("scope", models.SuggestionScopeColumn).
+				WhereGroup(func(b *model.Builder[models.SuggestionDictionary]) *model.Builder[models.SuggestionDictionary] {
+					return b.WhereEq("instansi_id", batch.InstansiID).OrWhereRaw("instansi_id IS NULL")
+				}).
+				OrderBy("id").
+				Get(ctx)
+			if err != nil {
+				return err
+			}
+
+			if len(existing) > 0 {
+				if err := promoteToApproved(ctx, existing, approverID); err != nil {
+					return err
+				}
+				continue
+			}
+
+			instansiID := batch.InstansiID
+			rawTerms := db.NewJSON([]string{strings.TrimSpace(src)})
+			if err := model.Create(ctx, &models.SuggestionDictionary{
+				EntityType:      batch.EntityType,
+				SourceTerm:      term,
+				RawTerms:        &rawTerms,
+				TargetColumnKey: target,
+				InstansiID:      &instansiID,
+				Scope:           models.SuggestionScopeColumn,
+				Status:          models.SuggestionApproved,
+				ApprovedBy:      approverID,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// promoteToApproved approves a pending or AI-suggested Kamus entry once a user
+// confirms it, but never revives one an admin has disabled.
+func promoteToApproved(ctx context.Context, entries []models.SuggestionDictionary, approverID *int64) error {
+	for i := range entries {
+		switch entries[i].Status {
+		case models.SuggestionApproved, models.SuggestionDisabled:
+			return nil
+		}
+	}
+	return model.Update(ctx, &entries[0], db.Values{
+		"status":      models.SuggestionApproved,
+		"approved_by": approverID,
+	})
 }

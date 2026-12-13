@@ -11,6 +11,8 @@ import {
     Save,
     Send,
     Sparkles,
+    Undo2,
+    Wand2,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -19,11 +21,15 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import AppLayout from '@/layouts/AppLayout';
 import { cn } from '@/lib/utils';
 import {
+    type ColumnDetection,
+    type ColumnDetectionMethod,
     type DataDictionaryColumn,
     type EntityTypeOption,
     formatEntityTypeLabel,
@@ -37,7 +43,20 @@ interface SubmissionsShowProps {
     columns: DataDictionaryColumn[];
     rows: SubmissionRow[];
     entityTypes?: EntityTypeOption[];
+    columnDetections?: ColumnDetection[] | null;
 }
+
+const DETECTION_BADGES: Record<
+    ColumnDetectionMethod,
+    { label: string; variant: 'success' | 'secondary' | 'warning' | 'outline' }
+> = {
+    exact: { label: 'Cocok', variant: 'success' },
+    dictionary: { label: 'Dari Kamus', variant: 'success' },
+    typo: { label: 'Typo Terdeteksi', variant: 'warning' },
+    abbreviation: { label: 'Singkatan', variant: 'warning' },
+    similar: { label: 'Mirip', variant: 'secondary' },
+    none: { label: 'Belum Dipetakan', variant: 'warning' },
+};
 
 const WIZARD_STEPS = [
     { step: 1, title: 'Sumber Data', description: 'Ringkasan kanal & berkas' },
@@ -79,7 +98,7 @@ function buildInitialRowEdits(rows: SubmissionRow[]): Record<number, Record<stri
     return out;
 }
 
-export default function Show({ batch, columns, rows, entityTypes }: SubmissionsShowProps) {
+export default function Show({ batch, columns, rows, entityTypes, columnDetections }: SubmissionsShowProps) {
     const { props } = usePage<SharedProps>();
     const canSubmit = Boolean(props.auth?.can?.submitData);
     const isDraft = batch.status === 'draft';
@@ -102,6 +121,7 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
 
     const [mapping, setMapping] = useState<Record<string, string>>(batch.column_mapping ?? {});
     const [savingMapping, setSavingMapping] = useState(false);
+    const [learnToKamus, setLearnToKamus] = useState(true);
     const [suggestingAI, setSuggestingAI] = useState(false);
     const [confirmingValues, setConfirmingValues] = useState(false);
     const [savingRowId, setSavingRowId] = useState<number | null>(null);
@@ -140,9 +160,47 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
         [rows, rowFilter],
     );
 
+    const detectionByHeader = useMemo(() => {
+        const map: Record<string, ColumnDetection> = {};
+        (columnDetections ?? []).forEach((d) => {
+            map[d.header] = d;
+        });
+        return map;
+    }, [columnDetections]);
+
+    const isRecommendation = (d?: ColumnDetection): d is ColumnDetection & { column_key: string } =>
+        Boolean(d?.column_key) && d?.method !== 'exact' && d?.method !== 'dictionary';
+
+    const pendingRecommendations = useMemo(
+        () =>
+            headers.filter((h) => {
+                const d = detectionByHeader[h.trim()];
+                return isRecommendation(d) && !d.ambiguous && !mapping[h]?.trim();
+            }),
+        [headers, detectionByHeader, mapping],
+    );
+
+    const applyAllRecommendations = () => {
+        setMapping((prev) => {
+            const next = { ...prev };
+            pendingRecommendations.forEach((h) => {
+                const key = detectionByHeader[h.trim()]?.column_key;
+                if (key) next[h] = key;
+            });
+            return next;
+        });
+    };
+
     const getHeaderMatchStatus = (header: string, targetKey: string) => {
+        const detection = detectionByHeader[header.trim()];
         if (!targetKey) {
+            if (isRecommendation(detection)) {
+                return { label: 'Ada Rekomendasi', variant: 'warning' as const, isMapped: false };
+            }
             return { label: 'Belum Dipetakan', variant: 'warning' as const, isMapped: false };
+        }
+        if (detection && detection.column_key === targetKey && detection.method !== 'none') {
+            return { ...DETECTION_BADGES[detection.method], isMapped: true };
         }
         const col = columnByKey[targetKey];
         const normHeader = normalizeKey(header);
@@ -170,7 +228,7 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
         setSavingMapping(true);
         router.put(
             `/submissions/${batch.id}/mapping`,
-            { column_mapping: mapping },
+            { column_mapping: mapping, save_suggestions: learnToKamus },
             {
                 preserveScroll: true,
                 onSuccess: () => setCurrentStep(3),
@@ -380,11 +438,29 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
                             </div>
                             <CardDescription>
                                 Bandingkan header asli dari sumber data (kiri) dengan kolom format standar / saran AI
-                                (kanan).
+                                (kanan). Sistem otomatis mendeteksi typo dan singkatan nama kolom.
                             </CardDescription>
+                            {isEditable && (
+                                <div className="mt-2 flex items-center gap-2">
+                                    <Checkbox
+                                        id="learn-to-kamus"
+                                        checked={learnToKamus}
+                                        onCheckedChange={(checked) => setLearnToKamus(checked === true)}
+                                    />
+                                    <Label htmlFor="learn-to-kamus" className="cursor-pointer text-xs font-normal">
+                                        Simpan koreksi nama kolom ke Kamus agar upload berikutnya langsung dikenali
+                                    </Label>
+                                </div>
+                            )}
                         </div>
                         {isEditable && (
                             <div className="flex flex-wrap items-center gap-2">
+                                {pendingRecommendations.length > 0 && (
+                                    <Button size="sm" variant="outline" onClick={applyAllRecommendations}>
+                                        <Wand2 className="size-4" />
+                                        Terapkan {pendingRecommendations.length} Rekomendasi
+                                    </Button>
+                                )}
                                 <Button
                                     size="sm"
                                     variant="secondary"
@@ -418,6 +494,23 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
                                     {headers.map((header) => {
                                         const targetKey = mapping[header] ?? '';
                                         const statusMeta = getHeaderMatchStatus(header, targetKey);
+                                        const detection = detectionByHeader[header.trim()];
+                                        const showHint =
+                                            detection &&
+                                            (isRecommendation(detection) ||
+                                                detection.method === 'none' ||
+                                                (detection.method === 'dictionary' &&
+                                                    targetKey !== detection.column_key));
+                                        const suggestions = detection?.ambiguous
+                                            ? (detection.candidates ?? [])
+                                            : detection?.column_key
+                                              ? [
+                                                    {
+                                                        column_key: detection.column_key,
+                                                        display_label: detection.display_label ?? detection.column_key,
+                                                    },
+                                                ]
+                                              : [];
 
                                         return (
                                             <div
@@ -471,6 +564,59 @@ export default function Show({ batch, columns, rows, entityTypes }: SubmissionsS
                                                         </div>
                                                     </div>
                                                 </div>
+
+                                                {showHint && (
+                                                    <div className="flex flex-wrap items-center gap-2 rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground md:col-span-12">
+                                                        <Wand2 className="size-3.5 shrink-0 text-amber-600" />
+                                                        <span>{detection.reason}</span>
+                                                        {suggestions.map((s) => (
+                                                            <span
+                                                                key={s.column_key}
+                                                                className="flex items-center gap-1.5"
+                                                            >
+                                                                <span>
+                                                                    Rekomendasi: simpan ke kolom{' '}
+                                                                    <strong className="text-foreground">
+                                                                        {s.display_label}
+                                                                    </strong>{' '}
+                                                                    <code className="font-mono">({s.column_key})</code>
+                                                                </span>
+                                                                {isEditable && targetKey === s.column_key && (
+                                                                    <Button
+                                                                        size="sm"
+                                                                        variant="ghost"
+                                                                        className="h-6 px-2 text-xs"
+                                                                        onClick={() =>
+                                                                            setMapping((prev) => ({
+                                                                                ...prev,
+                                                                                [header]: '',
+                                                                            }))
+                                                                        }
+                                                                    >
+                                                                        <Undo2 className="size-3" />
+                                                                        Batalkan
+                                                                    </Button>
+                                                                )}
+                                                                {isEditable && targetKey !== s.column_key && (
+                                                                    <Button
+                                                                        size="sm"
+                                                                        variant="outline"
+                                                                        className="h-6 px-2 text-xs"
+                                                                        onClick={() =>
+                                                                            setMapping((prev) => ({
+                                                                                ...prev,
+                                                                                [header]: s.column_key,
+                                                                            }))
+                                                                        }
+                                                                    >
+                                                                        <Check className="size-3" />
+                                                                        Terapkan
+                                                                    </Button>
+                                                                )}
+                                                            </span>
+                                                        ))}
+                                                    </div>
+                                                )}
                                             </div>
                                         );
                                     })}
