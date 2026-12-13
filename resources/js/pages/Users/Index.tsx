@@ -408,7 +408,9 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                         onPageChange={(p) => applyFilters(search, roleFilter, instansiFilter, p)}
                         labels={{
                             summary: ({ from, to, total }) =>
-                                `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} pengguna`,
+                                total === 0
+                                    ? '0 pengguna'
+                                    : `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} pengguna`,
                             previous: 'Halaman sebelumnya',
                             next: 'Halaman berikutnya',
                             navigation: 'Navigasi halaman pengguna',

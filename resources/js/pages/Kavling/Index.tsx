@@ -202,7 +202,9 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
                         onPageChange={(p) => applySearch(search, p)}
                         labels={{
                             summary: ({ from, to, total }) =>
-                                `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} kavling`,
+                                total === 0
+                                    ? '0 kavling'
+                                    : `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} kavling`,
                             previous: 'Halaman sebelumnya',
                             next: 'Halaman berikutnya',
                             navigation: 'Navigasi halaman kavling',

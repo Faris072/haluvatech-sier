@@ -202,7 +202,9 @@ export default function Index({ tenants, filters }: TenantIndexProps) {
                         onPageChange={(p) => applySearch(search, p)}
                         labels={{
                             summary: ({ from, to, total }) =>
-                                `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} tenant`,
+                                total === 0
+                                    ? '0 tenant'
+                                    : `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} tenant`,
                             previous: 'Halaman sebelumnya',
                             next: 'Halaman berikutnya',
                             navigation: 'Navigasi halaman tenant',
