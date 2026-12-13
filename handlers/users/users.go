@@ -42,7 +42,7 @@ func (f *StoreUser) Rules() validation.Rules {
 		rule.Field(&f.Password, rule.Required, rule.Min(8), hash.Password),
 		rule.Field(&f.Role, rule.Required, rule.In(models.RolePicDivisi, models.RolePicMaster, models.RoleAdmin, models.RoleTI)),
 		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
-		rule.Field(&f.DivisiID, model.Exists[models.Divisi]()),
+		rule.Field(&f.DivisiID, rule.Required, model.Exists[models.Divisi]()),
 	)
 }
 
@@ -70,7 +70,7 @@ func (f *UpdateUser) Rules() validation.Rules {
 		rule.Field(&f.Password, rule.Min(8), hash.Password),
 		rule.Field(&f.Role, rule.Required, rule.In(models.RolePicDivisi, models.RolePicMaster, models.RoleAdmin, models.RoleTI)),
 		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
-		rule.Field(&f.DivisiID, model.Exists[models.Divisi]()),
+		rule.Field(&f.DivisiID, rule.Required, model.Exists[models.Divisi]()),
 	)
 }
 
@@ -132,6 +132,13 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(auth.Deny("Hanya TI yang dapat membuat akun TI."))
 	}
 
+	if form.InstansiID == nil && form.DivisiID != nil {
+		if div, err := model.Find[models.Divisi](r, *form.DivisiID); err == nil {
+			instID := div.InstansiID
+			form.InstansiID = &instID
+		}
+	}
+
 	if resp := validateDivisiBelongsToInstansi(r, form.InstansiID, form.DivisiID); resp != nil {
 		return resp
 	}
@@ -179,6 +186,13 @@ func Update(r *web.Request) *web.Response {
 	}
 	if form.Role == models.RoleTI && !actor.IsTI() {
 		return web.Fail(auth.Deny("Hanya TI yang dapat menetapkan role TI."))
+	}
+
+	if form.InstansiID == nil && form.DivisiID != nil {
+		if div, err := model.Find[models.Divisi](r, *form.DivisiID); err == nil {
+			instID := div.InstansiID
+			form.InstansiID = &instID
+		}
 	}
 
 	if resp := validateDivisiBelongsToInstansi(r, form.InstansiID, form.DivisiID); resp != nil {

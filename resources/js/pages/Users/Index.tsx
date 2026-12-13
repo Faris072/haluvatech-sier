@@ -114,14 +114,10 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
         email: '',
         password: '',
         role: 'pic_divisi' as Role,
-        instansi_id: 'none',
-        divisi_id: 'none',
+        divisi_id: '',
         can_view_sensitive: false,
         is_active: true,
     });
-
-    const filteredDivisis =
-        form.data.instansi_id === 'none' ? [] : divisis.filter((d) => String(d.instansi_id) === form.data.instansi_id);
 
     const applyFilters = (nextSearch: string, nextRole: string, nextInstansi: string, nextPage?: number) => {
         router.get(
@@ -143,8 +139,7 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
             email: '',
             password: '',
             role: 'pic_divisi',
-            instansi_id: 'none',
-            divisi_id: 'none',
+            divisi_id: '',
             can_view_sensitive: false,
             is_active: true,
         });
@@ -159,8 +154,7 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
             email: item.email,
             password: '',
             role: item.role,
-            instansi_id: item.instansi_id ? String(item.instansi_id) : 'none',
-            divisi_id: item.divisi_id ? String(item.divisi_id) : 'none',
+            divisi_id: item.divisi_id ? String(item.divisi_id) : '',
             can_view_sensitive: item.can_view_sensitive,
             is_active: item.is_active,
         });
@@ -168,23 +162,20 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
         setDialogOpen(true);
     };
 
-    const handleInstansiChange = (value: string) => {
-        form.setData((prev) => ({
-            ...prev,
-            instansi_id: value,
-            divisi_id: 'none',
-        }));
-    };
-
     const submitForm = (e: FormEvent) => {
         e.preventDefault();
+        if (!form.data.divisi_id) {
+            form.setError('divisi_id', 'Divisi wajib dipilih.');
+            return;
+        }
+        const selectedDivisi = divisis.find((d) => String(d.id) === form.data.divisi_id);
         const payload = {
             name: form.data.name,
             email: form.data.email,
             password: form.data.password || undefined,
             role: form.data.role,
-            instansi_id: form.data.instansi_id === 'none' ? null : Number(form.data.instansi_id),
-            divisi_id: form.data.divisi_id === 'none' ? null : Number(form.data.divisi_id),
+            instansi_id: selectedDivisi ? selectedDivisi.instansi_id : null,
+            divisi_id: Number(form.data.divisi_id),
             can_view_sensitive: form.data.can_view_sensitive,
             is_active: form.data.is_active,
         };
@@ -591,7 +582,7 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
 
                         <div className="grid gap-4 sm:grid-cols-2">
                             <div className="space-y-1.5">
-                                <Label htmlFor="user-password">
+                                <Label htmlFor="user-password" required={!editing}>
                                     {editing ? 'Kata Sandi Baru (Opsional)' : 'Kata Sandi'}
                                 </Label>
                                 <PasswordInput
@@ -608,7 +599,7 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                             </div>
 
                             <div className="space-y-1.5">
-                                <Label>Peran dan Hak Akses</Label>
+                                <Label required>Peran dan Hak Akses</Label>
                                 <SearchableSelect
                                     value={form.data.role}
                                     onValueChange={(value) => form.setData('role', value as Role)}
@@ -628,47 +619,24 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                             </div>
                         )}
 
-                        <div className="grid gap-4 sm:grid-cols-2">
-                            <div className="space-y-1.5">
-                                <Label>Kawasan / Instansi</Label>
-                                <SearchableSelect
-                                    value={form.data.instansi_id}
-                                    onValueChange={handleInstansiChange}
-                                    pinnedOptions={[{ value: 'none', label: 'Tidak terikat kawasan / instansi' }]}
-                                    options={instansis.map((ins) => ({
-                                        value: String(ins.id),
-                                        label: `${ins.code} — ${ins.name}`,
-                                    }))}
-                                    searchEndpoint="/lookups/instansis"
-                                    placeholder="Pilih kawasan / instansi"
-                                />
-                                {form.errors.instansi_id && (
-                                    <p className="text-xs text-destructive">{form.errors.instansi_id}</p>
-                                )}
-                            </div>
-
-                            <div className="space-y-1.5">
-                                <Label>Divisi</Label>
-                                <SearchableSelect
-                                    value={form.data.divisi_id}
-                                    onValueChange={(value) => form.setData('divisi_id', value)}
-                                    disabled={form.data.instansi_id === 'none'}
-                                    pinnedOptions={[{ value: 'none', label: 'Tidak terikat divisi' }]}
-                                    options={filteredDivisis.map((div) => ({
-                                        value: String(div.id),
-                                        label: `${div.code} — ${div.name}`,
-                                    }))}
-                                    searchEndpoint="/lookups/divisis"
-                                    searchParams={{
-                                        instansi_id:
-                                            form.data.instansi_id !== 'none' ? form.data.instansi_id : undefined,
-                                    }}
-                                    placeholder="Pilih divisi"
-                                />
-                                {form.errors.divisi_id && (
-                                    <p className="text-xs text-destructive">{form.errors.divisi_id}</p>
-                                )}
-                            </div>
+                        <div className="space-y-1.5">
+                            <Label required>Divisi</Label>
+                            <SearchableSelect
+                                value={form.data.divisi_id}
+                                onValueChange={(value) => {
+                                    form.setData('divisi_id', value);
+                                    form.clearErrors('divisi_id');
+                                }}
+                                options={divisis.map((div) => ({
+                                    value: String(div.id),
+                                    label: `${div.code} — ${div.name}`,
+                                }))}
+                                searchEndpoint="/lookups/divisis"
+                                placeholder="Pilih divisi dari Master Data Divisi"
+                            />
+                            {form.errors.divisi_id && (
+                                <p className="text-xs text-destructive">{form.errors.divisi_id}</p>
+                            )}
                         </div>
 
                         <div className="space-y-2.5">

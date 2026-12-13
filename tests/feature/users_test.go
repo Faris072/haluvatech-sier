@@ -130,6 +130,8 @@ func TestAdminCannotCreateOrModifyTIUser(t *testing.T) {
 	client := tests.New(t)
 	admin := client.Create(factories.User.State(factories.AsAdmin))
 	tiUser := client.Create(factories.User.State(factories.AsTI))
+	instansi := client.Create(factories.Instansi)
+	divisi := client.Create(factories.Divisi.For("instansi", instansi))
 
 	client.ActingAs(&admin).
 		Post("/users", url.Values{
@@ -137,6 +139,7 @@ func TestAdminCannotCreateOrModifyTIUser(t *testing.T) {
 			"email":     {"ti-baru@sier.test"},
 			"password":  {"password123"},
 			"role":      {string(models.RoleTI)},
+			"divisi_id": {strconv.FormatInt(divisi.ID, 10)},
 			"is_active": {"true"},
 		}).
 		AssertForbidden()
@@ -146,6 +149,7 @@ func TestAdminCannotCreateOrModifyTIUser(t *testing.T) {
 			"name":      {"Ubah TI"},
 			"email":     {tiUser.Email},
 			"role":      {string(models.RoleTI)},
+			"divisi_id": {strconv.FormatInt(divisi.ID, 10)},
 			"is_active": {"true"},
 		}).
 		AssertForbidden()
@@ -158,6 +162,8 @@ func TestAdminCannotCreateOrModifyTIUser(t *testing.T) {
 func TestUserCannotDeactivateSelf(t *testing.T) {
 	client := tests.New(t)
 	ti := client.Create(factories.User.State(factories.AsTI))
+	instansi := client.Create(factories.Instansi)
+	divisi := client.Create(factories.Divisi.For("instansi", instansi))
 
 	client.ActingAs(&ti).
 		Delete(fmt.Sprintf("/users/%d", ti.ID)).
@@ -169,6 +175,7 @@ func TestUserCannotDeactivateSelf(t *testing.T) {
 			"name":      {ti.Name},
 			"email":     {ti.Email},
 			"role":      {string(ti.Role)},
+			"divisi_id": {strconv.FormatInt(divisi.ID, 10)},
 			"is_active": {"false"},
 		}).
 		AssertRedirectBackWithErrors("is_active")
