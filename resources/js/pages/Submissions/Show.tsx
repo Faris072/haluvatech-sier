@@ -9,11 +9,13 @@ import {
     ChevronUp,
     FileCheck2,
     FileSpreadsheet,
+    Loader2,
     RotateCcw,
     Save,
     Search,
     Send,
     Sparkles,
+    Trash2,
     Upload,
     Wand2,
     X,
@@ -45,6 +47,7 @@ import {
     type ColumnDetection,
     type ColumnDetectionMethod,
     type DataDictionaryColumn,
+    ENTITY_TYPE_LABELS,
     formatCurrencyID,
     formatDateID,
     formatNumberID,
@@ -99,17 +102,52 @@ const STAGE_STATE_LABELS: Record<StageState, string> = {
     sudah_selesai: 'Sudah selesai',
 };
 
-function normalizeKey(value: string): string {
-    return value
-        .trim()
-        .toLowerCase()
-        .replace(/[\s-]+/g, '_');
-}
-
 function formatCellValue(v: unknown): string {
     if (v === null || v === undefined) return '';
     if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return String(v);
     return JSON.stringify(v);
+}
+
+function stringSimilarity(rawA: string, rawB: string): number {
+    const normalize = (s: string) =>
+        s
+            .toLowerCase()
+            .trim()
+            .replace(/[^a-z0-9]+/g, ' ')
+            .trim();
+    const a = normalize(rawA);
+    const b = normalize(rawB);
+    if (!a || !b) return 0;
+    if (a === b) return 1;
+
+    const m = a.length;
+    const n = b.length;
+    const dp = Array.from({ length: n + 1 }, (_, j) => j);
+    for (let i = 1; i <= m; i++) {
+        let prev = dp[0];
+        dp[0] = i;
+        for (let j = 1; j <= n; j++) {
+            const tmp = dp[j];
+            dp[j] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[j], dp[j - 1]);
+            prev = tmp;
+        }
+    }
+    const levSim = 1 - dp[n] / Math.max(m, n);
+
+    const tokensA = new Set(a.split(' '));
+    const tokensB = new Set(b.split(' '));
+    let overlap = 0;
+    for (const t of tokensA) {
+        if (tokensB.has(t)) overlap++;
+    }
+    const union = tokensA.size + tokensB.size - overlap;
+    const jaccard = union > 0 ? overlap / union : 0;
+
+    return Math.max(levSim, jaccard);
+}
+
+function computeHeaderSimilarity(header: string, col: DataDictionaryColumn): number {
+    return Math.max(stringSimilarity(header, col.display_label), stringSimilarity(header, col.column_key));
 }
 
 function formatPreviewByColumn(value: string, col?: DataDictionaryColumn): string | null {
@@ -143,9 +181,136 @@ function buildInitialRowEdits(rows: SubmissionRow[]): Record<number, Record<stri
     return out;
 }
 
-function getColumnError(errs: SubmissionRow['validation_errors'], key: string, mappedTarget: string): string | null {
-    if (!errs || Array.isArray(errs)) return null;
-    return errs[mappedTarget] ?? errs[key] ?? null;
+function isValidDateString(value: string): boolean {
+    let year: number;
+    let month: number;
+    let day: number;
+
+    const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (isoMatch) {
+        year = Number(isoMatch[1]);
+        month = Number(isoMatch[2]);
+        day = Number(isoMatch[3]);
+    } else {
+        const dmyMatch = /^(\d{2})[/-](\d{2})[/-](\d{4})$/.exec(value);
+        if (!dmyMatch) return false;
+        day = Number(dmyMatch[1]);
+        month = Number(dmyMatch[2]);
+        year = Number(dmyMatch[3]);
+    }
+
+    if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+function validateCellLive(value: string, col: DataDictionaryColumn): string | null {
+    const trimmed = value.trim();
+    if (trimmed === '') {
+        return col.is_required ? 'Wajib diisi.' : null;
+    }
+
+    switch (col.data_type) {
+        case 'number': {
+            const normalized = trimmed.replace(',', '.');
+            if (/[a-zA-Z]/.test(trimmed) || !Number.isFinite(Number(normalized))) {
+                return 'Harus berupa angka.';
+            }
+            return null;
+        }
+        case 'date':
+            return isValidDateString(trimmed) ? null : 'Format tanggal tidak valid.';
+        case 'boolean': {
+            const lower = trimmed.toLowerCase();
+            return ['true', 'false', '1', '0', 'ya', 'tidak'].includes(lower)
+                ? null
+                : 'Harus berupa Ya/Tidak atau true/false.';
+        }
+        case 'enum': {
+            const enumValues = col.validation_rules?.enum_values;
+            if (enumValues?.length) {
+                const lower = trimmed.toLowerCase();
+                if (!enumValues.some((v) => v.toLowerCase() === lower)) {
+                    return 'Pilihan tidak sesuai daftar aturan.';
+                }
+            }
+            return null;
+        }
+        default:
+            return null;
+    }
+}
+
+function partitionRowErrors(
+    errs: SubmissionRow['validation_errors'],
+    columns: DataDictionaryColumn[],
+    headerByColumnKey: Record<string, string>,
+): { byColumnKey: Record<string, string>; unmappedRowErrors: string[] } {
+    const byColumnKey: Record<string, string> = {};
+    const unmappedRowErrors: string[] = [];
+
+    if (!errs) {
+        return { byColumnKey, unmappedRowErrors };
+    }
+
+    if (!Array.isArray(errs)) {
+        const matchedKeys = new Set<string>();
+        for (const col of columns) {
+            const mappedHeader = headerByColumnKey[col.column_key];
+            const msg = errs[col.column_key] ?? (mappedHeader ? errs[mappedHeader] : undefined);
+            if (msg) {
+                byColumnKey[col.column_key] = msg;
+                matchedKeys.add(col.column_key);
+                if (mappedHeader) matchedKeys.add(mappedHeader);
+            }
+        }
+        for (const [k, msg] of Object.entries(errs)) {
+            if (!matchedKeys.has(k) && msg) {
+                unmappedRowErrors.push(msg);
+            }
+        }
+        return { byColumnKey, unmappedRowErrors };
+    }
+
+    const sortedCols = [...columns].sort((a, b) => b.display_label.length - a.display_label.length);
+
+    for (const err of errs) {
+        if (!err) continue;
+        const lowerErr = err.toLowerCase();
+        let matchedCol: DataDictionaryColumn | undefined;
+
+        for (const col of sortedCols) {
+            const prefix = `kolom ${col.display_label.toLowerCase()}`;
+            if (lowerErr.startsWith(prefix)) {
+                const nextChar = lowerErr.charAt(prefix.length);
+                if (nextChar === '' || nextChar === ' ' || nextChar === ':') {
+                    matchedCol = col;
+                    break;
+                }
+            }
+        }
+
+        if (!matchedCol) {
+            for (const col of sortedCols) {
+                if (!col.relation_target) continue;
+                const targetLabel = (ENTITY_TYPE_LABELS[col.relation_target] ?? col.relation_target).toLowerCase();
+                if (lowerErr.includes(`referensi ${targetLabel}`)) {
+                    matchedCol = col;
+                    break;
+                }
+            }
+        }
+
+        if (matchedCol) {
+            byColumnKey[matchedCol.column_key] = byColumnKey[matchedCol.column_key]
+                ? `${byColumnKey[matchedCol.column_key]}; ${err}`
+                : err;
+        } else {
+            unmappedRowErrors.push(err);
+        }
+    }
+
+    return { byColumnKey, unmappedRowErrors };
 }
 
 export default function Show({
@@ -160,6 +325,8 @@ export default function Show({
     const isDraft = batch.status === 'draft';
     const isPublished = batch.status === 'published';
     const isEditable = isDraft && canSubmit;
+    const canReupload = (batch.status === 'draft' || batch.status === 'rejected') && canSubmit;
+    const canDelete = canReupload;
 
     const headers = useMemo(() => {
         if (batch.source_headers && batch.source_headers.length > 0) {
@@ -193,10 +360,14 @@ export default function Show({
     const [rowFilter, setRowFilter] = useState<'all' | 'flagged' | 'valid'>(() =>
         batch.flagged_rows > 0 ? 'flagged' : 'all',
     );
+    const [colFilter, setColFilter] = useState<'all' | 'issues' | 'required'>('all');
+    const [colSearch, setColSearch] = useState('');
     const [rowEdits, setRowEdits] = useState<Record<number, Record<string, string>>>(() => buildInitialRowEdits(rows));
     const [dismissedSuggestions, setDismissedSuggestions] = useState<Record<string, boolean>>({});
     const [applyAllDialogOpen, setApplyAllDialogOpen] = useState(false);
     const [submitDialogOpen, setSubmitDialogOpen] = useState(false);
+    const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+    const [deletingBatch, setDeletingBatch] = useState(false);
     const [activeErrorIdx, setActiveErrorIdx] = useState(0);
 
     // Evidence upload state per row
@@ -204,8 +375,40 @@ export default function Show({
     const [evidenceFiles, setEvidenceFiles] = useState<Record<number, File | null>>({});
     const [uploadingEvidenceId, setUploadingEvidenceId] = useState<number | null>(null);
 
+    const [reuploading, setReuploading] = useState(false);
+    const [reuploadError, setReuploadError] = useState<string | null>(null);
+    const reuploadInputRef = useRef<HTMLInputElement | null>(null);
+
+    const handleReuploadFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        if (!file) return;
+
+        setReuploadError(null);
+        skipUnsavedPromptRef.current = true;
+        router.post(
+            `/submissions/${batch.id}/reupload`,
+            { file },
+            {
+                forceFormData: true,
+                preserveScroll: true,
+                onStart: () => setReuploading(true),
+                onSuccess: () => {
+                    setCurrentStep(2);
+                },
+                onError: (errors) => {
+                    setReuploadError(errors.file ?? 'Gagal mengunggah ulang berkas.');
+                },
+                onFinish: () => {
+                    setReuploading(false);
+                    skipUnsavedPromptRef.current = false;
+                },
+            },
+        );
+    };
+
     const mappingSectionRef = useRef<HTMLDivElement | null>(null);
-    const rowRefs = useRef<Record<number, HTMLDivElement | null>>({});
+    const rowRefs = useRef<Record<number, HTMLTableRowElement | null>>({});
     const skipUnsavedPromptRef = useRef(false);
 
     useEffect(() => {
@@ -285,27 +488,58 @@ export default function Show({
         [columns, mappedTargetsSet],
     );
 
-    const { mappedCount, unmatchedCount, ignoredCount } = useMemo(() => {
-        let mapped = 0;
-        let unmatched = 0;
-        let ignored = 0;
-        for (const h of headers) {
-            const val = mapping[h];
-            if (val === '__ignore__') {
-                ignored += 1;
-            } else if (val && val.trim() !== '') {
-                mapped += 1;
-            } else {
-                unmatched += 1;
+    const headerByColumnKey = useMemo(() => {
+        const map: Record<string, string> = {};
+        for (const [header, target] of Object.entries(mapping)) {
+            if (target && target !== '__ignore__' && !map[target]) {
+                map[target] = header;
             }
         }
-        return { mappedCount: mapped, unmatchedCount: unmatched, ignoredCount: ignored };
-    }, [headers, mapping]);
+        return map;
+    }, [mapping]);
+
+    const getMappedHeader = (columnKey: string): string => headerByColumnKey[columnKey] ?? '';
+
+    const handleTargetAssign = (columnKey: string, newHeader: string) => {
+        setMapping((prev) => {
+            const next: Record<string, string> = {};
+            for (const [h, target] of Object.entries(prev)) {
+                if (target !== columnKey) {
+                    next[h] = target;
+                }
+            }
+            if (newHeader) {
+                next[newHeader] = columnKey;
+            }
+            return next;
+        });
+    };
+
+    const { mappedCount, unmatchedCount, unusedHeadersCount } = useMemo(() => {
+        let mapped = 0;
+        for (const col of columns) {
+            if (headerByColumnKey[col.column_key]) {
+                mapped += 1;
+            }
+        }
+        let unused = 0;
+        for (const h of headers) {
+            const target = mapping[h];
+            if (!target || target.trim() === '' || target === '__ignore__' || !columnByKey[target]) {
+                unused += 1;
+            }
+        }
+        return {
+            mappedCount: mapped,
+            unmatchedCount: columns.length - mapped,
+            unusedHeadersCount: unused,
+        };
+    }, [columns, headers, mapping, headerByColumnKey, columnByKey]);
 
     const isTemplateMismatch = useMemo(() => {
-        if (headers.length === 0) return false;
-        return template_mismatch || mappedCount === 0 || mappedCount / headers.length < 0.5;
-    }, [headers.length, template_mismatch, mappedCount]);
+        if (headers.length === 0 || columns.length === 0) return false;
+        return template_mismatch || mappedCount === 0 || mappedCount / columns.length < 0.5;
+    }, [headers.length, columns.length, template_mismatch, mappedCount]);
 
     const sampleValuesByHeader = useMemo(() => {
         const samples: Record<string, string[]> = {};
@@ -323,23 +557,24 @@ export default function Show({
         return samples;
     }, [headers, rows]);
 
-    const filteredHeaders = useMemo(() => {
-        return headers.filter((h) => {
-            if (mappingFilter === 'unmatched') {
-                const val = mapping[h];
-                if (val && val.trim() !== '') return false;
+    const filteredColumns = useMemo(() => {
+        return columns.filter((col) => {
+            const mappedHeader = headerByColumnKey[col.column_key] ?? '';
+            if (mappingFilter === 'unmatched' && mappedHeader) {
+                return false;
             }
             if (mappingSearch.trim()) {
                 const q = mappingSearch.trim().toLowerCase();
-                const target = mapping[h] ?? '';
-                const targetLabel = columnByKey[target]?.display_label ?? '';
-                if (!h.toLowerCase().includes(q) && !targetLabel.toLowerCase().includes(q)) {
+                const matchesCol =
+                    col.display_label.toLowerCase().includes(q) || col.column_key.toLowerCase().includes(q);
+                const matchesHeader = mappedHeader.toLowerCase().includes(q);
+                if (!matchesCol && !matchesHeader) {
                     return false;
                 }
             }
             return true;
         });
-    }, [headers, mappingFilter, mappingSearch, mapping, columnByKey]);
+    }, [columns, headerByColumnKey, mappingFilter, mappingSearch]);
 
     const flaggedRows = useMemo(() => rows.filter((r) => r.validation_status === 'flagged'), [rows]);
     const validRowsList = useMemo(() => rows.filter((r) => r.validation_status === 'valid'), [rows]);
@@ -350,6 +585,44 @@ export default function Show({
         if (rowFilter === 'valid') return validRowsList;
         return rows;
     }, [rows, rowFilter, flaggedRows, validRowsList]);
+
+    const issueColumnKeys = useMemo(() => {
+        const keys = new Set<string>();
+        for (const row of rows) {
+            const { byColumnKey } = partitionRowErrors(row.validation_errors, columns, headerByColumnKey);
+            for (const colKey of Object.keys(byColumnKey)) {
+                keys.add(colKey);
+            }
+            for (const col of columns) {
+                const mappedHeader = headerByColumnKey[col.column_key];
+                const hasSuggestion = Boolean(
+                    row.suggested_data?.[col.column_key] || (mappedHeader && row.suggested_data?.[mappedHeader]),
+                );
+                if (hasSuggestion) {
+                    keys.add(col.column_key);
+                }
+            }
+        }
+        return keys;
+    }, [columns, rows, headerByColumnKey]);
+
+    const requiredCount = useMemo(() => columns.filter((col) => col.is_required).length, [columns]);
+
+    const visibleColumns = useMemo(() => {
+        const q = colSearch.trim().toLowerCase();
+        return columns.filter((col) => {
+            if (colFilter === 'issues' && !issueColumnKeys.has(col.column_key)) {
+                return false;
+            }
+            if (colFilter === 'required' && !col.is_required) {
+                return false;
+            }
+            if (q && !col.display_label.toLowerCase().includes(q) && !col.column_key.toLowerCase().includes(q)) {
+                return false;
+            }
+            return true;
+        });
+    }, [columns, colFilter, colSearch, issueColumnKeys]);
 
     const detectionByHeader = useMemo(() => {
         const map: Record<string, ColumnDetection> = {};
@@ -366,69 +639,81 @@ export default function Show({
         () =>
             headers.filter((h) => {
                 const d = detectionByHeader[h.trim()];
-                return isRecommendation(d) && !d.ambiguous && !mapping[h]?.trim();
+                return (
+                    isRecommendation(d) && !d.ambiguous && !mapping[h]?.trim() && !mappedTargetsSet.has(d.column_key)
+                );
             }),
-        [headers, detectionByHeader, mapping],
+        [headers, detectionByHeader, mapping, mappedTargetsSet],
     );
 
     const applyAllRecommendations = () => {
         setMapping((prev) => {
             const next = { ...prev };
+            const usedTargets = new Set(Object.values(next).filter((v) => v && v !== '__ignore__'));
             pendingRecommendations.forEach((h) => {
                 const key = detectionByHeader[h.trim()]?.column_key;
-                if (key) next[h] = key;
+                if (key && !usedTargets.has(key)) {
+                    next[h] = key;
+                    usedTargets.add(key);
+                }
             });
             return next;
         });
     };
 
-    const getHeaderMatchStatus = (header: string, targetKey: string) => {
-        const detection = detectionByHeader[header.trim()];
-        if (targetKey === '__ignore__') {
+    const getColumnMatchStatus = (col: DataDictionaryColumn, mappedHeader: string) => {
+        if (!mappedHeader) {
+            const hasSuggestion = headers.some((h) => {
+                if (mapping[h]?.trim() && mapping[h] !== '__ignore__') return false;
+                const d = detectionByHeader[h.trim()];
+                return isRecommendation(d) && d.column_key === col.column_key;
+            });
             return {
-                label: 'Tidak Digunakan',
-                badgeVariant: 'secondary' as const,
-                boxClass: 'border-border bg-muted/40',
-                statusKey: 'ignored' as const,
-            };
-        }
-        if (!targetKey) {
-            return {
-                label: isRecommendation(detection) ? 'Ada Rekomendasi' : 'Belum Dicocokkan',
+                label: hasSuggestion ? 'Ada Rekomendasi' : 'Belum Dicocokkan',
                 badgeVariant: 'warning' as const,
                 boxClass: 'border-amber-300 bg-amber-50/70 dark:border-amber-900/50 dark:bg-amber-950/20',
-                statusKey: 'unmatched' as const,
             };
         }
-        if (detection && detection.column_key === targetKey && detection.method !== 'none') {
+        const detection = detectionByHeader[mappedHeader.trim()];
+        if (detection && detection.column_key === col.column_key && detection.method !== 'none') {
             const meta = DETECTION_BADGES[detection.method];
             const isAuto = detection.method === 'exact' || detection.method === 'dictionary';
+            const label =
+                !isAuto && detection.confidence > 0
+                    ? `${meta.label} (${Math.round(detection.confidence * 100)}%)`
+                    : meta.label;
             return {
-                label: meta.label,
+                label,
                 badgeVariant: meta.variant,
                 boxClass: isAuto
                     ? 'border-emerald-300 bg-emerald-50/70 dark:border-emerald-900/50 dark:bg-emerald-950/20'
                     : 'border-sky-300 bg-sky-50/70 dark:border-sky-900/50 dark:bg-sky-950/20',
-                statusKey: isAuto ? ('matched' as const) : ('suggested' as const),
             };
         }
-        const col = columnByKey[targetKey];
-        const normHeader = normalizeKey(header);
-        const exactMatch =
-            normHeader === normalizeKey(targetKey) || (col && normHeader === normalizeKey(col.display_label));
-        if (exactMatch) {
+        if (
+            detection &&
+            detection.column_key &&
+            detection.column_key !== col.column_key &&
+            detection.method !== 'none'
+        ) {
             return {
-                label: 'Cocok',
-                badgeVariant: 'success' as const,
-                boxClass: 'border-emerald-300 bg-emerald-50/70 dark:border-emerald-900/50 dark:bg-emerald-950/20',
-                statusKey: 'matched' as const,
+                label: 'Kemungkinan Tertukar',
+                badgeVariant: 'warning' as const,
+                boxClass: 'border-amber-300 bg-amber-50/70 dark:border-amber-900/50 dark:bg-amber-950/20',
+            };
+        }
+        const pct = Math.round(computeHeaderSimilarity(mappedHeader, col) * 100);
+        if (pct >= 60) {
+            return {
+                label: `Mirip (${pct}%)`,
+                badgeVariant: 'info' as const,
+                boxClass: 'border-sky-300 bg-sky-50/70 dark:border-sky-900/50 dark:bg-sky-950/20',
             };
         }
         return {
-            label: 'Saran Sistem',
-            badgeVariant: 'info' as const,
-            boxClass: 'border-sky-300 bg-sky-50/70 dark:border-sky-900/50 dark:bg-sky-950/20',
-            statusKey: 'suggested' as const,
+            label: `Kemiripan Rendah (${pct}%)`,
+            badgeVariant: 'warning' as const,
+            boxClass: 'border-amber-300 bg-amber-50/70 dark:border-amber-900/50 dark:bg-amber-950/20',
         };
     };
 
@@ -492,7 +777,12 @@ export default function Show({
                 const suggestions = row.suggested_data ?? {};
                 for (const [key, suggestedVal] of Object.entries(suggestions)) {
                     if (suggestedVal !== undefined && suggestedVal !== null && String(suggestedVal).trim() !== '') {
-                        current[key] = String(suggestedVal);
+                        const mappedHeader = headerByColumnKey[key];
+                        const targetKey =
+                            mappedHeader && (mappedHeader in (row.raw_data ?? {}) || mappedHeader in current)
+                                ? mappedHeader
+                                : key;
+                        current[targetKey] = String(suggestedVal);
                     }
                 }
                 next[row.id] = current;
@@ -565,6 +855,16 @@ export default function Show({
         });
     };
 
+    const deleteDraft = () => {
+        setDeletingBatch(true);
+        runWithSkipPrompt(() => {
+            router.delete(`/submissions/${batch.id}`, {
+                onSuccess: () => setDeleteDialogOpen(false),
+                onFinish: () => setDeletingBatch(false),
+            });
+        });
+    };
+
     const submitRowEvidence = (rowId: number) => {
         const note = evidenceNotes[rowId] ?? '';
         const file = evidenceFiles[rowId] ?? null;
@@ -600,14 +900,15 @@ export default function Show({
         setActiveErrorIdx(nextIdx);
         const targetRow = flaggedRows[nextIdx];
         if (targetRow) {
+            if (rowFilter === 'valid') {
+                setRowFilter('all');
+                requestAnimationFrame(() => {
+                    rowRefs.current[targetRow.id]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                });
+                return;
+            }
             rowRefs.current[targetRow.id]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
-    };
-
-    const formatRowErrors = (errs: SubmissionRow['validation_errors']): string => {
-        if (!errs) return '';
-        if (Array.isArray(errs)) return errs.join('; ');
-        return Object.values(errs).join('; ');
     };
 
     const batchStatusMeta = BATCH_STATUS_META[batch.status] ?? {
@@ -640,6 +941,18 @@ export default function Show({
                     <Badge variant="outline">Templat: {templateName}</Badge>
                     <Badge variant="secondary">Periode: {formattedPeriod}</Badge>
                     <Badge variant={batchStatusMeta.variant}>{batchStatusMeta.label}</Badge>
+                    {canDelete && (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                            onClick={() => setDeleteDialogOpen(true)}
+                        >
+                            <Trash2 className="size-4" />
+                            Hapus Draf
+                        </Button>
+                    )}
                 </div>
             </div>
 
@@ -799,6 +1112,40 @@ export default function Show({
                                         </p>
                                     </div>
                                 </div>
+
+                                {canReupload && (
+                                    <div className="flex flex-col gap-2 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">
+                                        <div className="space-y-1">
+                                            <p className="text-sm font-medium">Perlu mengganti berkas?</p>
+                                            <p className="text-xs text-muted-foreground">
+                                                Unggah ulang berkas .xlsx atau .csv untuk mengganti seluruh baris data
+                                                pada pengajuan ini.
+                                            </p>
+                                            {reuploadError && (
+                                                <p className="text-xs text-destructive">{reuploadError}</p>
+                                            )}
+                                        </div>
+                                        <div className="shrink-0">
+                                            <input
+                                                ref={reuploadInputRef}
+                                                type="file"
+                                                accept=".xlsx,.csv"
+                                                className="hidden"
+                                                onChange={handleReuploadFile}
+                                            />
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                disabled={reuploading}
+                                                onClick={() => reuploadInputRef.current?.click()}
+                                            >
+                                                <Upload className="size-4" />
+                                                {reuploading ? 'Mengunggah...' : 'Unggah Ulang Berkas'}
+                                            </Button>
+                                        </div>
+                                    </div>
+                                )}
                             </CardContent>
                         </Card>
                     )}
@@ -812,8 +1159,8 @@ export default function Show({
                                     <AlertTitle>Berkas mungkin tidak sesuai dengan templat</AlertTitle>
                                     <AlertDescription className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                                         <span>
-                                            Hanya {mappedCount} dari {headers.length} kolom yang berhasil dikenali.
-                                            Periksa kembali kesesuaian kolom berkas dengan templat aktif.
+                                            Hanya {mappedCount} dari {columns.length} kolom standar yang berhasil
+                                            dikenali. Periksa kembali kesesuaian kolom berkas dengan templat aktif.
                                         </span>
                                         <div className="flex shrink-0 items-center gap-2">
                                             <Button variant="outline" size="sm" asChild>
@@ -857,15 +1204,20 @@ export default function Show({
                                             <div className="flex flex-wrap items-center gap-2">
                                                 <CardTitle className="text-base">Tahap 2: Cocokkan Kolom</CardTitle>
                                                 <Badge
-                                                    variant={mappedCount === headers.length ? 'success' : 'secondary'}
+                                                    variant={mappedCount === columns.length ? 'success' : 'secondary'}
                                                 >
-                                                    {mappedCount} dari {headers.length} kolom telah dicocokkan
+                                                    {mappedCount} dari {columns.length} kolom standar telah dicocokkan
                                                 </Badge>
                                                 <Badge variant="warning">{unmatchedCount} Belum Dicocokkan</Badge>
-                                                <Badge variant="outline">{ignoredCount} Tidak Digunakan</Badge>
+                                                {unusedHeadersCount > 0 && (
+                                                    <Badge variant="outline">
+                                                        {unusedHeadersCount} kolom berkas tidak digunakan
+                                                    </Badge>
+                                                )}
                                             </div>
                                             <CardDescription className="mt-1">
-                                                Sesuaikan kolom dari berkas (kiri) dengan kolom standar SIER (kanan).
+                                                Cocokkan setiap kolom standar SIER (kiri) dengan kolom dari berkas Anda
+                                                (kanan).
                                             </CardDescription>
                                             {isEditable && (
                                                 <div className="mt-2 flex items-center gap-2">
@@ -915,7 +1267,7 @@ export default function Show({
                                             <Input
                                                 value={mappingSearch}
                                                 onChange={(e) => setMappingSearch(e.target.value)}
-                                                placeholder="Cari nama kolom..."
+                                                placeholder="Cari kolom standar atau berkas..."
                                                 className="h-8 pl-8 text-xs"
                                             />
                                         </div>
@@ -926,7 +1278,7 @@ export default function Show({
                                                 variant={mappingFilter === 'all' ? 'default' : 'outline'}
                                                 onClick={() => setMappingFilter('all')}
                                             >
-                                                Semua ({headers.length})
+                                                Semua ({columns.length})
                                             </Button>
                                             <Button
                                                 type="button"
@@ -941,51 +1293,68 @@ export default function Show({
                                 </CardHeader>
 
                                 <CardContent className="space-y-3">
-                                    {filteredHeaders.length === 0 ? (
+                                    {filteredColumns.length === 0 ? (
                                         <p className="py-8 text-center text-sm text-muted-foreground">
-                                            {headers.length === 0
-                                                ? 'Tidak ada kolom berkas untuk dicocokkan.'
+                                            {columns.length === 0
+                                                ? 'Tidak ada kolom standar SIER untuk dicocokkan.'
                                                 : 'Tidak ada kolom yang sesuai dengan pencarian atau filter.'}
                                         </p>
                                     ) : (
                                         <div className="overflow-hidden rounded-lg border">
                                             <div className="hidden grid-cols-12 border-b bg-muted/40 px-3 py-2 text-xs font-semibold text-muted-foreground md:grid">
-                                                <div className="col-span-5">Kolom dari Berkas</div>
-                                                <div className="col-span-2 text-center">Status</div>
                                                 <div className="col-span-5">Kolom Standar SIER</div>
+                                                <div className="col-span-2 text-center">Status</div>
+                                                <div className="col-span-5">Kolom dari Berkas</div>
                                             </div>
                                             <div className="divide-y">
-                                                {filteredHeaders.map((header) => {
-                                                    const targetKey = mapping[header] ?? '';
-                                                    const statusMeta = getHeaderMatchStatus(header, targetKey);
-                                                    const samples = sampleValuesByHeader[header] ?? [];
+                                                {filteredColumns.map((col) => {
+                                                    const mappedHeader = getMappedHeader(col.column_key);
+                                                    const statusMeta = getColumnMatchStatus(col, mappedHeader);
 
-                                                    const rowOptions = columns.map((col) => {
-                                                        const isUsedElsewhere =
-                                                            mappedTargetsSet.has(col.column_key) &&
-                                                            targetKey !== col.column_key;
+                                                    const rowOptions = headers.map((h) => {
+                                                        const assignedTarget = mapping[h];
+                                                        const isUsedElsewhere = Boolean(
+                                                            assignedTarget &&
+                                                            assignedTarget !== '__ignore__' &&
+                                                            assignedTarget !== col.column_key,
+                                                        );
+                                                        const samples = sampleValuesByHeader[h] ?? [];
+                                                        const sampleText =
+                                                            samples.length > 0 ? ` (Contoh: ${samples[0]})` : '';
                                                         return {
-                                                            value: col.column_key,
-                                                            label: `${col.display_label} (${col.column_key})${col.is_required ? ' *' : ''}${isUsedElsewhere ? ' — Sudah dipetakan' : ''}`,
+                                                            value: h,
+                                                            label: `${h}${sampleText}${isUsedElsewhere ? ' — Sudah dipetakan' : ''}`,
                                                             disabled: isUsedElsewhere,
                                                         };
                                                     });
 
                                                     return (
                                                         <div
-                                                            key={header}
+                                                            key={col.id}
                                                             className="grid grid-cols-1 items-center gap-2 p-2.5 md:grid-cols-12"
                                                         >
                                                             <div className="md:col-span-5">
                                                                 <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-foreground">
-                                                                    <p className="truncate font-mono text-xs font-medium">
-                                                                        {header}
+                                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                                        <span className="text-xs font-medium">
+                                                                            {col.display_label}
+                                                                        </span>
+                                                                        {col.is_required && (
+                                                                            <Badge
+                                                                                variant="destructive"
+                                                                                className="px-1.5 py-0 text-[10px]"
+                                                                            >
+                                                                                Wajib
+                                                                            </Badge>
+                                                                        )}
+                                                                    </div>
+                                                                    <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+                                                                        {col.column_key}
+                                                                        {col.data_type ? ` • ${col.data_type}` : ''}
+                                                                        {col.relation_target
+                                                                            ? ` • Ref: ${ENTITY_TYPE_LABELS[col.relation_target] ?? col.relation_target}`
+                                                                            : ''}
                                                                     </p>
-                                                                    {samples.length > 0 && (
-                                                                        <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                                                                            Contoh: {samples.join(' • ')}
-                                                                        </p>
-                                                                    )}
                                                                 </div>
                                                             </div>
 
@@ -1004,25 +1373,18 @@ export default function Show({
                                                                 >
                                                                     <SearchableSelect
                                                                         disabled={!isEditable}
-                                                                        value={targetKey}
+                                                                        value={mappedHeader}
                                                                         onValueChange={(val) =>
-                                                                            setMapping((prev) => ({
-                                                                                ...prev,
-                                                                                [header]: val,
-                                                                            }))
+                                                                            handleTargetAssign(col.column_key, val)
                                                                         }
                                                                         pinnedOptions={[
                                                                             {
                                                                                 value: '',
-                                                                                label: '— Belum Dicocokkan —',
-                                                                            },
-                                                                            {
-                                                                                value: '__ignore__',
-                                                                                label: 'Tidak Digunakan',
+                                                                                label: '— Pilih kolom berkas —',
                                                                             },
                                                                         ]}
                                                                         options={rowOptions}
-                                                                        placeholder="Pilih kolom standar SIER..."
+                                                                        placeholder="— Pilih kolom berkas —"
                                                                     />
                                                                 </div>
                                                             </div>
@@ -1118,6 +1480,44 @@ export default function Show({
                                 </CardHeader>
 
                                 <CardContent className="space-y-4">
+                                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                                        <div className="relative flex-1 sm:max-w-xs">
+                                            <Search className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-muted-foreground" />
+                                            <Input
+                                                value={colSearch}
+                                                onChange={(e) => setColSearch(e.target.value)}
+                                                placeholder="Cari kolom..."
+                                                className="h-8 pl-8 text-xs"
+                                            />
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant={colFilter === 'all' ? 'default' : 'outline'}
+                                                onClick={() => setColFilter('all')}
+                                            >
+                                                Semua Kolom ({columns.length})
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant={colFilter === 'issues' ? 'default' : 'outline'}
+                                                onClick={() => setColFilter('issues')}
+                                            >
+                                                Bermasalah ({issueColumnKeys.size})
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant={colFilter === 'required' ? 'default' : 'outline'}
+                                                onClick={() => setColFilter('required')}
+                                            >
+                                                Wajib ({requiredCount})
+                                            </Button>
+                                        </div>
+                                    </div>
+
                                     {visibleRows.length === 0 ? (
                                         <p className="py-8 text-center text-sm text-muted-foreground">
                                             {rowFilter === 'flagged'
@@ -1125,246 +1525,293 @@ export default function Show({
                                                 : 'Tidak ada baris data pada filter ini.'}
                                         </p>
                                     ) : (
-                                        visibleRows.map((row) => {
-                                            const currentEdits = rowEdits[row.id] ?? {};
-                                            const rawKeys = Object.keys(row.raw_data ?? {});
-                                            const coveredTargets = new Set(rawKeys.map((k) => mapping[k] || k));
-                                            const missingRequiredKeys =
-                                                row.validation_status === 'flagged'
-                                                    ? columns
-                                                          .filter(
-                                                              (c) => c.is_required && !coveredTargets.has(c.column_key),
-                                                          )
-                                                          .map((c) => c.column_key)
-                                                    : [];
-                                            const keys = [...rawKeys, ...missingRequiredKeys];
-
-                                            return (
-                                                <div
-                                                    key={row.id}
-                                                    ref={(el) => {
-                                                        rowRefs.current[row.id] = el;
-                                                    }}
-                                                    className={cn(
-                                                        'overflow-hidden rounded-lg border',
-                                                        row.validation_status === 'flagged' && 'border-destructive/60',
-                                                    )}
-                                                >
-                                                    <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-3 py-2">
-                                                        <div className="flex flex-wrap items-center gap-2">
-                                                            <span className="font-mono text-xs font-semibold">
-                                                                Baris #{row.row_number}
-                                                            </span>
-                                                            <Badge
-                                                                variant={
-                                                                    row.validation_status === 'valid'
-                                                                        ? 'success'
-                                                                        : 'destructive'
-                                                                }
+                                        <div className="max-h-[70vh] overflow-auto rounded-lg border">
+                                            <table className="w-full border-collapse text-left text-xs">
+                                                <thead className="sticky top-0 z-20 bg-muted/95 backdrop-blur">
+                                                    <tr className="border-b">
+                                                        <th className="sticky left-0 z-30 w-14 whitespace-nowrap bg-muted px-3 py-2.5 font-semibold text-muted-foreground">
+                                                            #
+                                                        </th>
+                                                        <th className="sticky left-14 z-30 min-w-[140px] whitespace-nowrap border-r bg-muted px-3 py-2.5 font-semibold text-muted-foreground">
+                                                            Status
+                                                        </th>
+                                                        {visibleColumns.map((col) => (
+                                                            <th
+                                                                key={col.column_key}
+                                                                className="min-w-[180px] px-3 py-2.5 align-top font-semibold"
                                                             >
-                                                                {row.validation_status === 'valid'
-                                                                    ? 'Sudah Sesuai'
-                                                                    : 'Perlu Diperbaiki'}
-                                                            </Badge>
-                                                            {row.value_confirmed && (
-                                                                <Badge variant="outline">Terkonfirmasi</Badge>
-                                                            )}
-                                                            {row.ai_confidence != null && (
-                                                                <Badge variant="secondary" className="text-[10px]">
-                                                                    Tingkat keyakinan AI{' '}
-                                                                    {Math.round(row.ai_confidence * 100)}%
-                                                                </Badge>
-                                                            )}
-                                                        </div>
+                                                                <div className="flex items-center gap-1 text-xs text-foreground">
+                                                                    <span>{col.display_label}</span>
+                                                                    {col.is_required && (
+                                                                        <span className="text-destructive">*</span>
+                                                                    )}
+                                                                </div>
+                                                                <div className="mt-0.5 font-mono text-[10px] font-normal text-muted-foreground">
+                                                                    {col.column_key} · {col.data_type}
+                                                                </div>
+                                                            </th>
+                                                        ))}
                                                         {isEditable && (
-                                                            <Button
-                                                                type="button"
-                                                                variant="outline"
-                                                                size="sm"
-                                                                disabled={savingRowId === row.id}
-                                                                onClick={() => saveSingleRow(row)}
+                                                            <th className="sticky right-0 z-30 w-28 border-l bg-muted px-3 py-2.5 text-right font-semibold text-muted-foreground">
+                                                                Aksi
+                                                            </th>
+                                                        )}
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y">
+                                                    {visibleColumns.length === 0 ? (
+                                                        <tr>
+                                                            <td
+                                                                colSpan={2 + (isEditable ? 1 : 0)}
+                                                                className="px-4 py-8 text-center text-sm text-muted-foreground"
                                                             >
-                                                                <Save className="size-3.5" />
-                                                                {savingRowId === row.id
-                                                                    ? 'Menyimpan...'
-                                                                    : 'Simpan Perubahan'}
-                                                            </Button>
-                                                        )}
-                                                    </div>
-
-                                                    {row.validation_status === 'flagged' &&
-                                                        (row.ai_reason || row.validation_errors) && (
-                                                            <div className="border-b bg-destructive/5 px-3 py-2 text-xs text-destructive">
-                                                                {row.ai_reason && (
-                                                                    <p className="font-medium">{row.ai_reason}</p>
-                                                                )}
-                                                                {row.validation_errors && (
-                                                                    <p>{formatRowErrors(row.validation_errors)}</p>
-                                                                )}
-                                                            </div>
-                                                        )}
-
-                                                    <div className="divide-y">
-                                                        {keys.map((key) => {
-                                                            const mappedTarget = mapping[key] || key;
-                                                            const col = columnByKey[mappedTarget];
-                                                            const originalVal = formatCellValue(row.raw_data?.[key]);
-                                                            const suggestedVal =
-                                                                row.suggested_data?.[mappedTarget] ??
-                                                                row.suggested_data?.[key] ??
-                                                                '';
-                                                            const editedVal = currentEdits[key] ?? originalVal;
-                                                            const suggestionKey = `${row.id}:${key}`;
-                                                            const hasSuggestion =
-                                                                suggestedVal !== '' &&
-                                                                suggestedVal !== editedVal &&
-                                                                !dismissedSuggestions[suggestionKey];
-                                                            const colErr = getColumnError(
-                                                                row.validation_errors,
-                                                                key,
-                                                                mappedTarget,
-                                                            );
-                                                            const formattedPreview = formatPreviewByColumn(
-                                                                editedVal,
-                                                                col,
-                                                            );
+                                                                Tidak ada kolom yang sesuai dengan filter ini.
+                                                            </td>
+                                                        </tr>
+                                                    ) : (
+                                                        visibleRows.map((row) => {
+                                                            const currentEdits = rowEdits[row.id] ?? {};
+                                                            const isFlagged = row.validation_status === 'flagged';
+                                                            const { byColumnKey, unmappedRowErrors } =
+                                                                partitionRowErrors(
+                                                                    row.validation_errors,
+                                                                    columns,
+                                                                    headerByColumnKey,
+                                                                );
 
                                                             return (
-                                                                <div
-                                                                    key={key}
-                                                                    className="grid grid-cols-1 items-start gap-2 p-2.5 md:grid-cols-12"
+                                                                <tr
+                                                                    key={row.id}
+                                                                    ref={(el) => {
+                                                                        rowRefs.current[row.id] = el;
+                                                                    }}
+                                                                    className={cn(
+                                                                        'align-top transition-colors hover:bg-muted/20',
+                                                                        isFlagged && 'bg-destructive/5',
+                                                                    )}
                                                                 >
-                                                                    <div className="md:col-span-3">
-                                                                        <p className="text-xs font-medium">
-                                                                            {col ? col.display_label : key}
-                                                                            {col?.is_required && (
-                                                                                <span className="ml-1 text-destructive">
-                                                                                    *
-                                                                                </span>
-                                                                            )}
-                                                                        </p>
-                                                                        <p className="font-mono text-[11px] text-muted-foreground">
-                                                                            {mappedTarget}
-                                                                        </p>
-                                                                    </div>
-
-                                                                    <div className="md:col-span-4">
-                                                                        <div className="rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs">
-                                                                            <p className="text-[10px] text-muted-foreground">
-                                                                                Nilai Asli
-                                                                            </p>
-                                                                            <p className="truncate font-mono text-foreground">
-                                                                                {originalVal || '—'}
-                                                                            </p>
-                                                                        </div>
-                                                                    </div>
-
-                                                                    <div className="space-y-1.5 md:col-span-5">
-                                                                        <div className="flex items-center gap-1.5">
-                                                                            <Input
-                                                                                disabled={!isEditable}
-                                                                                className={cn(
-                                                                                    'h-8 font-mono text-xs',
-                                                                                    colErr && 'border-destructive',
-                                                                                )}
-                                                                                placeholder={
-                                                                                    col?.is_required
-                                                                                        ? `Isi ${col.display_label}...`
-                                                                                        : undefined
+                                                                    <td className="sticky left-0 z-10 w-14 whitespace-nowrap bg-background px-3 py-2.5 font-mono font-semibold text-muted-foreground">
+                                                                        #{row.row_number}
+                                                                    </td>
+                                                                    <td className="sticky left-14 z-10 min-w-[140px] border-r bg-background px-3 py-2.5">
+                                                                        <div className="flex flex-wrap items-center gap-1">
+                                                                            <Badge
+                                                                                variant={
+                                                                                    row.validation_status === 'valid'
+                                                                                        ? 'success'
+                                                                                        : 'destructive'
                                                                                 }
-                                                                                value={editedVal}
-                                                                                onChange={(e) =>
-                                                                                    updateCellEdit(
-                                                                                        row.id,
-                                                                                        key,
-                                                                                        e.target.value,
-                                                                                    )
-                                                                                }
-                                                                            />
-                                                                            {isEditable &&
-                                                                                editedVal !== originalVal && (
-                                                                                    <Button
-                                                                                        type="button"
-                                                                                        variant="ghost"
-                                                                                        size="icon"
-                                                                                        className="size-8 shrink-0"
-                                                                                        title="Kembalikan ke Nilai Asli"
-                                                                                        onClick={() =>
-                                                                                            updateCellEdit(
-                                                                                                row.id,
-                                                                                                key,
-                                                                                                originalVal,
-                                                                                            )
-                                                                                        }
-                                                                                    >
-                                                                                        <RotateCcw className="size-3.5" />
-                                                                                    </Button>
-                                                                                )}
-                                                                        </div>
-
-                                                                        {formattedPreview &&
-                                                                            formattedPreview !== editedVal && (
-                                                                                <p className="text-[11px] text-muted-foreground">
-                                                                                    Tampilan: {formattedPreview}
-                                                                                </p>
+                                                                            >
+                                                                                {row.validation_status === 'valid'
+                                                                                    ? 'Sudah Sesuai'
+                                                                                    : 'Perlu Diperbaiki'}
+                                                                            </Badge>
+                                                                            {row.value_confirmed && (
+                                                                                <Badge variant="outline">
+                                                                                    Terkonfirmasi
+                                                                                </Badge>
                                                                             )}
-
-                                                                        {hasSuggestion && isEditable && (
-                                                                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-sky-200 bg-sky-50/70 px-2 py-1 text-xs dark:border-sky-900/50 dark:bg-sky-950/20">
-                                                                                <span className="truncate text-sky-900 dark:text-sky-200">
-                                                                                    Saran: {suggestedVal}
-                                                                                </span>
-                                                                                <div className="flex items-center gap-1">
-                                                                                    <Button
-                                                                                        type="button"
-                                                                                        size="sm"
-                                                                                        variant="ghost"
-                                                                                        className="h-6 px-2 text-[11px]"
-                                                                                        onClick={() =>
-                                                                                            updateCellEdit(
-                                                                                                row.id,
-                                                                                                key,
-                                                                                                suggestedVal,
-                                                                                            )
-                                                                                        }
-                                                                                    >
-                                                                                        <Check className="size-3" />
-                                                                                        Terima
-                                                                                    </Button>
-                                                                                    <Button
-                                                                                        type="button"
-                                                                                        size="sm"
-                                                                                        variant="ghost"
-                                                                                        className="h-6 px-2 text-[11px] text-muted-foreground"
-                                                                                        onClick={() =>
-                                                                                            setDismissedSuggestions(
-                                                                                                (prev) => ({
-                                                                                                    ...prev,
-                                                                                                    [suggestionKey]: true,
-                                                                                                }),
-                                                                                            )
-                                                                                        }
-                                                                                    >
-                                                                                        <X className="size-3" />
-                                                                                        Tolak
-                                                                                    </Button>
+                                                                            {row.ai_confidence != null && (
+                                                                                <Badge
+                                                                                    variant="secondary"
+                                                                                    className="text-[10px]"
+                                                                                >
+                                                                                    AI{' '}
+                                                                                    {Math.round(
+                                                                                        row.ai_confidence * 100,
+                                                                                    )}
+                                                                                    %
+                                                                                </Badge>
+                                                                            )}
+                                                                        </div>
+                                                                        {isFlagged &&
+                                                                            (row.ai_reason ||
+                                                                                unmappedRowErrors.length > 0) && (
+                                                                                <div className="mt-1.5 max-w-[220px] space-y-0.5 text-[11px] text-destructive">
+                                                                                    {row.ai_reason && (
+                                                                                        <p className="font-medium">
+                                                                                            {row.ai_reason}
+                                                                                        </p>
+                                                                                    )}
+                                                                                    {unmappedRowErrors.length > 0 && (
+                                                                                        <p>
+                                                                                            {unmappedRowErrors.join(
+                                                                                                '; ',
+                                                                                            )}
+                                                                                        </p>
+                                                                                    )}
                                                                                 </div>
-                                                                            </div>
-                                                                        )}
+                                                                            )}
+                                                                    </td>
+                                                                    {visibleColumns.map((col) => {
+                                                                        const mappedHeader =
+                                                                            headerByColumnKey[col.column_key];
+                                                                        const cellKey =
+                                                                            mappedHeader &&
+                                                                            (mappedHeader in (row.raw_data ?? {}) ||
+                                                                                mappedHeader in currentEdits)
+                                                                                ? mappedHeader
+                                                                                : col.column_key;
+                                                                        const originalVal = formatCellValue(
+                                                                            row.raw_data?.[cellKey],
+                                                                        );
+                                                                        const suggestedVal =
+                                                                            row.suggested_data?.[col.column_key] ??
+                                                                            row.suggested_data?.[cellKey] ??
+                                                                            '';
+                                                                        const editedVal =
+                                                                            currentEdits[cellKey] ?? originalVal;
+                                                                        const suggestionKey = `${row.id}:${cellKey}`;
+                                                                        const hasSuggestion =
+                                                                            suggestedVal !== '' &&
+                                                                            suggestedVal !== editedVal &&
+                                                                            !dismissedSuggestions[suggestionKey];
+                                                                        const colErr =
+                                                                            byColumnKey[col.column_key] ?? null;
+                                                                        const liveError = isEditable
+                                                                            ? validateCellLive(editedVal, col)
+                                                                            : null;
+                                                                        const cellError = liveError ?? colErr;
+                                                                        const formattedPreview = formatPreviewByColumn(
+                                                                            editedVal,
+                                                                            col,
+                                                                        );
 
-                                                                        {colErr && (
-                                                                            <p className="text-xs font-medium text-destructive">
-                                                                                {colErr}
-                                                                            </p>
-                                                                        )}
-                                                                    </div>
-                                                                </div>
+                                                                        return (
+                                                                            <td
+                                                                                key={col.column_key}
+                                                                                className="min-w-[180px] px-3 py-2 align-top"
+                                                                            >
+                                                                                <div className="space-y-1">
+                                                                                    <Input
+                                                                                        disabled={!isEditable}
+                                                                                        className={cn(
+                                                                                            'h-8 font-mono text-xs',
+                                                                                            cellError &&
+                                                                                                'border-destructive focus-visible:ring-destructive',
+                                                                                        )}
+                                                                                        placeholder={
+                                                                                            col.is_required
+                                                                                                ? `Isi ${col.display_label}...`
+                                                                                                : undefined
+                                                                                        }
+                                                                                        value={editedVal}
+                                                                                        onChange={(e) =>
+                                                                                            updateCellEdit(
+                                                                                                row.id,
+                                                                                                cellKey,
+                                                                                                e.target.value,
+                                                                                            )
+                                                                                        }
+                                                                                    />
+
+                                                                                    {cellError && (
+                                                                                        <p className="text-[11px] font-medium text-destructive">
+                                                                                            {cellError}
+                                                                                        </p>
+                                                                                    )}
+
+                                                                                    {editedVal !== originalVal && (
+                                                                                        <div className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground">
+                                                                                            <span className="truncate font-mono">
+                                                                                                Asli:{' '}
+                                                                                                {originalVal || '—'}
+                                                                                            </span>
+                                                                                            {isEditable && (
+                                                                                                <button
+                                                                                                    type="button"
+                                                                                                    title="Kembalikan ke Nilai Asli"
+                                                                                                    className="inline-flex shrink-0 items-center text-muted-foreground hover:text-foreground"
+                                                                                                    onClick={() =>
+                                                                                                        updateCellEdit(
+                                                                                                            row.id,
+                                                                                                            cellKey,
+                                                                                                            originalVal,
+                                                                                                        )
+                                                                                                    }
+                                                                                                >
+                                                                                                    <RotateCcw className="size-3" />
+                                                                                                </button>
+                                                                                            )}
+                                                                                        </div>
+                                                                                    )}
+
+                                                                                    {formattedPreview &&
+                                                                                        formattedPreview !==
+                                                                                            editedVal && (
+                                                                                            <p className="text-[11px] text-muted-foreground">
+                                                                                                Tampilan:{' '}
+                                                                                                {formattedPreview}
+                                                                                            </p>
+                                                                                        )}
+
+                                                                                    {hasSuggestion && isEditable && (
+                                                                                        <div className="flex items-center justify-between gap-1 rounded border border-sky-200 bg-sky-50/70 px-1.5 py-0.5 text-[11px] dark:border-sky-900/50 dark:bg-sky-950/20">
+                                                                                            <span className="truncate text-sky-900 dark:text-sky-200">
+                                                                                                Saran: {suggestedVal}
+                                                                                            </span>
+                                                                                            <div className="flex shrink-0 items-center gap-0.5">
+                                                                                                <button
+                                                                                                    type="button"
+                                                                                                    className="rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-sky-700"
+                                                                                                    onClick={() =>
+                                                                                                        updateCellEdit(
+                                                                                                            row.id,
+                                                                                                            cellKey,
+                                                                                                            suggestedVal,
+                                                                                                        )
+                                                                                                    }
+                                                                                                >
+                                                                                                    Pakai
+                                                                                                </button>
+                                                                                                <button
+                                                                                                    type="button"
+                                                                                                    title="Abaikan saran"
+                                                                                                    className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+                                                                                                    onClick={() =>
+                                                                                                        setDismissedSuggestions(
+                                                                                                            (prev) => ({
+                                                                                                                ...prev,
+                                                                                                                [suggestionKey]: true,
+                                                                                                            }),
+                                                                                                        )
+                                                                                                    }
+                                                                                                >
+                                                                                                    <X className="size-3" />
+                                                                                                </button>
+                                                                                            </div>
+                                                                                        </div>
+                                                                                    )}
+                                                                                </div>
+                                                                            </td>
+                                                                        );
+                                                                    })}
+                                                                    {isEditable && (
+                                                                        <td className="sticky right-0 z-10 border-l bg-background px-3 py-2 text-right align-top">
+                                                                            <Button
+                                                                                type="button"
+                                                                                variant="outline"
+                                                                                size="sm"
+                                                                                className="h-8"
+                                                                                disabled={savingRowId === row.id}
+                                                                                onClick={() => saveSingleRow(row)}
+                                                                            >
+                                                                                {savingRowId === row.id ? (
+                                                                                    <Loader2 className="size-3.5 animate-spin" />
+                                                                                ) : (
+                                                                                    <Save className="size-3.5" />
+                                                                                )}
+                                                                                Simpan
+                                                                            </Button>
+                                                                        </td>
+                                                                    )}
+                                                                </tr>
                                                             );
-                                                        })}
-                                                    </div>
-                                                </div>
-                                            );
-                                        })
+                                                        })
+                                                    )}
+                                                </tbody>
+                                            </table>
+                                        </div>
                                     )}
                                 </CardContent>
                             </Card>
@@ -1702,6 +2149,31 @@ export default function Show({
                         <Button type="button" disabled={submittingBatch} onClick={submitToReconciliation}>
                             <Send className="size-4" />
                             {submittingBatch ? 'Mengirim...' : 'Ya, Kirim Sekarang'}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            {/* Confirmation Dialog: Hapus Draf */}
+            <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Hapus Draf Pengajuan?</DialogTitle>
+                        <DialogDescription>
+                            Pengajuan{' '}
+                            <span className="font-medium text-foreground">
+                                {batch.file_name || SOURCE_LABELS[batch.source_type]}
+                            </span>{' '}
+                            beserta seluruh baris datanya akan dihapus permanen dan tidak dapat dikembalikan.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={() => setDeleteDialogOpen(false)}>
+                            Batal
+                        </Button>
+                        <Button type="button" variant="destructive" disabled={deletingBatch} onClick={deleteDraft}>
+                            <Trash2 className="size-4" />
+                            {deletingBatch ? 'Menghapus...' : 'Ya, Hapus Draf'}
                         </Button>
                     </DialogFooter>
                 </DialogContent>

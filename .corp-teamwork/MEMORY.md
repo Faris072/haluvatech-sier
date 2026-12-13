@@ -2,6 +2,7 @@
 
 ## Stack & Environment
 - Backend: `go.laravel.com v0.3.0` (Go 1.27), PostgreSQL 18 (`127.0.0.1:5433/haluvatech_sier` via Docker), `SESSION_DRIVER=database`, `APP_PORT=8006` (`APP_URL=http://localhost:8006`), `github.com/xuri/excelize/v2`.
+- Workflow rule: Run `laravel migrate` (or `go run . migrate`) after every `git pull`.
 - Frontend: React 19, Inertia v3.8, Tailwind v4, Vite+, `shadcn/ui` (`components.json`, `resources/js/components/ui/*`, `resources/js/lib/utils.ts`).
 
 ## Fase 1 Architecture & Conventions

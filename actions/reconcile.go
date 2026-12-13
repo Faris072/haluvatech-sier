@@ -417,35 +417,22 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 					refTarget = strings.ToLower(strings.TrimSpace(*col.RelationTarget))
 				}
 
+				relField := RelationField(col)
 				switch {
 				case refTarget == "divisi" || colKey == "divisi" || colKey == "kode_divisi":
-					for _, d := range divisis {
-						if d.InstansiID == batch.InstansiID && (strings.ToLower(d.Code) == lVal || strings.ToLower(d.Name) == lVal) {
-							id := d.ID
-							divisiID = &id
-							found = true
-							break
-						}
+					if id, ok := MatchDivisi(divisis, batch.InstansiID, relField, val); ok {
+						divisiID = &id
+						found = true
 					}
 				case refTarget == "kavling" || colKey == "kavling" || colKey == "kode_kavling":
-					for _, k := range kavlings {
-						if (k.InstansiID == nil || *k.InstansiID == batch.InstansiID) &&
-							(strings.ToLower(k.Code) == lVal || (k.Name != nil && strings.ToLower(*k.Name) == lVal)) {
-							id := k.ID
-							kavlingID = &id
-							found = true
-							break
-						}
+					if id, ok := MatchKavling(kavlings, batch.InstansiID, relField, val); ok {
+						kavlingID = &id
+						found = true
 					}
 				case refTarget == "tenant" || colKey == "tenant" || colKey == "kode_tenant":
-					for _, t := range tenants {
-						if (t.InstansiID == nil || *t.InstansiID == batch.InstansiID) &&
-							((t.Code != nil && strings.ToLower(*t.Code) == lVal) || strings.ToLower(t.Name) == lVal) {
-							id := t.ID
-							tenantID = &id
-							found = true
-							break
-						}
+					if id, ok := MatchTenant(tenants, batch.InstansiID, relField, val); ok {
+						tenantID = &id
+						found = true
 					}
 				}
 

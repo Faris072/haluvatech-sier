@@ -237,6 +237,8 @@ export default function Index({ batches, templates, view }: SubmissionsIndexProp
     const [adminSearch, setAdminSearch] = useState<string>('');
     const [previewBatch, setPreviewBatch] = useState<ImportBatch | null>(null);
     const [formOpen, setFormOpen] = useState(false);
+    const [deleteTarget, setDeleteTarget] = useState<ImportBatch | null>(null);
+    const [deletingBatch, setDeletingBatch] = useState(false);
     const [adminSourceTab, setAdminSourceTab] = useState<'softfile' | 'hardfile'>('softfile');
     const activeTemplates = useMemo(() => {
         const active = templates.filter((t) => t.is_active);
@@ -1885,12 +1887,28 @@ export default function Index({ batches, templates, view }: SubmissionsIndexProp
                                                             <Badge variant={badge.variant}>{badge.label}</Badge>
                                                         </TableCell>
                                                         <TableCell className="sticky right-0 bg-card/95 text-right whitespace-nowrap backdrop-blur-xs">
-                                                            <Button variant="ghost" size="sm" asChild>
-                                                                <Link href={`/submissions/${batch.id}`}>
-                                                                    <Eye className="size-4" />
-                                                                    Periksa
-                                                                </Link>
-                                                            </Button>
+                                                            <div className="inline-flex items-center justify-end gap-1">
+                                                                <Button variant="ghost" size="sm" asChild>
+                                                                    <Link href={`/submissions/${batch.id}`}>
+                                                                        <Eye className="size-4" />
+                                                                        Periksa
+                                                                    </Link>
+                                                                </Button>
+                                                                {canSubmit &&
+                                                                    (batch.status === 'draft' ||
+                                                                        batch.status === 'rejected') && (
+                                                                        <Button
+                                                                            type="button"
+                                                                            variant="ghost"
+                                                                            size="sm"
+                                                                            className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                                                            onClick={() => setDeleteTarget(batch)}
+                                                                        >
+                                                                            <Trash2 className="size-4" />
+                                                                            Hapus
+                                                                        </Button>
+                                                                    )}
+                                                            </div>
                                                         </TableCell>
                                                     </TableRow>
                                                 );
@@ -1905,6 +1923,45 @@ export default function Index({ batches, templates, view }: SubmissionsIndexProp
                     </Card>
                 </div>
             )}
+
+            <Dialog open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Hapus Draf Pengajuan?</DialogTitle>
+                        <DialogDescription>
+                            Pengajuan{' '}
+                            <span className="font-medium text-foreground">
+                                {deleteTarget?.file_name ||
+                                    (deleteTarget ? SOURCE_TYPE_LABELS[deleteTarget.source_type] : '') ||
+                                    `#${deleteTarget?.id ?? ''}`}
+                            </span>{' '}
+                            beserta seluruh baris datanya akan dihapus permanen dan tidak dapat dikembalikan.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={() => setDeleteTarget(null)}>
+                            Batal
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="destructive"
+                            disabled={deletingBatch}
+                            onClick={() => {
+                                if (!deleteTarget) return;
+                                setDeletingBatch(true);
+                                router.delete(`/submissions/${deleteTarget.id}`, {
+                                    preserveScroll: true,
+                                    onSuccess: () => setDeleteTarget(null),
+                                    onFinish: () => setDeletingBatch(false),
+                                });
+                            }}
+                        >
+                            <Trash2 className="size-4" />
+                            {deletingBatch ? 'Menghapus...' : 'Ya, Hapus Draf'}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </AppLayout>
     );
 }

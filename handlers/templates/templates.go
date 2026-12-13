@@ -3,6 +3,7 @@ package templates
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -203,12 +204,13 @@ func Show(r *web.Request) *web.Response {
 	}
 
 	return inertia.Render("Templates/Show", inertia.Props{
-		"template":       tpl,
-		"otherVersions":  otherVersions,
-		"catalogColumns": catalogColumns,
-		"instansis":      instansis,
-		"divisis":        divisis,
-		"entityTypes":    entityTypes,
+		"template":             tpl,
+		"otherVersions":        otherVersions,
+		"catalogColumns":       catalogColumns,
+		"instansis":            instansis,
+		"divisis":              divisis,
+		"entityTypes":          entityTypes,
+		"relationFieldOptions": actions.LoadReferenceTableColumns(r),
 	})
 }
 
@@ -457,21 +459,13 @@ func StoreColumn(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	colCount, err := model.Query[models.DataDictionaryColumn]().WhereEq("template_id", tpl.ID).Count(r)
-	if err != nil {
-		return web.Fail(err)
-	}
-	if colCount == 0 {
-		return web.Invalid("template", "Templat belum memiliki kolom. Tambahkan minimal satu kolom sebelum mengaktifkan templat.")
-	}
-
 	form, err := r.Validate[ColumnForm]()
 	if err != nil {
 		return web.Fail(err)
 	}
 
 	columnKey := normalizeKey(form.ColumnKey)
-	if resp := validateColumnExtras(r, tpl.ID, 0, columnKey, form.RelationTarget); resp != nil {
+	if resp := validateColumnExtras(r, tpl.ID, 0, columnKey, form.RelationTarget, form.ValidationRules); resp != nil {
 		return resp
 	}
 
@@ -511,7 +505,7 @@ func UpdateColumn(r *web.Request) *web.Response {
 	}
 
 	columnKey := normalizeKey(form.ColumnKey)
-	if resp := validateColumnExtras(r, col.TemplateID, col.ID, columnKey, form.RelationTarget); resp != nil {
+	if resp := validateColumnExtras(r, col.TemplateID, col.ID, columnKey, form.RelationTarget, form.ValidationRules); resp != nil {
 		return resp
 	}
 
@@ -560,8 +554,9 @@ func DestroyColumn(r *web.Request) *web.Response {
 	return web.Back()
 }
 
-func validateColumnExtras(r *web.Request, templateID, ignoreID int64, columnKey string, relationTarget *string) *web.Response {
-	if rel := normalizeRelationTarget(relationTarget); rel != nil {
+func validateColumnExtras(r *web.Request, templateID, ignoreID int64, columnKey string, relationTarget *string, validationRules map[string]any) *web.Response {
+	rel := normalizeRelationTarget(relationTarget)
+	if rel != nil {
 		entityTypes, err := actions.LoadEntityTypes(r)
 		if err != nil {
 			return web.Fail(err)
@@ -570,6 +565,29 @@ func validateColumnExtras(r *web.Request, templateID, ignoreID int64, columnKey 
 		if !slices.Contains(refTargets, *rel) && !slices.Contains(entityTypes, *rel) {
 			return web.Invalid("relation_target", "Referensi data master tidak valid.")
 		}
+		if validationRules != nil {
+			if rawField, ok := validationRules["relation_field"]; ok && rawField != nil {
+				relField := strings.TrimSpace(fmt.Sprint(rawField))
+				if relField == "" {
+					delete(validationRules, "relation_field")
+				} else {
+					opts := actions.LoadReferenceTableColumns(r)[strings.ToLower(*rel)]
+					valid := false
+					for _, opt := range opts {
+						if opt.Value == relField {
+							valid = true
+							break
+						}
+					}
+					if !valid {
+						return web.Invalid("relation_field", "Kolom acuan referensi tidak valid.")
+					}
+					validationRules["relation_field"] = relField
+				}
+			}
+		}
+	} else if validationRules != nil {
+		delete(validationRules, "relation_field")
 	}
 
 	dupQuery := model.Query[models.DataDictionaryColumn]().

@@ -35,6 +35,11 @@ func ValidateBatchRows(ctx context.Context, batch *models.ImportBatch, cols []mo
 			}
 		}
 
+		refs, err := loadBatchReferenceTables(ctx, cols)
+		if err != nil {
+			return err
+		}
+
 		seenUniqueKeys := make(map[string]int, len(rows))
 		validCount := 0
 		flaggedCount := 0
@@ -57,6 +62,11 @@ func ValidateBatchRows(ctx context.Context, batch *models.ImportBatch, cols []mo
 				parsed, valErr := validateColumnValue(col, rawVal)
 				if valErr != "" {
 					errs = append(errs, valErr)
+					continue
+				}
+
+				if refErr := validateReferenceValue(ctx, refs, batch.InstansiID, col, rawVal); refErr != "" {
+					errs = append(errs, refErr)
 					continue
 				}
 
@@ -227,4 +237,342 @@ func lookupRowValue(normData, sensData map[string]any, key string) string {
 		return strings.TrimSpace(fmt.Sprint(v))
 	}
 	return ""
+}
+
+// RelationFieldOption describes a selectable reference column for template configuration.
+type RelationFieldOption struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
+type referenceTargetMeta struct {
+	table string
+	label string
+}
+
+var referenceTargets = map[string]referenceTargetMeta{
+	"divisi":  {table: "divisis", label: "Divisi"},
+	"tenant":  {table: "tenants", label: "Tenant"},
+	"kavling": {table: "kavlings", label: "Kavling"},
+}
+
+// ReferenceTableName returns the database table name for a known relation target.
+func ReferenceTableName(target string) (string, bool) {
+	meta, ok := referenceTargets[strings.ToLower(strings.TrimSpace(target))]
+	if !ok {
+		return "", false
+	}
+	return meta.table, true
+}
+
+// LoadReferenceTableColumns introspects all columns of the reference master tables
+// (divisis, tenants, kavlings) and returns them ordered with code/name/id first.
+func LoadReferenceTableColumns(ctx context.Context) map[string][]RelationFieldOption {
+	out := make(map[string][]RelationFieldOption, len(referenceTargets))
+	for target, meta := range referenceTargets {
+		cols := introspectTableColumns(ctx, meta.table)
+		if len(cols) == 0 {
+			cols = []string{"code", "name", "id"}
+		}
+		out[target] = buildOrderedFieldOptions(meta.label, cols)
+	}
+	return out
+}
+
+func introspectTableColumns(ctx context.Context, table string) []string {
+	cols, err := db.Select[string](
+		ctx,
+		"SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? ORDER BY ordinal_position",
+		table,
+	)
+	if err == nil && len(cols) > 0 {
+		return dedupeNonEmptyStrings(cols)
+	}
+
+	type sqliteTableInfo struct {
+		Name string `db:"name"`
+	}
+	rows, pragmaErr := db.Select[sqliteTableInfo](ctx, "PRAGMA table_info("+table+")")
+	if pragmaErr != nil || len(rows) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(rows))
+	for _, r := range rows {
+		names = append(names, r.Name)
+	}
+	return dedupeNonEmptyStrings(names)
+}
+
+func dedupeNonEmptyStrings(in []string) []string {
+	seen := make(map[string]struct{}, len(in))
+	out := make([]string, 0, len(in))
+	for _, item := range in {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; ok {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	return out
+}
+
+func buildOrderedFieldOptions(entityLabel string, cols []string) []RelationFieldOption {
+	present := make(map[string]bool, len(cols))
+	for _, c := range cols {
+		present[c] = true
+	}
+
+	priority := []string{"code", "name", "id"}
+	opts := make([]RelationFieldOption, 0, len(cols))
+	added := make(map[string]bool, len(cols))
+
+	for _, key := range priority {
+		if present[key] {
+			opts = append(opts, RelationFieldOption{
+				Value: key,
+				Label: formatColumnLabel(entityLabel, key),
+			})
+			added[key] = true
+		}
+	}
+	for _, col := range cols {
+		if added[col] {
+			continue
+		}
+		opts = append(opts, RelationFieldOption{
+			Value: col,
+			Label: formatColumnLabel(entityLabel, col),
+		})
+	}
+	return opts
+}
+
+func formatColumnLabel(entityLabel, colName string) string {
+	switch colName {
+	case "code":
+		return fmt.Sprintf("Kode %s (code)", entityLabel)
+	case "name":
+		return fmt.Sprintf("Nama %s (name)", entityLabel)
+	case "id":
+		return fmt.Sprintf("ID %s (id)", entityLabel)
+	}
+	parts := strings.Split(colName, "_")
+	for i, p := range parts {
+		if p == "" {
+			continue
+		}
+		if strings.EqualFold(p, "id") {
+			parts[i] = "ID"
+			continue
+		}
+		parts[i] = strings.ToUpper(p[:1]) + strings.ToLower(p[1:])
+	}
+	return fmt.Sprintf("%s (%s)", strings.Join(parts, " "), colName)
+}
+
+// RelationField returns the configured reference field or "" if unset.
+func RelationField(col models.DataDictionaryColumn) string {
+	if col.ValidationRules == nil {
+		return ""
+	}
+	raw, ok := col.ValidationRules.V["relation_field"]
+	if !ok || raw == nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(fmt.Sprint(raw)))
+}
+
+type batchReferenceTables struct {
+	divisis        []models.Divisi
+	tenants        []models.Tenant
+	kavlings       []models.Kavling
+	allowedColumns map[string]map[string]bool
+}
+
+func loadBatchReferenceTables(ctx context.Context, cols []models.DataDictionaryColumn) (batchReferenceTables, error) {
+	var refs batchReferenceTables
+	needed := make(map[string]bool)
+	needDynamicCols := false
+	for _, col := range cols {
+		if col.RelationTarget == nil {
+			continue
+		}
+		if rel := strings.ToLower(strings.TrimSpace(*col.RelationTarget)); rel != "" {
+			needed[rel] = true
+			relField := RelationField(col)
+			if relField != "" && relField != "id" && relField != "code" && relField != "name" {
+				needDynamicCols = true
+			}
+		}
+	}
+	if needDynamicCols {
+		refOpts := LoadReferenceTableColumns(ctx)
+		refs.allowedColumns = make(map[string]map[string]bool, len(refOpts))
+		for target, opts := range refOpts {
+			colSet := make(map[string]bool, len(opts))
+			for _, opt := range opts {
+				colSet[opt.Value] = true
+			}
+			refs.allowedColumns[target] = colSet
+		}
+	}
+	if needed["divisi"] {
+		rows, err := model.Query[models.Divisi]().WhereEq("is_active", true).Get(ctx)
+		if err != nil {
+			return refs, err
+		}
+		refs.divisis = rows
+	}
+	if needed["tenant"] {
+		rows, err := model.Query[models.Tenant]().WhereEq("is_active", true).Get(ctx)
+		if err != nil {
+			return refs, err
+		}
+		refs.tenants = rows
+	}
+	if needed["kavling"] {
+		rows, err := model.Query[models.Kavling]().WhereEq("is_active", true).Get(ctx)
+		if err != nil {
+			return refs, err
+		}
+		refs.kavlings = rows
+	}
+	return refs, nil
+}
+
+func validateReferenceValue(ctx context.Context, refs batchReferenceTables, instansiID int64, col models.DataDictionaryColumn, val string) string {
+	if col.RelationTarget == nil {
+		return ""
+	}
+	relTarget := strings.ToLower(strings.TrimSpace(*col.RelationTarget))
+	if relTarget == "" {
+		return ""
+	}
+	relField := RelationField(col)
+	fieldLabel := relField
+	if fieldLabel == "" {
+		fieldLabel = "code/name"
+	}
+
+	refErrMsg := func(targetLabel string) string {
+		return fmt.Sprintf("Kolom %s: Nilai %q tidak ditemukan di referensi %s (%s).", col.DisplayLabel, val, targetLabel, fieldLabel)
+	}
+
+	if relField == "" || relField == "id" || relField == "code" || relField == "name" {
+		switch relTarget {
+		case "divisi":
+			if _, ok := MatchDivisi(refs.divisis, instansiID, relField, val); !ok {
+				return refErrMsg("Divisi")
+			}
+		case "tenant":
+			if _, ok := MatchTenant(refs.tenants, instansiID, relField, val); !ok {
+				return refErrMsg("Tenant")
+			}
+		case "kavling":
+			if _, ok := MatchKavling(refs.kavlings, instansiID, relField, val); !ok {
+				return refErrMsg("Kavling")
+			}
+		}
+		return ""
+	}
+
+	meta, ok := referenceTargets[relTarget]
+	if !ok {
+		return ""
+	}
+	if !refs.allowedColumns[relTarget][relField] {
+		return refErrMsg(meta.label)
+	}
+	matched, err := matchDynamicReferenceColumn(ctx, relTarget, meta.table, relField, instansiID, val)
+	if err != nil || !matched {
+		return refErrMsg(meta.label)
+	}
+	return ""
+}
+
+func matchDynamicReferenceColumn(ctx context.Context, relTarget, table, colName string, instansiID int64, val string) (bool, error) {
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" {
+		return false, nil
+	}
+	scopeClause := "AND (instansi_id IS NULL OR instansi_id = ?)"
+	if relTarget == "divisi" {
+		scopeClause = "AND instansi_id = ?"
+	}
+	query := fmt.Sprintf(
+		"SELECT 1 FROM %s WHERE is_active = ? AND LOWER(CAST(%s AS TEXT)) = LOWER(?) %s LIMIT 1",
+		table, colName, scopeClause,
+	)
+	rows, err := db.Select[int](ctx, query, true, trimmed, instansiID)
+	if err != nil {
+		return false, err
+	}
+	return len(rows) > 0, nil
+}
+
+// MatchDivisi finds an active Divisi matching val against relField ("id", "code", "name", or code/name if unset).
+func MatchDivisi(divisis []models.Divisi, instansiID int64, relField, val string) (int64, bool) {
+	lVal := strings.ToLower(strings.TrimSpace(val))
+	for _, d := range divisis {
+		if d.InstansiID != instansiID {
+			continue
+		}
+		if matchFieldValue(relField, strconv.FormatInt(d.ID, 10), d.Code, d.Name, lVal) {
+			return d.ID, true
+		}
+	}
+	return 0, false
+}
+
+// MatchKavling finds an active Kavling matching val against relField ("id", "code", "name", or code/name if unset).
+func MatchKavling(kavlings []models.Kavling, instansiID int64, relField, val string) (int64, bool) {
+	lVal := strings.ToLower(strings.TrimSpace(val))
+	for _, k := range kavlings {
+		if k.InstansiID != nil && *k.InstansiID != instansiID {
+			continue
+		}
+		name := ""
+		if k.Name != nil {
+			name = *k.Name
+		}
+		if matchFieldValue(relField, strconv.FormatInt(k.ID, 10), k.Code, name, lVal) {
+			return k.ID, true
+		}
+	}
+	return 0, false
+}
+
+// MatchTenant finds an active Tenant matching val against relField ("id", "code", "name", or code/name if unset).
+func MatchTenant(tenants []models.Tenant, instansiID int64, relField, val string) (int64, bool) {
+	lVal := strings.ToLower(strings.TrimSpace(val))
+	for _, t := range tenants {
+		if t.InstansiID != nil && *t.InstansiID != instansiID {
+			continue
+		}
+		code := ""
+		if t.Code != nil {
+			code = *t.Code
+		}
+		if matchFieldValue(relField, strconv.FormatInt(t.ID, 10), code, t.Name, lVal) {
+			return t.ID, true
+		}
+	}
+	return 0, false
+}
+
+func matchFieldValue(relField, idStr, code, name, lowerVal string) bool {
+	switch relField {
+	case "id":
+		return idStr == lowerVal
+	case "code":
+		return code != "" && strings.ToLower(code) == lowerVal
+	case "name":
+		return name != "" && strings.ToLower(name) == lowerVal
+	default:
+		return (code != "" && strings.ToLower(code) == lowerVal) || (name != "" && strings.ToLower(name) == lowerVal)
+	}
 }

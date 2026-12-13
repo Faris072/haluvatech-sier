@@ -42,6 +42,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import AppLayout from '@/layouts/AppLayout';
 import { formatDateTime, formatNumber } from '@/lib/format';
 import {
@@ -59,6 +60,7 @@ interface TemplatesShowProps {
     instansis: Instansi[];
     divisis: Divisi[];
     entityTypes?: string[];
+    relationFieldOptions?: Record<string, { value: string; label: string }[]>;
 }
 
 const DATA_TYPE_OPTIONS: SearchableSelectOption[] = [
@@ -111,6 +113,7 @@ export default function Show({
     instansis: _instansis,
     divisis: _divisis,
     entityTypes: _entityTypes,
+    relationFieldOptions = {},
 }: TemplatesShowProps) {
     const columns = useMemo(
         () =>
@@ -249,6 +252,7 @@ export default function Show({
         example: '',
         owner_divisi_id: 'none',
         relation_target: 'none',
+        relation_field: 'code',
         sort_order: '1',
     });
 
@@ -355,6 +359,7 @@ export default function Show({
             example: '',
             owner_divisi_id: 'none',
             relation_target: 'none',
+            relation_field: 'code',
             sort_order: String(nextOrder),
         });
         columnForm.clearErrors();
@@ -385,6 +390,7 @@ export default function Show({
             example: col.validation_rules?.example ?? '',
             owner_divisi_id: col.owner_divisi_id ? String(col.owner_divisi_id) : 'none',
             relation_target: col.relation_target ?? 'none',
+            relation_field: col.validation_rules?.relation_field ?? 'code',
             sort_order: String(nextOrder),
         });
         columnForm.clearErrors();
@@ -415,6 +421,7 @@ export default function Show({
             example: col.validation_rules?.example ?? '',
             owner_divisi_id: col.owner_divisi_id ? String(col.owner_divisi_id) : 'none',
             relation_target: col.relation_target ?? 'none',
+            relation_field: col.validation_rules?.relation_field ?? 'code',
             sort_order: String(col.sort_order),
         });
         columnForm.clearErrors();
@@ -431,6 +438,7 @@ export default function Show({
             description?: string;
             unit?: string;
             example?: string;
+            relation_field?: string;
         } = {};
         if (columnForm.data.data_type === 'enum' && columnForm.data.enum_values.trim()) {
             const values = columnForm.data.enum_values
@@ -459,6 +467,9 @@ export default function Show({
         }
         if (columnForm.data.example.trim()) {
             validationRules.example = columnForm.data.example.trim();
+        }
+        if (columnForm.data.relation_target !== 'none' && columnForm.data.relation_field) {
+            validationRules.relation_field = columnForm.data.relation_field;
         }
 
         const generatedKey = editingColumn
@@ -833,6 +844,9 @@ export default function Show({
                                                 {col.relation_target && MASTER_REFERENCE_LABELS[col.relation_target] ? (
                                                     <HaluvaBadge variant="info" className="text-[10px]">
                                                         Referensi: {MASTER_REFERENCE_LABELS[col.relation_target]}
+                                                        {col.validation_rules?.relation_field
+                                                            ? ` (${col.validation_rules.relation_field})`
+                                                            : ''}
                                                     </HaluvaBadge>
                                                 ) : (
                                                     (col.is_system_default ||
@@ -1112,7 +1126,16 @@ export default function Show({
                             <Label>Referensi Data Master (Opsional)</Label>
                             <SearchableSelect
                                 value={columnForm.data.relation_target}
-                                onValueChange={(v) => columnForm.setData('relation_target', v)}
+                                onValueChange={(v) => {
+                                    columnForm.setData('relation_target', v);
+                                    const opts = relationFieldOptions[v] ?? [];
+                                    if (
+                                        opts.length > 0 &&
+                                        !opts.some((o) => o.value === columnForm.data.relation_field)
+                                    ) {
+                                        columnForm.setData('relation_field', opts[0].value);
+                                    }
+                                }}
                                 pinnedOptions={[{ value: 'none', label: 'Tidak ada referensi' }]}
                                 options={MASTER_REFERENCE_OPTIONS}
                                 placeholder="Pilih data master referensi..."
@@ -1124,6 +1147,30 @@ export default function Show({
                                 dikonfirmasi ke divisi terkait.
                             </p>
                         </div>
+
+                        {columnForm.data.relation_target !== 'none' && (
+                            <div className="space-y-1.5">
+                                <Label>Kolom Acuan Referensi</Label>
+                                <Select
+                                    value={columnForm.data.relation_field}
+                                    onValueChange={(v) => columnForm.setData('relation_field', v)}
+                                >
+                                    <SelectTrigger>
+                                        <SelectValue placeholder="Pilih kolom acuan referensi..." />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {(relationFieldOptions[columnForm.data.relation_target] ?? []).map((opt) => (
+                                            <SelectItem key={opt.value} value={opt.value}>
+                                                {opt.label}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                                {columnForm.errors.relation_field && (
+                                    <p className="text-xs text-destructive">{columnForm.errors.relation_field}</p>
+                                )}
+                            </div>
+                        )}
 
                         <div className="space-y-2.5 rounded-lg border border-[var(--haluva-border)] bg-[var(--haluva-shell-surface)] p-3">
                             <div className="flex items-start gap-2.5">

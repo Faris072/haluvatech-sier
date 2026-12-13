@@ -110,6 +110,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/submissions/hardfile", submissions.StoreHardfileOCR)
 		route.Post("/submissions/integrate", submissions.StoreIntegration)
 		route.Get("/submissions/{batch}", submissions.Show).Name("submissions.show")
+		route.Delete("/submissions/{batch}", submissions.Destroy)
+		route.Post("/submissions/{batch}/reupload", submissions.Reupload)
 		route.Put("/submissions/{batch}/mapping", submissions.UpdateMapping)
 		route.Post("/submissions/{batch}/confirm-values", submissions.ConfirmValues)
 		route.Put("/submissions/{batch}/rows/{row}", submissions.UpdateRow)

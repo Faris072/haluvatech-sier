@@ -213,6 +213,7 @@ export interface ValidationRules {
     unit?: string | null;
     example?: string | null;
     format?: string | null;
+    relation_field?: string | null;
 }
 
 export interface DictionaryCategory {

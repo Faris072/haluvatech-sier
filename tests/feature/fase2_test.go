@@ -570,6 +570,15 @@ func TestDependencySafePartialPublish(t *testing.T) {
 	seedTenantTemplate(t, client, &instansi.ID)
 	seedAsetTemplate(t, client, &instansi.ID)
 
+	if err := model.Create(client.Context(), &models.Tenant{
+		InstansiID: &instansi.ID,
+		Code:       new("TNT-UNPUB"),
+		Name:       "Tenant Unpub",
+		IsActive:   true,
+	}); err != nil {
+		t.Fatalf("create tenant ref: %v", err)
+	}
+
 	csvContent := "kode_aset,nama_aset,kode_tenant\n" +
 		"AST-001,Gedung Utama,TNT-UNPUB\n" +
 		"AST-002,Lapangan Parkir,\n"

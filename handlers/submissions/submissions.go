@@ -2,6 +2,7 @@ package submissions
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/csv"
 	"errors"
@@ -11,6 +12,8 @@ import (
 	"math"
 	"net/http"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -49,6 +52,25 @@ func (f *ImportCSVForm) Rules() validation.Rules {
 		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
 		rule.Field(&f.DivisiID, model.Exists[models.Divisi]()),
 		rule.Field(&f.File, rule.Required),
+	)
+}
+
+type ReuploadForm struct {
+	File *web.Upload `json:"file"`
+
+	batch models.ImportBatch
+}
+
+func (f *ReuploadForm) Authorize(r *web.Request) error {
+	if err := auth.Authorize(r, policies.AccessBatch(f.batch)); err != nil {
+		return err
+	}
+	return auth.Authorize(r, policies.SubmitData())
+}
+
+func (f *ReuploadForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.File, rule.Required, rule.File, rule.Extensions("xlsx", "csv"), rule.Max(10240)),
 	)
 }
 
@@ -213,11 +235,15 @@ func renderIndex(r *web.Request, view string) *web.Response {
 	templates, err := model.Query[models.DataDictionaryTemplate]().
 		With("columns").
 		WhereEq("is_active", true).
-		OrderBy("entity_type").
-		OrderBy("id").
+		OrderByDesc("is_active").
+		OrderByDesc("version").
+		OrderByDesc("id").
 		Get(r)
 	if err != nil {
 		return web.Fail(err)
+	}
+	for i := range templates {
+		sortColumns(templates[i].Columns)
 	}
 
 	return inertia.Render("Submissions/Index", inertia.Props{
@@ -266,7 +292,12 @@ func DownloadTemplate(r *web.Request) *web.Response {
 		})
 	}
 
-	payload, err := actions.WriteTemplateXLSX(tpl.EntityType, headers)
+	refOptions, err := loadTemplateRefOptions(r, models.CurrentUser(r), cols)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	payload, err := actions.WriteTemplateWithRulesXLSX(tpl.EntityType, cols, refOptions)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -274,6 +305,173 @@ func DownloadTemplate(r *web.Request) *web.Response {
 		_, err := out.Write(payload)
 		return err
 	})
+}
+
+func loadTemplateRefOptions(ctx context.Context, user *models.User, cols []models.DataDictionaryColumn) (map[string][]string, error) {
+	needed := make(map[string]bool)
+	relFieldByTarget := make(map[string]string)
+	for _, col := range cols {
+		if col.RelationTarget == nil {
+			continue
+		}
+		if rel := strings.ToLower(strings.TrimSpace(*col.RelationTarget)); rel != "" {
+			needed[rel] = true
+			if _, exists := relFieldByTarget[rel]; !exists {
+				relFieldByTarget[rel] = actions.RelationField(col)
+			}
+		}
+	}
+	if len(needed) == 0 {
+		return nil, nil
+	}
+
+	var instansiID *int64
+	if user != nil && user.InstansiID != nil {
+		instansiID = user.InstansiID
+	}
+
+	out := make(map[string][]string, len(needed))
+	appendUnique := func(rel, val string) {
+		val = strings.TrimSpace(val)
+		if val == "" || slices.Contains(out[rel], val) {
+			return
+		}
+		out[rel] = append(out[rel], val)
+	}
+
+	pickField := func(relField string, id int64, code, name string) string {
+		switch relField {
+		case "id":
+			return strconv.FormatInt(id, 10)
+		case "code":
+			return code
+		case "name":
+			return name
+		default:
+			if strings.TrimSpace(code) != "" {
+				return code
+			}
+			return name
+		}
+	}
+
+	var allowedByTarget map[string][]actions.RelationFieldOption
+	loadDynamic := func(relTarget, relField string) (bool, error) {
+		if relField == "" || relField == "id" || relField == "code" || relField == "name" {
+			return false, nil
+		}
+		if allowedByTarget == nil {
+			allowedByTarget = actions.LoadReferenceTableColumns(ctx)
+		}
+		allowed := false
+		for _, opt := range allowedByTarget[relTarget] {
+			if opt.Value == relField {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return true, nil
+		}
+		vals, err := loadDynamicRefColumnOptions(ctx, relTarget, relField, instansiID)
+		if err != nil {
+			return true, err
+		}
+		for _, v := range vals {
+			appendUnique(relTarget, v)
+		}
+		return true, nil
+	}
+
+	if needed["divisi"] {
+		relField := relFieldByTarget["divisi"]
+		handled, err := loadDynamic("divisi", relField)
+		if err != nil {
+			return nil, err
+		}
+		if !handled {
+			q := model.Query[models.Divisi]().WhereEq("is_active", true).OrderBy("code")
+			if instansiID != nil {
+				q = q.WhereEq("instansi_id", *instansiID)
+			}
+			rows, err := q.Get(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for _, d := range rows {
+				appendUnique("divisi", pickField(relField, d.ID, d.Code, d.Name))
+			}
+		}
+	}
+
+	if needed["tenant"] {
+		relField := relFieldByTarget["tenant"]
+		handled, err := loadDynamic("tenant", relField)
+		if err != nil {
+			return nil, err
+		}
+		if !handled {
+			rows, err := model.Query[models.Tenant]().WhereEq("is_active", true).OrderBy("name").Get(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for _, t := range rows {
+				if instansiID != nil && t.InstansiID != nil && *t.InstansiID != *instansiID {
+					continue
+				}
+				code := ""
+				if t.Code != nil {
+					code = *t.Code
+				}
+				appendUnique("tenant", pickField(relField, t.ID, code, t.Name))
+			}
+		}
+	}
+
+	if needed["kavling"] {
+		relField := relFieldByTarget["kavling"]
+		handled, err := loadDynamic("kavling", relField)
+		if err != nil {
+			return nil, err
+		}
+		if !handled {
+			rows, err := model.Query[models.Kavling]().WhereEq("is_active", true).OrderBy("code").Get(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for _, k := range rows {
+				if instansiID != nil && k.InstansiID != nil && *k.InstansiID != *instansiID {
+					continue
+				}
+				name := ""
+				if k.Name != nil {
+					name = *k.Name
+				}
+				appendUnique("kavling", pickField(relField, k.ID, k.Code, name))
+			}
+		}
+	}
+
+	return out, nil
+}
+
+func loadDynamicRefColumnOptions(ctx context.Context, relTarget, colName string, instansiID *int64) ([]string, error) {
+	table, ok := actions.ReferenceTableName(relTarget)
+	if !ok {
+		return nil, nil
+	}
+	query := fmt.Sprintf("SELECT DISTINCT COALESCE(CAST(%s AS TEXT), '') FROM %s WHERE is_active = ?", colName, table)
+	args := []any{true}
+	if instansiID != nil {
+		if relTarget == "divisi" {
+			query += " AND instansi_id = ?"
+		} else {
+			query += " AND (instansi_id IS NULL OR instansi_id = ?)"
+		}
+		args = append(args, *instansiID)
+	}
+	query += fmt.Sprintf(" ORDER BY COALESCE(CAST(%s AS TEXT), '')", colName)
+	return db.Select[string](ctx, query, args...)
 }
 
 func ImportCSV(r *web.Request) *web.Response {
@@ -338,6 +536,100 @@ func ImportCSV(r *web.Request) *web.Response {
 	}
 
 	inertia.Flash(r, "toast", fmt.Sprintf("File %s berhasil diunggah dan divalidasi.", strings.ToUpper(sourceType)))
+
+	return web.Redirect(fmt.Sprintf("/submissions/%d", batch.ID))
+}
+
+func createBatchSubmissionRows(ctx context.Context, batchID int64, parsedRows []map[string]string) error {
+	for i, rowMap := range parsedRows {
+		rawMap := make(map[string]any, len(rowMap))
+		for k, v := range rowMap {
+			rawMap[k] = v
+		}
+		row := models.SubmissionRow{
+			BatchID:              batchID,
+			RowNumber:            i + 1,
+			RawData:              db.NewJSON(rawMap),
+			OperationType:        "new",
+			ValidationStatus:     models.RowValid,
+			ReconciliationStatus: models.ReconcilePending,
+		}
+		if err := model.Create(ctx, &row); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func Reupload(r *web.Request) *web.Response {
+	batch, err := model.FromRoute[models.ImportBatch](r, "batch")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form := ReuploadForm{batch: batch}
+	if err := r.ValidateInto(&form); err != nil {
+		return web.Fail(err)
+	}
+
+	if batch.Status != models.BatchDraft && batch.Status != models.BatchRejected {
+		return web.Invalid("file", "Hanya pengajuan berstatus draf atau ditolak yang dapat diunggah ulang.")
+	}
+
+	file, err := form.File.Open()
+	if err != nil {
+		return web.Invalid("file", "Gagal membaca berkas yang diunggah.")
+	}
+	defer file.Close()
+
+	headers, parsedRows, sourceType, err := actions.ParseTabularFile(form.File.Name, file)
+	if err != nil {
+		return web.Invalid("file", err.Error())
+	}
+	if len(parsedRows) == 0 {
+		return web.Invalid("file", "Berkas tidak memiliki baris data.")
+	}
+
+	tmpl, cols, err := resolveActiveTemplateForSubmission(r, batch.InstansiID, headers)
+	if err != nil {
+		return web.Invalid("file", "Templat format aktif belum tersedia. Hubungi admin untuk mengaktifkan templat.")
+	}
+
+	suggestedMapping := actions.SuggestColumnMappingUnique(r, tmpl.EntityType, &batch.InstansiID, headers, cols)
+	headersJSON := db.NewJSON(headers)
+	mappingJSON := db.NewJSON(suggestedMapping)
+	fileName := form.File.Name
+
+	err = db.Transaction(r, func(ctx context.Context) error {
+		if _, err := model.Query[models.SubmissionRow]().WhereEq("batch_id", batch.ID).Delete(ctx); err != nil {
+			return err
+		}
+
+		if err := model.Update(ctx, &batch, db.Values{
+			"entity_type":    tmpl.EntityType,
+			"template_id":    tmpl.ID,
+			"file_name":      &fileName,
+			"source_type":    sourceType,
+			"source_headers": &headersJSON,
+			"column_mapping": &mappingJSON,
+			"status":         models.BatchDraft,
+			"wizard_step":    2,
+			"submitted_at":   nil,
+		}); err != nil {
+			return err
+		}
+
+		if err := createBatchSubmissionRows(ctx, batch.ID, parsedRows); err != nil {
+			return err
+		}
+
+		return actions.ValidateBatchRows(ctx, &batch, cols)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Berkas berhasil diunggah ulang.")
 
 	return web.Redirect(fmt.Sprintf("/submissions/%d", batch.ID))
 }
@@ -1045,6 +1337,43 @@ func Submit(r *web.Request) *web.Response {
 	return web.Back()
 }
 
+func Destroy(r *web.Request) *web.Response {
+	batch, err := model.FromRoute[models.ImportBatch](r, "batch")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.Authorize(r, policies.SubmitData()); err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.Authorize(r, policies.AccessBatch(batch)); err != nil {
+		return web.Fail(err)
+	}
+
+	if batch.Status != models.BatchDraft && batch.Status != models.BatchRejected {
+		return web.Invalid("batch", "Hanya pengajuan berstatus draf atau ditolak yang dapat dihapus.")
+	}
+
+	err = db.Transaction(r, func(ctx context.Context) error {
+		if _, err := model.Query[models.SubmissionRow]().WhereEq("batch_id", batch.ID).Delete(ctx); err != nil {
+			return err
+		}
+		return model.Delete(ctx, &batch)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	_ = actions.RecordAudit(r, models.CurrentUser(r), "import_batch.deleted", "import_batch", &batch.ID, nil, map[string]any{
+		"entity_type":  batch.EntityType,
+		"period_month": batch.PeriodMonth,
+		"status":       batch.Status,
+	}, nil)
+
+	inertia.Flash(r, "toast", "Draf pengajuan berhasil dihapus.")
+
+	return web.Redirect("/submissions/status")
+}
+
 func resolveActorScope(ctx context.Context, user *models.User, reqInstansiID, reqDivisiID *int64) (int64, int64, error) {
 	if user != nil && !user.IsAdminOrTI() {
 		if user.InstansiID == nil || user.DivisiID == nil {
@@ -1079,6 +1408,7 @@ func resolveActorScope(ctx context.Context, user *models.User, reqInstansiID, re
 func resolveActiveTemplateForSubmission(ctx context.Context, instansiID int64, headers []string) (models.DataDictionaryTemplate, []models.DataDictionaryColumn, error) {
 	templates, err := model.Query[models.DataDictionaryTemplate]().
 		WhereEq("is_active", true).
+		OrderByDesc("version").
 		OrderByDesc("id").
 		Get(ctx)
 	if err != nil || len(templates) == 0 {
@@ -1180,6 +1510,15 @@ func loadTemplateColumns(ctx context.Context, templateID int64) ([]models.DataDi
 		OrderBy("sort_order").
 		OrderBy("id").
 		Get(ctx)
+}
+
+func sortColumns(cols []models.DataDictionaryColumn) {
+	slices.SortFunc(cols, func(a, b models.DataDictionaryColumn) int {
+		if c := cmp.Compare(a.SortOrder, b.SortOrder); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
 }
 
 // proposeKamusEntries records each header the user confirmed under a
