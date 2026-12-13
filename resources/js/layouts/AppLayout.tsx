@@ -16,7 +16,6 @@ import {
     LogOut,
     MapPin,
     Menu,
-    ShieldCheck,
     TableProperties,
     Upload,
     User as UserIcon,
@@ -25,6 +24,7 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 
+import { BrandMark } from '@/components/BrandMark';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
@@ -79,7 +79,7 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
 
     const user = props.auth?.user;
     const can = props.auth?.can;
-    const appName = props.name || 'Platform Data Bersama SIER';
+    const appName = props.name || 'Sertemu by Haluvatech';
     const toastMessage = typeof flash?.toast === 'string' ? flash.toast : null;
     const statusMessage = typeof props.status === 'string' ? props.status : null;
     const firstErrorMessage = useMemoError(props.errors);
@@ -278,12 +278,10 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
     const sidebarContent = (
         <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
             <div className="flex h-16 items-center gap-3 px-5">
-                <div className="flex size-9 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
-                    <ShieldCheck className="size-5" />
-                </div>
+                <BrandMark size="md" onDark />
                 <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold tracking-tight">SIER Data Hub</p>
-                    <p className="truncate text-xs text-sidebar-foreground/65">Platform Data Bersama</p>
+                    <p className="truncate text-sm font-semibold tracking-tight">Sertemu</p>
+                    <p className="truncate text-xs text-sidebar-foreground/65">by Haluvatech</p>
                 </div>
             </div>
             <Separator className="bg-sidebar-border" />
@@ -381,14 +379,14 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
                             {useTopbarOnly && (
                                 <Link
                                     href={isPicDivisi ? '/submissions' : '/reconciliation'}
-                                    className="flex items-center gap-2.5"
+                                    aria-label="Sertemu by Haluvatech"
+                                    className="flex items-center gap-2"
                                 >
-                                    <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                                        <ShieldCheck className="size-4" />
+                                    <BrandMark size="md" />
+                                    <div className="hidden leading-tight sm:block">
+                                        <span className="block text-sm font-semibold tracking-tight">Sertemu</span>
+                                        <span className="block text-[11px] text-muted-foreground">by Haluvatech</span>
                                     </div>
-                                    <span className="hidden text-sm font-semibold tracking-tight sm:inline">
-                                        SIER Data Hub
-                                    </span>
                                 </Link>
                             )}
 

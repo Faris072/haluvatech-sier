@@ -1,7 +1,7 @@
 import { Head, useForm } from '@inertiajs/react';
-import { ShieldCheck } from 'lucide-react';
 import { type FormEvent } from 'react';
 
+import { BrandMark } from '@/components/BrandMark';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -33,13 +33,9 @@ export default function Login({ status }: LoginProps) {
             <Head title="Masuk" />
             <div className="flex min-h-screen flex-col items-center justify-center bg-muted/40 px-4 py-12">
                 <div className="mb-6 flex items-center gap-3">
-                    <div className="flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
-                        <ShieldCheck className="size-6" />
-                    </div>
+                    <BrandMark size="lg" />
                     <div>
-                        <p className="text-base font-semibold tracking-tight text-foreground">
-                            Platform Data Bersama SIER
-                        </p>
+                        <p className="text-base font-semibold tracking-tight text-foreground">Sertemu by Haluvatech</p>
                         <p className="text-xs text-muted-foreground">PT Surabaya Industrial Estate Rungkut</p>
                     </div>
                 </div>
