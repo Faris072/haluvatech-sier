@@ -1,5 +1,6 @@
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import {
+    Camera,
     Copy,
     Download,
     Eye,
@@ -12,7 +13,7 @@ import {
     Trash2,
     Upload,
 } from 'lucide-react';
-import { type DragEvent, type FormEvent, useMemo, useRef, useState } from 'react';
+import { type DragEvent, type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Pagination } from '@/components/Pagination';
 import SubmissionFlowTabs from '@/components/SubmissionFlowTabs';
@@ -112,6 +113,7 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
 
     const fileInputRef = useRef<HTMLInputElement | null>(null);
     const hardfileInputRef = useRef<HTMLInputElement | null>(null);
+    const cameraInputRef = useRef<HTMLInputElement | null>(null);
     const [dragActive, setDragActive] = useState(false);
     const [formOpen, setFormOpen] = useState(false);
 
@@ -227,12 +229,22 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
             preserveScroll: true,
             onSuccess: () => {
                 hardfileForm.reset('file');
-                if (hardfileInputRef.current) {
-                    hardfileInputRef.current.value = '';
-                }
+                [hardfileInputRef, cameraInputRef].forEach((ref) => {
+                    if (ref.current) ref.current.value = '';
+                });
             },
         });
     };
+
+    const photoPreviewUrl = useMemo(
+        () => (hardfileForm.data.file ? URL.createObjectURL(hardfileForm.data.file) : null),
+        [hardfileForm.data.file],
+    );
+    useEffect(() => {
+        return () => {
+            if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+        };
+    }, [photoPreviewUrl]);
 
     const submitIntegration = (e: FormEvent) => {
         e.preventDefault();
@@ -345,7 +357,7 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
                                 <CardTitle>Sumber Data Laporan (Step 1)</CardTitle>
                                 <CardDescription>
                                     Pilih kanal sumber data divisi: Softfile Excel/CSV &amp; Form Standar, Hardfile
-                                    (Foto/PDF via OCR), atau Integrasi Aplikasi Divisi.
+                                    (foto dokumen kertas via OCR), atau Integrasi Aplikasi Divisi.
                                 </CardDescription>
                             </div>
                             <Button variant="outline" size="sm" onClick={openStandardForm} disabled={!defaultTemplate}>
@@ -371,7 +383,7 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
                                 onClick={() => setSourceTab('hardfile')}
                             >
                                 <ScanText className="size-4" />
-                                Hardfile (Kertas / Foto / PDF → OCR)
+                                Hardfile (Foto Dokumen Kertas → OCR)
                             </Button>
                             <Button
                                 type="button"
@@ -548,35 +560,62 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
                                 </div>
 
                                 <div className="space-y-1.5">
-                                    <Label htmlFor="hardfile-input">Berkas Scan / Foto / PDF Dokumen</Label>
+                                    <Label htmlFor="hardfile-input">Foto Dokumen Kertas</Label>
                                     <div className="flex flex-col gap-3 rounded-xl border border-dashed p-5 sm:flex-row sm:items-center sm:justify-between">
                                         <div className="flex items-center gap-3">
-                                            <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-                                                <ScanText className="size-5" />
-                                            </div>
+                                            {photoPreviewUrl ? (
+                                                <img
+                                                    src={photoPreviewUrl}
+                                                    alt="Pratinjau foto dokumen"
+                                                    className="size-16 shrink-0 rounded-md border object-cover"
+                                                />
+                                            ) : (
+                                                <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                                                    <ScanText className="size-5" />
+                                                </div>
+                                            )}
                                             <div>
                                                 <p className="text-sm font-medium">
                                                     {hardfileForm.data.file
                                                         ? hardfileForm.data.file.name
-                                                        : 'Pilih berkas hasil scan kertas, foto dokumen, atau PDF'}
+                                                        : 'Foto tabel di dokumen kertas, atau pilih hasil scan'}
                                                 </p>
                                                 <p className="text-xs text-muted-foreground">
-                                                    Format didukung: .jpg, .jpeg, .png, .pdf — diekstrak otomatis via
-                                                    OCR ke wizard review.
+                                                    Format JPG atau PNG, satu halaman per foto. Tabel dibaca otomatis
+                                                    lalu bisa diperiksa di wizard review.
                                                 </p>
                                             </div>
                                         </div>
-                                        <div>
+                                        <div className="flex gap-2">
                                             <Input
-                                                ref={hardfileInputRef}
-                                                id="hardfile-input"
+                                                ref={cameraInputRef}
                                                 type="file"
-                                                accept=".jpg,.jpeg,.png,.pdf"
+                                                accept="image/jpeg,image/png"
+                                                capture="environment"
                                                 className="hidden"
                                                 onChange={(e) =>
                                                     hardfileForm.setData('file', e.target.files?.[0] ?? null)
                                                 }
                                             />
+                                            <Input
+                                                ref={hardfileInputRef}
+                                                id="hardfile-input"
+                                                type="file"
+                                                accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+                                                className="hidden"
+                                                onChange={(e) =>
+                                                    hardfileForm.setData('file', e.target.files?.[0] ?? null)
+                                                }
+                                            />
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={() => cameraInputRef.current?.click()}
+                                            >
+                                                <Camera className="size-4" />
+                                                Ambil Foto
+                                            </Button>
                                             <Button
                                                 type="button"
                                                 variant="outline"
@@ -587,6 +626,11 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
                                             </Button>
                                         </div>
                                     </div>
+                                    <p className="text-xs text-muted-foreground">
+                                        Tips: letakkan kertas di permukaan datar, foto tegak lurus dari atas dengan
+                                        cahaya terang tanpa bayangan, dan pastikan seluruh tabel termasuk baris judul
+                                        kolomnya ikut terfoto.
+                                    </p>
                                     {hardfileForm.errors.file && (
                                         <p className="text-xs text-destructive">{hardfileForm.errors.file}</p>
                                     )}
