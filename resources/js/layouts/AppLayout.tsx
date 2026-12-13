@@ -44,6 +44,12 @@ import { ROLE_LABELS, type SharedProps } from '@/types';
 
 interface AppLayoutProps {
     title?: string;
+    workArea?: ReactNode;
+    workAreaLabel?: string;
+    workAreaResizable?: boolean;
+    workAreaDefaultWidth?: number;
+    workAreaMinWidth?: number;
+    workAreaMaxWidth?: number;
     children: ReactNode;
 }
 
@@ -72,7 +78,16 @@ function getInitials(name: string): string {
         .join('');
 }
 
-export default function AppLayout({ title, children }: AppLayoutProps) {
+export default function AppLayout({
+    title,
+    workArea,
+    workAreaLabel,
+    workAreaResizable,
+    workAreaDefaultWidth,
+    workAreaMinWidth,
+    workAreaMaxWidth,
+    children,
+}: AppLayoutProps) {
     const page = usePage<SharedProps>();
     const { url, props, flash } = page;
     const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -102,7 +117,19 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
     }, [floatingAlert?.type, floatingAlert?.message]);
 
     if (user?.role === 'admin' || user?.role === 'ti') {
-        return <HaluvaAdminShell title={title ?? appName}>{children}</HaluvaAdminShell>;
+        return (
+            <HaluvaAdminShell
+                title={title ?? appName}
+                workArea={workArea}
+                workAreaLabel={workAreaLabel}
+                workAreaResizable={workAreaResizable}
+                workAreaDefaultWidth={workAreaDefaultWidth}
+                workAreaMinWidth={workAreaMinWidth}
+                workAreaMaxWidth={workAreaMaxWidth}
+            >
+                {children}
+            </HaluvaAdminShell>
+        );
     }
 
     const isPicDivisi = user?.role === 'pic_divisi';

@@ -21,4 +21,5 @@ var All = []db.Migration{
 	{Name: "2026_12_13_000013_add_system_default_columns_and_hybrid_master_tables", Run: addSystemDefaultColumnsAndHybridMasterTables},
 	{Name: "2026_12_13_000014_ensure_single_active_template", Run: ensureSingleActiveTemplate},
 	{Name: "2026_12_13_000015_renumber_template_versions", Run: renumberTemplateVersions},
+	{Name: "2026_12_13_000016_add_file_storage_to_import_batches", Run: addFileStorageToImportBatches},
 }

@@ -56,6 +56,8 @@ type ImportBatch struct {
 	TemplateID    int64                       `json:"template_id"`
 	PeriodMonth   string                      `json:"period_month"`
 	FileName      *string                     `json:"file_name"`
+	FilePath      *string                     `json:"-"`
+	FileMime      *string                     `json:"file_mime"`
 	SourceType    string                      `json:"source_type"`
 	SourceHeaders *db.JSON[[]string]          `json:"source_headers"`
 	ColumnMapping *db.JSON[map[string]string] `json:"column_mapping"`

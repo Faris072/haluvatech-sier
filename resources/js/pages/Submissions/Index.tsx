@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { type DragEvent, type FormEvent, useMemo, useRef, useState } from 'react';
 
+import { DocumentPreviewPanel } from '@/components/DocumentPreviewPanel';
 import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import { Pagination } from '@/components/Pagination';
 import SubmissionFlowTabs from '@/components/SubmissionFlowTabs';
@@ -110,6 +111,7 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
     const isStatusView = view === 'status';
     const [adminStatusTab, setAdminStatusTab] = useState<string>('all');
     const [adminSearch, setAdminSearch] = useState<string>('');
+    const [previewBatch, setPreviewBatch] = useState<ImportBatch | null>(null);
     const activeTemplates = useMemo(() => {
         const active = templates.filter((t) => t.is_active);
         return active.length > 0 ? active : templates;
@@ -499,7 +501,19 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
 
     if (isAdminOrTI) {
         return (
-            <AppLayout title="Pengajuan Data">
+            <AppLayout
+                title="Pengajuan Data"
+                workArea={
+                    previewBatch ? (
+                        <DocumentPreviewPanel batch={previewBatch} onClose={() => setPreviewBatch(null)} />
+                    ) : undefined
+                }
+                workAreaLabel="Pratinjau dokumen pengajuan"
+                workAreaResizable
+                workAreaDefaultWidth={540}
+                workAreaMinWidth={320}
+                workAreaMaxWidth={920}
+            >
                 <Head title={pageTitle} />
 
                 <HaluvaPageHeader
@@ -638,20 +652,35 @@ export default function Index({ batches, templates, entityTypes, view }: Submiss
                             ) : (
                                 adminFilteredBatches.map((batch) => {
                                     const meta = getBatchStatusMeta(batch.status);
+                                    const isPreviewing = previewBatch?.id === batch.id;
                                     return (
-                                        <tr key={batch.id}>
+                                        <tr
+                                            key={batch.id}
+                                            onClick={() => setPreviewBatch(isPreviewing ? null : batch)}
+                                            className={cn(
+                                                'cursor-pointer transition-colors',
+                                                isPreviewing && 'bg-[var(--haluva-hover-surface)]',
+                                            )}
+                                        >
                                             <td className="whitespace-nowrap text-xs text-[var(--haluva-muted-text)]">
                                                 {formatPeriodMonth(batch.period_month)}
                                             </td>
                                             <td>
-                                                <div className="flex items-center gap-1.5 font-medium text-[var(--haluva-text-color)]">
-                                                    <FileSpreadsheet className="size-3.5 shrink-0 text-[var(--haluva-muted-text)]" />
-                                                    <span className="truncate">
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        setPreviewBatch(isPreviewing ? null : batch);
+                                                    }}
+                                                    className="group flex items-center gap-1.5 text-left font-medium text-[var(--haluva-text-color)] hover:text-[var(--haluva-action)]"
+                                                >
+                                                    <FileSpreadsheet className="size-3.5 shrink-0 text-[var(--haluva-muted-text)] group-hover:text-[var(--haluva-action)]" />
+                                                    <span className="truncate underline-offset-2 group-hover:underline">
                                                         {batch.file_name ||
                                                             SOURCE_TYPE_LABELS[batch.source_type] ||
                                                             'Input Formulir'}
                                                     </span>
-                                                </div>
+                                                </button>
                                                 <span className="haluva-data-grid__cell-secondary">
                                                     {batch.divisi ? `${batch.divisi.code} — ${batch.divisi.name}` : '—'}{' '}
                                                     · {SOURCE_TYPE_LABELS[batch.source_type] ?? batch.source_type}

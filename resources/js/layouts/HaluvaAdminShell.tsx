@@ -37,6 +37,12 @@ import { ROLE_LABELS, type SharedProps } from '@/types';
 
 interface HaluvaAdminShellProps {
     title: string;
+    workArea?: ReactNode;
+    workAreaLabel?: string;
+    workAreaResizable?: boolean;
+    workAreaDefaultWidth?: number;
+    workAreaMinWidth?: number;
+    workAreaMaxWidth?: number;
     children: ReactNode;
 }
 
@@ -56,7 +62,16 @@ function getShortOrgName(fullName?: string | null): string {
     return fullName.length > 22 ? `${fullName.slice(0, 20).trim()}…` : fullName;
 }
 
-export default function HaluvaAdminShell({ title, children }: HaluvaAdminShellProps) {
+export default function HaluvaAdminShell({
+    title,
+    workArea,
+    workAreaLabel,
+    workAreaResizable,
+    workAreaDefaultWidth,
+    workAreaMinWidth,
+    workAreaMaxWidth,
+    children,
+}: HaluvaAdminShellProps) {
     const { url, props, flash } = usePage<SharedProps>();
     const [mobileOpen, setMobileOpen] = useState(false);
     const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -425,6 +440,12 @@ export default function HaluvaAdminShell({ title, children }: HaluvaAdminShellPr
                 mobileOpen={mobileOpen}
                 onMobileOpenChange={setMobileOpen}
                 breadcrumbs={breadcrumbsNode}
+                workArea={workArea}
+                workAreaLabel={workAreaLabel}
+                workAreaResizable={workAreaResizable}
+                workAreaDefaultWidth={workAreaDefaultWidth}
+                workAreaMinWidth={workAreaMinWidth}
+                workAreaMaxWidth={workAreaMaxWidth}
             >
                 <div className="mx-auto max-w-6xl space-y-5">
                     {firstErrorMessage && (

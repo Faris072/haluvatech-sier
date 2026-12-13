@@ -9,13 +9,16 @@ import (
 	"maps"
 	"math"
 	"net/http"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"go.laravel.com/auth"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
+	"go.laravel.com/storage"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -308,7 +311,12 @@ func ImportCSV(r *web.Request) *web.Response {
 	}
 	defer file.Close()
 
-	headers, parsedRows, sourceType, err := actions.ParseTabularFile(form.File.Name, file)
+	content, readErr := io.ReadAll(file)
+	if readErr != nil {
+		return web.Invalid("file", "Gagal membaca isi berkas yang diunggah.")
+	}
+
+	headers, parsedRows, sourceType, err := actions.ParseTabularFile(form.File.Name, bytes.NewReader(content))
 	if err != nil {
 		return web.Invalid("file", err.Error())
 	}
@@ -321,6 +329,7 @@ func ImportCSV(r *web.Request) *web.Response {
 	headersJSON := db.NewJSON(headers)
 	mappingJSON := db.NewJSON(suggestedMapping)
 	fileName := form.File.Name
+	filePath, fileMime := persistSubmissionFile(r, form.PeriodMonth, fileName, form.File.ContentType(), content)
 
 	batch := models.ImportBatch{
 		InstansiID:    instansiID,
@@ -330,6 +339,8 @@ func ImportCSV(r *web.Request) *web.Response {
 		TemplateID:    tmpl.ID,
 		PeriodMonth:   form.PeriodMonth,
 		FileName:      &fileName,
+		FilePath:      filePath,
+		FileMime:      fileMime,
 		SourceType:    sourceType,
 		SourceHeaders: &headersJSON,
 		ColumnMapping: &mappingJSON,
@@ -491,6 +502,7 @@ func StoreHardfileOCR(r *web.Request) *web.Response {
 	}
 	headersJSON := db.NewJSON(headers)
 	mappingJSON := db.NewJSON(colMapping)
+	filePath, fileMime := persistSubmissionFile(r, form.PeriodMonth, form.File.Name, form.File.ContentType(), content)
 
 	batch := models.ImportBatch{
 		InstansiID:    instansiID,
@@ -500,6 +512,8 @@ func StoreHardfileOCR(r *web.Request) *web.Response {
 		TemplateID:    tmpl.ID,
 		PeriodMonth:   form.PeriodMonth,
 		FileName:      &form.File.Name,
+		FilePath:      filePath,
+		FileMime:      fileMime,
 		SourceType:    models.SourceHardfile,
 		SourceHeaders: &headersJSON,
 		ColumnMapping: &mappingJSON,
@@ -1205,4 +1219,43 @@ func proposeKamusEntries(ctx context.Context, batch models.ImportBatch, mapping 
 		return nil
 	})
 	return proposed, err
+}
+
+func persistSubmissionFile(r *web.Request, periodMonth, fileName, contentType string, content []byte) (*string, *string) {
+	if len(content) == 0 {
+		return nil, nil
+	}
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(fileName)))
+	if len(ext) > 12 {
+		ext = ""
+	}
+	mime := strings.TrimSpace(contentType)
+	switch ext {
+	case ".pdf":
+		mime = "application/pdf"
+	case ".jpg", ".jpeg":
+		mime = "image/jpeg"
+	case ".png":
+		mime = "image/png"
+	case ".webp":
+		mime = "image/webp"
+	case ".xlsx":
+		mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	case ".csv":
+		mime = "text/csv"
+	default:
+		if mime == "" || mime == "application/octet-stream" {
+			mime = http.DetectContentType(content)
+		}
+	}
+
+	safePeriod := strings.TrimSpace(periodMonth)
+	if safePeriod == "" {
+		safePeriod = "general"
+	}
+	relPath := fmt.Sprintf("submissions/%s/%d%s", safePeriod, time.Now().UnixNano(), ext)
+	if err := storage.Put(r, relPath, content); err != nil {
+		return nil, &mime
+	}
+	return &relPath, &mime
 }
