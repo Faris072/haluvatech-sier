@@ -306,7 +306,8 @@ export default function Index({
                                         ariaLabel="Pilih kategori templat data terbit"
                                         value={entityType}
                                         maxVisibleTabs={3}
-                                        tabMaxWidth={160}
+                                        tabMaxWidth={140}
+                                        maxWidth="min(100%, 520px)"
                                         labels={{
                                             more: (n) => `Tampilkan ${n} templat lainnya`,
                                             collapse: 'Ringkas daftar templat',
@@ -316,12 +317,17 @@ export default function Index({
                                             setHiddenCols([]);
                                             applyFilter(val, search);
                                         }}
-                                        tabs={entityOptions.map((opt) => ({
-                                            value: opt.value,
-                                            label: opt.label,
-                                            tooltip: opt.label,
-                                            count: entityCounts?.[opt.value],
-                                        }))}
+                                        tabs={entityOptions.map((opt) => {
+                                            const matchedTpl = templates?.find((t) => t.entity_type === opt.value);
+                                            const isActiveTpl = Boolean(matchedTpl?.is_active);
+                                            return {
+                                                value: opt.value,
+                                                label: opt.label,
+                                                dot: isActiveTpl ? 'success' : undefined,
+                                                tooltip: isActiveTpl ? `${opt.label} · Templat aktif` : opt.label,
+                                                count: entityCounts?.[opt.value],
+                                            };
+                                        })}
                                     />
                                 ) : undefined
                             }
