@@ -412,8 +412,13 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 				lVal := strings.ToLower(val)
 				found := false
 
-				switch colKey {
-				case "divisi", "kode_divisi":
+				refTarget := ""
+				if col.RelationTarget != nil {
+					refTarget = strings.ToLower(strings.TrimSpace(*col.RelationTarget))
+				}
+
+				switch {
+				case refTarget == "divisi" || colKey == "divisi" || colKey == "kode_divisi":
 					for _, d := range divisis {
 						if d.InstansiID == batch.InstansiID && (strings.ToLower(d.Code) == lVal || strings.ToLower(d.Name) == lVal) {
 							id := d.ID
@@ -422,7 +427,7 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 							break
 						}
 					}
-				case "kavling", "kode_kavling":
+				case refTarget == "kavling" || colKey == "kavling" || colKey == "kode_kavling":
 					for _, k := range kavlings {
 						if (k.InstansiID == nil || *k.InstansiID == batch.InstansiID) &&
 							(strings.ToLower(k.Code) == lVal || (k.Name != nil && strings.ToLower(*k.Name) == lVal)) {
@@ -432,7 +437,7 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 							break
 						}
 					}
-				case "tenant", "kode_tenant":
+				case refTarget == "tenant" || colKey == "tenant" || colKey == "kode_tenant":
 					for _, t := range tenants {
 						if (t.InstansiID == nil || *t.InstansiID == batch.InstansiID) &&
 							((t.Code != nil && strings.ToLower(*t.Code) == lVal) || strings.ToLower(t.Name) == lVal) {
@@ -446,7 +451,7 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 
 				if !found {
 					for _, m := range allPublishedMasters {
-						if col.RelationTarget != nil && *col.RelationTarget != "" && m.EntityType != *col.RelationTarget {
+						if refTarget != "" && m.EntityType != refTarget {
 							continue
 						}
 						if strings.ToLower(m.MasterCode) == lVal || strings.ToLower(m.Name) == lVal {
@@ -459,7 +464,7 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 				if !found {
 					at := models.AnomalyUnregisteredRef
 					anomalyType = &at
-					if col.RelationTarget == nil || strings.TrimSpace(*col.RelationTarget) == "" {
+					if refTarget == "" {
 						recStatus = models.ReconcileConflict
 					}
 					break

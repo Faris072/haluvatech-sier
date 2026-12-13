@@ -566,8 +566,9 @@ func validateColumnExtras(r *web.Request, templateID, ignoreID int64, columnKey 
 		if err != nil {
 			return web.Fail(err)
 		}
-		if !slices.Contains(entityTypes, *rel) {
-			return web.Invalid("relation_target", "Target relasi tidak valid.")
+		refTargets := []string{"divisi", "kavling", "tenant"}
+		if !slices.Contains(refTargets, *rel) && !slices.Contains(entityTypes, *rel) {
+			return web.Invalid("relation_target", "Referensi data master tidak valid.")
 		}
 	}
 
