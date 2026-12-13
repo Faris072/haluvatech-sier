@@ -50,7 +50,6 @@
     --haluva-workspace-sidebar: 244px;
     --haluva-workspace-sidebar-collapsed: 60px;
     --haluva-grid-min-width: 100%;
-    --haluva-grid-cell-border: 0;
 
     /* Align hybrid shadcn/ui primitives (Dialog, Dropdown, SearchableSelect) with Haluva tokens */
     --background: #ffffff;
