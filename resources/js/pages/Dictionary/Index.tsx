@@ -168,11 +168,13 @@ const DICT_SORT_OPTIONS: DataGridSortOption[] = [
     { key: 'status', label: 'Status', ascLabel: 'A–Z', descLabel: 'Z–A' },
 ];
 
-function readInitialTab(): 'all' | 'pending' | 'conflicts' {
-    if (typeof window === 'undefined') return 'all';
+type DictionaryTab = 'active' | 'pending' | 'history' | 'conflicts';
+
+function readInitialTab(): DictionaryTab {
+    if (typeof window === 'undefined') return 'active';
     const param = new URLSearchParams(window.location.search).get('tab');
-    if (param === 'pending' || param === 'conflicts') return param;
-    return 'all';
+    if (param === 'pending' || param === 'history' || param === 'conflicts') return param;
+    return 'active';
 }
 
 export default function Index({
@@ -297,7 +299,7 @@ export default function Index({
         };
     }, [suggestions]);
 
-    const [activeTab, setActiveTab] = useState<'all' | 'pending' | 'conflicts'>(readInitialTab);
+    const [activeTab, setActiveTab] = useState<DictionaryTab>(readInitialTab);
     const [columnFilter, setColumnFilter] = useState<string>(filters?.column_key || 'all');
     const [statusFilter, setStatusFilter] = useState<string>(filters?.status || 'all');
     const [matchTypeFilter, setMatchTypeFilter] = useState<string>(filters?.scope || 'all');
@@ -308,6 +310,10 @@ export default function Index({
     const [pageSize, setPageSize] = useState(10);
 
     const [helpOpen, setHelpOpen] = useState(false);
+    const [conflictModal, setConflictModal] = useState<{
+        candidate: SuggestionDictionary;
+        conflicts: SuggestionDictionary[];
+    } | null>(null);
     const [detailItem, setDetailItem] = useState<SuggestionDictionary | null>(null);
     const [ruleDialogOpen, setRuleDialogOpen] = useState(false);
     const [editingRule, setEditingRule] = useState<SuggestionDictionary | null>(null);
@@ -324,8 +330,18 @@ export default function Index({
         status: 'approved' as SuggestionStatus,
     });
 
+    const activeCount = useMemo(
+        () => suggestions.filter((s) => s.status === 'approved').length,
+        [suggestions],
+    );
+
     const pendingCount = useMemo(
         () => suggestions.filter((s) => isPendingStatus(s.status)).length,
+        [suggestions],
+    );
+
+    const historyCount = useMemo(
+        () => suggestions.filter((s) => s.status === 'rejected' || s.status === 'disabled').length,
         [suggestions],
     );
 
@@ -389,7 +405,9 @@ export default function Index({
     const filteredAndSorted = useMemo(() => {
         const q = searchQuery.trim().toLowerCase();
         const filtered = suggestions.filter((s) => {
+            if (activeTab === 'active' && s.status !== 'approved') return false;
             if (activeTab === 'pending' && !isPendingStatus(s.status)) return false;
+            if (activeTab === 'history' && s.status !== 'rejected' && s.status !== 'disabled') return false;
             if (activeTab === 'conflicts' && !conflictAnalysis.suggestionConflicts.has(s.id)) return false;
             if (matchTypeFilter !== 'all' && getMatchType(s) !== matchTypeFilter) return false;
             if (columnFilter !== 'all' && s.target_column_key !== columnFilter) return false;
@@ -557,13 +575,53 @@ export default function Index({
         });
     };
 
-    const updateRuleStatus = (item: SuggestionDictionary, status: SuggestionStatus) => {
+    const findActiveConflictsFor = (candidate: SuggestionDictionary): SuggestionDictionary[] => {
+        const candMatchType = getMatchType(candidate);
+        const candTerms = new Set(getEffectiveRawTerms(candidate).map(normalizeTermForComparison).filter(Boolean));
+        const candTarget =
+            candMatchType === 'value'
+                ? normalizeTermForComparison(candidate.source_term)
+                : candidate.target_column_key.toLowerCase();
+
+        return suggestions.filter((ex) => {
+            if (ex.id === candidate.id || ex.status !== 'approved') return false;
+            if (getMatchType(ex) !== candMatchType) return false;
+            if ((ex.entity_type || 'master') !== (candidate.entity_type || 'master')) return false;
+            if ((ex.instansi_id ?? null) !== (candidate.instansi_id ?? null)) return false;
+            if (candMatchType === 'value' && ex.target_column_key !== candidate.target_column_key) return false;
+            const overlaps = getEffectiveRawTerms(ex).some((t) => candTerms.has(normalizeTermForComparison(t)));
+            if (!overlaps) return false;
+            const exTarget =
+                candMatchType === 'value'
+                    ? normalizeTermForComparison(ex.source_term)
+                    : ex.target_column_key.toLowerCase();
+            return exTarget !== candTarget;
+        });
+    };
+
+    const updateRuleStatus = (
+        item: SuggestionDictionary,
+        status: SuggestionStatus,
+        options?: { replaceConflicts?: boolean; reason?: string },
+    ) => {
+        if (status === 'approved' && !options?.replaceConflicts) {
+            const conflicts = findActiveConflictsFor(item);
+            if (conflicts.length > 0) {
+                setConflictModal({ candidate: item, conflicts });
+                return;
+            }
+        }
         router.post(
             `/dictionary/suggestions/${item.id}/approve`,
-            { status },
+            {
+                status,
+                replace_conflicts: Boolean(options?.replaceConflicts),
+                reason: options?.reason || undefined,
+            },
             {
                 preserveScroll: true,
                 onSuccess: () => {
+                    setConflictModal(null);
                     if (detailItem?.id === item.id) {
                         setDetailItem({ ...item, status });
                     }
@@ -688,23 +746,28 @@ export default function Index({
                                 ariaLabel="Filter tab Kamus Data"
                                 value={activeTab}
                                 onChange={(val) => {
-                                    setActiveTab(val as 'all' | 'pending' | 'conflicts');
+                                    setActiveTab(val as DictionaryTab);
                                     setPage(1);
                                 }}
                                 tabs={[
-                                    { value: 'all', label: 'Semua Aturan', count: suggestions.length },
+                                    { value: 'active', label: 'Aktif', count: activeCount },
                                     {
                                         value: 'pending',
                                         label: 'Menunggu Persetujuan',
                                         count: pendingCount,
                                         dot: pendingCount > 0 ? 'warning' : undefined,
                                     },
-                                    {
-                                        value: 'conflicts',
-                                        label: 'Konflik Aturan',
-                                        count: conflictAnalysis.totalConflictingRules,
-                                        dot: conflictAnalysis.totalConflictingRules > 0 ? 'danger' : undefined,
-                                    },
+                                    { value: 'history', label: 'Riwayat', count: historyCount },
+                                    ...(conflictAnalysis.totalConflictingRules > 0
+                                        ? [
+                                              {
+                                                  value: 'conflicts',
+                                                  label: 'Konflik Aturan',
+                                                  count: conflictAnalysis.totalConflictingRules,
+                                                  dot: 'danger' as const,
+                                              },
+                                          ]
+                                        : []),
                                 ]}
                             />
                         }
@@ -1276,6 +1339,67 @@ export default function Index({
                             </HaluvaButton>
                         </DialogFooter>
                     </form>
+                </DialogContent>
+            </Dialog>
+
+            {/* Conflict Replacement Confirmation Dialog */}
+            <Dialog open={Boolean(conflictModal)} onOpenChange={(open) => !open && setConflictModal(null)}>
+                <DialogContent className="sm:max-w-lg">
+                    <DialogHeader>
+                        <DialogTitle>Konflik Aturan Kamus Terdeteksi</DialogTitle>
+                        <DialogDescription>
+                            Aturan yang akan disetujui memiliki istilah sumber yang sama dengan aturan aktif lain dalam
+                            konteks yang sama namun memiliki tujuan berbeda.
+                        </DialogDescription>
+                    </DialogHeader>
+                    {conflictModal && (
+                        <div className="space-y-3 text-xs">
+                            <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3">
+                                <p className="font-semibold text-amber-900">Aturan Aktif Saat Ini (Akan Dinonaktifkan):</p>
+                                <ul className="mt-1.5 space-y-1 text-amber-900">
+                                    {conflictModal.conflicts.map((c) => (
+                                        <li key={c.id}>
+                                            <span className="font-mono">{getEffectiveRawTerms(c).join(', ')}</span> →{' '}
+                                            <strong>
+                                                {getMatchType(c) === 'value'
+                                                    ? c.source_term
+                                                    : (columnLabelByKey.get(c.target_column_key) ?? c.target_column_key)}
+                                            </strong>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                            <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3">
+                                <p className="font-semibold text-emerald-900">Aturan Baru yang Akan Diaktifkan:</p>
+                                <p className="mt-1 text-emerald-900">
+                                    <span className="font-mono">
+                                        {getEffectiveRawTerms(conflictModal.candidate).join(', ')}
+                                    </span>{' '}
+                                    →{' '}
+                                    <strong>
+                                        {getMatchType(conflictModal.candidate) === 'value'
+                                            ? conflictModal.candidate.source_term
+                                            : (columnLabelByKey.get(conflictModal.candidate.target_column_key) ??
+                                              conflictModal.candidate.target_column_key)}
+                                    </strong>
+                                </p>
+                            </div>
+                        </div>
+                    )}
+                    <DialogFooter>
+                        <HaluvaButton variant="secondary" onClick={() => setConflictModal(null)}>
+                            Pertahankan Aturan Lama
+                        </HaluvaButton>
+                        <HaluvaButton
+                            variant="primary"
+                            onClick={() =>
+                                conflictModal &&
+                                updateRuleStatus(conflictModal.candidate, 'approved', { replaceConflicts: true })
+                            }
+                        >
+                            Gantikan Aturan Lama &amp; Setujui
+                        </HaluvaButton>
+                    </DialogFooter>
                 </DialogContent>
             </Dialog>
 

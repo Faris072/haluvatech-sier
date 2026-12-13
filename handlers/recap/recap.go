@@ -229,8 +229,12 @@ func SendReminders(r *web.Request) *web.Response {
 
 	user := models.CurrentUser(r)
 	instansiID := form.InstansiID
-	if user != nil && !user.IsAdminOrTI() {
-		instansiID = user.InstansiID
+	if user != nil && !user.HasRole(models.RoleTI) {
+		if user.InstansiID != nil {
+			instansiID = user.InstansiID
+		} else if !user.IsAdminOrTI() {
+			instansiID = user.InstansiID
+		}
 	}
 
 	var actorID *int64
@@ -245,6 +249,24 @@ func SendReminders(r *web.Request) *web.Response {
 	for _, id := range form.DivisiIDs {
 		if id > 0 {
 			targetDivisiIDs = append(targetDivisiIDs, id)
+		}
+	}
+
+	// Enforce instansi scope on targeted divisions for non-TI actors (e.g. instansi-scoped Admin / PIC Master).
+	if instansiID != nil && len(targetDivisiIDs) > 0 && (user == nil || !user.HasRole(models.RoleTI)) {
+		divs, err := model.Query[models.Divisi]().WhereIn("id", targetDivisiIDs).Get(r)
+		if err != nil {
+			return web.Fail(err)
+		}
+		divInstansi := make(map[int64]int64, len(divs))
+		for _, d := range divs {
+			divInstansi[d.ID] = d.InstansiID
+		}
+		for _, reqDivID := range targetDivisiIDs {
+			divInst, ok := divInstansi[reqDivID]
+			if !ok || divInst != *instansiID {
+				return web.Fail(auth.ErrForbidden)
+			}
 		}
 	}
 

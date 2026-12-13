@@ -1,6 +1,9 @@
 package dictionary
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -16,6 +19,8 @@ import (
 	"app/models"
 	"app/policies"
 )
+
+var errSuggestionConflict = errors.New("suggestion conflict")
 
 type DictionaryCategoryOption struct {
 	ID             *int64 `json:"id,omitempty"`
@@ -47,13 +52,14 @@ type DictionaryFilters struct {
 }
 
 type SuggestionForm struct {
-	EntityType      string   `json:"entity_type"`
-	SourceTerm      string   `json:"source_term"`
-	RawTerms        []string `json:"raw_terms"`
-	TargetColumnKey string   `json:"target_column_key"`
-	InstansiID      *int64   `json:"instansi_id"`
-	Scope           string   `json:"scope"`
-	Status          string   `json:"status"`
+	EntityType       string   `json:"entity_type"`
+	SourceTerm       string   `json:"source_term"`
+	RawTerms         []string `json:"raw_terms"`
+	TargetColumnKey  string   `json:"target_column_key"`
+	InstansiID       *int64   `json:"instansi_id"`
+	Scope            string   `json:"scope"`
+	Status           string   `json:"status"`
+	ReplaceConflicts bool     `json:"replace_conflicts"`
 }
 
 func (SuggestionForm) Authorize(r *web.Request) error {
@@ -72,7 +78,9 @@ func (f *SuggestionForm) Rules() validation.Rules {
 }
 
 type SuggestionStatusForm struct {
-	Status string `json:"status"`
+	Status           string `json:"status"`
+	Reason           string `json:"reason"`
+	ReplaceConflicts bool   `json:"replace_conflicts"`
 }
 
 func (SuggestionStatusForm) Authorize(r *web.Request) error {
@@ -190,8 +198,42 @@ func StoreSuggestion(r *web.Request) *web.Response {
 		Status:          status,
 		ApprovedBy:      approvedBy,
 	}
-	if err := model.Create(r, &sug); err != nil {
+
+	var conflictMsg string
+	var replaced []models.SuggestionDictionary
+	err = db.Transaction(r, func(ctx context.Context) error {
+		if sug.Status == models.SuggestionApproved {
+			conflicts, err := findConflictingApprovedSuggestions(ctx, sug, 0)
+			if err != nil {
+				return err
+			}
+			if len(conflicts) > 0 {
+				if !form.ReplaceConflicts {
+					conflictMsg = formatConflictMessage(conflicts)
+					return errSuggestionConflict
+				}
+				if err := disableConflictingSuggestions(ctx, conflicts); err != nil {
+					return err
+				}
+				replaced = conflicts
+			}
+		}
+		return model.Create(ctx, &sug)
+	})
+	if errors.Is(err, errSuggestionConflict) {
+		return web.Invalid("conflict", conflictMsg)
+	}
+	if err != nil {
 		return web.Fail(err)
+	}
+
+	for _, old := range replaced {
+		replaceReason := fmt.Sprintf("Dinonaktifkan karena digantikan oleh aturan baru #%d", sug.ID)
+		_ = actions.RecordAudit(r, actor, "suggestion.disabled", "suggestion_dictionary", &old.ID,
+			map[string]any{"status": models.SuggestionApproved, "source_term": old.SourceTerm, "target_column_key": old.TargetColumnKey},
+			map[string]any{"status": models.SuggestionDisabled, "source_term": old.SourceTerm, "target_column_key": old.TargetColumnKey},
+			&replaceReason,
+		)
 	}
 
 	_ = actions.RecordAudit(r, actor, "suggestion.created", "suggestion_dictionary", &sug.ID, nil, suggestionSnapshot(&sug), nil)
@@ -257,8 +299,41 @@ func UpdateSuggestion(r *web.Request) *web.Response {
 	sug.Status = status
 	sug.ApprovedBy = approvedBy
 
-	if err := model.Save(r, &sug); err != nil {
+	var conflictMsg string
+	var replaced []models.SuggestionDictionary
+	err = db.Transaction(r, func(ctx context.Context) error {
+		if sug.Status == models.SuggestionApproved {
+			conflicts, err := findConflictingApprovedSuggestions(ctx, sug, sug.ID)
+			if err != nil {
+				return err
+			}
+			if len(conflicts) > 0 {
+				if !form.ReplaceConflicts {
+					conflictMsg = formatConflictMessage(conflicts)
+					return errSuggestionConflict
+				}
+				if err := disableConflictingSuggestions(ctx, conflicts); err != nil {
+					return err
+				}
+				replaced = conflicts
+			}
+		}
+		return model.Save(ctx, &sug)
+	})
+	if errors.Is(err, errSuggestionConflict) {
+		return web.Invalid("conflict", conflictMsg)
+	}
+	if err != nil {
 		return web.Fail(err)
+	}
+
+	for _, old := range replaced {
+		replaceReason := fmt.Sprintf("Dinonaktifkan karena digantikan oleh pembaruan aturan #%d", sug.ID)
+		_ = actions.RecordAudit(r, actor, "suggestion.disabled", "suggestion_dictionary", &old.ID,
+			map[string]any{"status": models.SuggestionApproved, "source_term": old.SourceTerm, "target_column_key": old.TargetColumnKey},
+			map[string]any{"status": models.SuggestionDisabled, "source_term": old.SourceTerm, "target_column_key": old.TargetColumnKey},
+			&replaceReason,
+		)
 	}
 
 	_ = actions.RecordAudit(r, actor, "suggestion.updated", "suggestion_dictionary", &sug.ID, oldValues, suggestionSnapshot(&sug), nil)
@@ -296,8 +371,42 @@ func ApproveSuggestion(r *web.Request) *web.Response {
 	oldStatus := sug.Status
 	sug.Status = nextStatus
 	sug.ApprovedBy = approvedBy
-	if err := model.Save(r, &sug); err != nil {
+
+	var conflictMsg string
+	var replaced []models.SuggestionDictionary
+	err = db.Transaction(r, func(ctx context.Context) error {
+		if nextStatus == models.SuggestionApproved {
+			conflicts, err := findConflictingApprovedSuggestions(ctx, sug, sug.ID)
+			if err != nil {
+				return err
+			}
+			if len(conflicts) > 0 {
+				if !form.ReplaceConflicts {
+					conflictMsg = formatConflictMessage(conflicts)
+					return errSuggestionConflict
+				}
+				if err := disableConflictingSuggestions(ctx, conflicts); err != nil {
+					return err
+				}
+				replaced = conflicts
+			}
+		}
+		return model.Save(ctx, &sug)
+	})
+	if errors.Is(err, errSuggestionConflict) {
+		return web.Invalid("conflict", conflictMsg)
+	}
+	if err != nil {
 		return web.Fail(err)
+	}
+
+	for _, old := range replaced {
+		replaceReason := fmt.Sprintf("Dinonaktifkan karena digantikan oleh persetujuan aturan #%d", sug.ID)
+		_ = actions.RecordAudit(r, actor, "suggestion.disabled", "suggestion_dictionary", &old.ID,
+			map[string]any{"status": models.SuggestionApproved, "source_term": old.SourceTerm, "target_column_key": old.TargetColumnKey},
+			map[string]any{"status": models.SuggestionDisabled, "source_term": old.SourceTerm, "target_column_key": old.TargetColumnKey},
+			&replaceReason,
+		)
 	}
 
 	auditAction := "suggestion.status_updated"
@@ -314,15 +423,108 @@ func ApproveSuggestion(r *web.Request) *web.Response {
 		toastMsg = "Aturan kamus berhasil dinonaktifkan."
 	}
 
+	var reasonPtr *string
+	if trimmedReason := strings.TrimSpace(form.Reason); trimmedReason != "" {
+		reasonPtr = &trimmedReason
+	}
+
 	_ = actions.RecordAudit(r, actor, auditAction, "suggestion_dictionary", &sug.ID,
 		map[string]any{"status": oldStatus, "source_term": sug.SourceTerm, "target_column_key": sug.TargetColumnKey},
 		map[string]any{"status": sug.Status, "source_term": sug.SourceTerm, "target_column_key": sug.TargetColumnKey},
-		nil,
+		reasonPtr,
 	)
 
 	inertia.Flash(r, "toast", toastMsg)
 
 	return web.Back()
+}
+
+func findConflictingApprovedSuggestions(ctx context.Context, candidate models.SuggestionDictionary, excludeID int64) ([]models.SuggestionDictionary, error) {
+	scope := candidate.Scope
+	if scope == "" {
+		scope = models.SuggestionScopeColumn
+	}
+
+	q := model.Query[models.SuggestionDictionary]().
+		WhereEq("entity_type", candidate.EntityType).
+		WhereEq("scope", scope).
+		WhereEq("status", models.SuggestionApproved)
+	if candidate.InstansiID == nil {
+		q = q.WhereNull("instansi_id")
+	} else {
+		q = q.WhereEq("instansi_id", *candidate.InstansiID)
+	}
+	if scope == models.SuggestionScopeValue {
+		q = q.WhereEq("target_column_key", candidate.TargetColumnKey)
+	}
+	if excludeID > 0 {
+		q = q.Where("id", "!=", excludeID)
+	}
+
+	existing, err := q.OrderBy("id").Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	candTerms := make(map[string]struct{})
+	for _, t := range candidate.EffectiveRawTerms() {
+		if norm := actions.NormalizeTerm(t); norm != "" {
+			candTerms[norm] = struct{}{}
+		}
+	}
+	if len(candTerms) == 0 {
+		return nil, nil
+	}
+
+	var conflicts []models.SuggestionDictionary
+	for _, ex := range existing {
+		overlaps := false
+		for _, t := range ex.EffectiveRawTerms() {
+			if norm := actions.NormalizeTerm(t); norm != "" {
+				if _, ok := candTerms[norm]; ok {
+					overlaps = true
+					break
+				}
+			}
+		}
+		if !overlaps {
+			continue
+		}
+
+		if scope == models.SuggestionScopeValue {
+			if actions.NormalizeTerm(ex.SourceTerm) != actions.NormalizeTerm(candidate.SourceTerm) {
+				conflicts = append(conflicts, ex)
+			}
+		} else {
+			if normalizeKey(ex.TargetColumnKey) != normalizeKey(candidate.TargetColumnKey) {
+				conflicts = append(conflicts, ex)
+			}
+		}
+	}
+	return conflicts, nil
+}
+
+func disableConflictingSuggestions(ctx context.Context, conflicts []models.SuggestionDictionary) error {
+	for i := range conflicts {
+		c := conflicts[i]
+		c.Status = models.SuggestionDisabled
+		if err := model.Save(ctx, &c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func formatConflictMessage(conflicts []models.SuggestionDictionary) string {
+	parts := make([]string, 0, len(conflicts))
+	for _, c := range conflicts {
+		if c.Scope == models.SuggestionScopeValue {
+			parts = append(parts, fmt.Sprintf("#%d (%s → %s)", c.ID, strings.Join(c.EffectiveRawTerms(), ", "), c.SourceTerm))
+		} else {
+			parts = append(parts, fmt.Sprintf("#%d (%s → %s)", c.ID, strings.Join(c.EffectiveRawTerms(), ", "), c.TargetColumnKey))
+		}
+	}
+	return fmt.Sprintf("Terdapat aturan aktif yang bertentangan dalam konteks yang sama: %s. Konfirmasi penggantian aturan atau nonaktifkan aturan lama terlebih dahulu.", strings.Join(parts, "; "))
 }
 
 func DestroySuggestion(r *web.Request) *web.Response {
