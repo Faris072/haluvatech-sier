@@ -3,6 +3,7 @@ import {
     Button as HaluvaButton,
     Card as HaluvaCard,
     EmptyState as HaluvaEmptyState,
+    Input as HaluvaInput,
     Text as HaluvaText,
 } from '@haluvatech/design-system/react';
 import { Head, Link, router, usePage } from '@inertiajs/react';
@@ -23,6 +24,14 @@ import { useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import AppLayout from '@/layouts/AppLayout';
 import { formatDateTime, formatNumber, formatPeriodMonth } from '@/lib/format';
@@ -47,6 +56,7 @@ interface DashboardProps {
     divisions?: RecapDivisionSummary[];
     reminders?: PeriodReminder[];
     recent_audit_logs?: AuditLog[];
+    pending_suggestions_count?: number;
 }
 
 const ENTITY_TYPES: EntityType[] = ['tenant', 'aset', 'lokasi', 'utilitas'];
@@ -78,12 +88,16 @@ export default function Dashboard({
     divisions = [],
     reminders = [],
     recent_audit_logs = [],
+    pending_suggestions_count = 0,
 }: DashboardProps) {
     const { props } = usePage<SharedProps>();
     const user = props.auth?.user;
     const can = props.auth?.can;
     const isAdminOrTI = user?.role === 'admin' || user?.role === 'ti';
     const [showAllDivisions, setShowAllDivisions] = useState(false);
+    const [remindTarget, setRemindTarget] = useState<RecapDivisionSummary | null>(null);
+    const [remindReason, setRemindReason] = useState('');
+    const [remindSubmitting, setRemindSubmitting] = useState(false);
 
     const masterCounts = master_counts ?? stats?.master_counts;
     const reconciliationCounts = reconciliation_counts ?? stats?.reconciliation_counts;
@@ -126,9 +140,37 @@ export default function Dashboard({
     const reconciliationBaseHref = reconciliationPeriodQuery
         ? `/reconciliation?${reconciliationPeriodQuery}`
         : '/reconciliation';
-    const reconciliationActionHref = reconciliationPeriodQuery
-        ? `/reconciliation?status=action_needed&${reconciliationPeriodQuery}`
-        : '/reconciliation?status=action_needed';
+    const reconciliationActionHref =
+        conflictOnly > 0
+            ? reconciliationPeriodQuery
+                ? `/reconciliation?status=conflict&${reconciliationPeriodQuery}`
+                : '/reconciliation?status=conflict'
+            : needsEvidenceOnly > 0
+              ? reconciliationPeriodQuery
+                  ? `/reconciliation?status=needs_evidence&${reconciliationPeriodQuery}`
+                  : '/reconciliation?status=needs_evidence'
+              : reconciliationBaseHref;
+
+    const sendIndividualReminder = () => {
+        if (!remindTarget) return;
+        setRemindSubmitting(true);
+        router.post(
+            '/recap/remind',
+            {
+                period_month: activePeriod,
+                divisi_id: remindTarget.divisi_id,
+                reason: remindReason.trim() || undefined,
+            },
+            {
+                preserveScroll: true,
+                onFinish: () => setRemindSubmitting(false),
+                onSuccess: () => {
+                    setRemindTarget(null);
+                    setRemindReason('');
+                },
+            },
+        );
+    };
 
     const handlePeriodChange = (nextPeriod: string) => {
         router.get(
@@ -150,9 +192,22 @@ export default function Dashboard({
             meta: string;
             badgeLabel: string;
             badgeVariant: 'neutral' | 'info' | 'warning' | 'caution' | 'success' | 'danger';
-            href: string;
+            href?: string;
             actionLabel: string;
+            onAction?: () => void;
         }[] = [];
+
+        if (pending_suggestions_count > 0 && can?.manageDictionary) {
+            items.push({
+                key: 'pending-dictionary',
+                title: `${formatNumber(pending_suggestions_count)} usulan Kamus Data menunggu persetujuan`,
+                meta: 'Tinjau usulan penyamaan istilah sebelum diterapkan secara resmi',
+                badgeLabel: 'Kamus Data',
+                badgeVariant: 'warning',
+                href: '/dictionary?tab=pending',
+                actionLabel: 'Tinjau Usulan',
+            });
+        }
 
         if (conflictOnly > 0) {
             items.push({
@@ -210,14 +265,21 @@ export default function Dashboard({
                     meta: `Belum mengirim data periode ${formattedPeriod}`,
                     badgeLabel: 'Belum Mengirim',
                     badgeVariant: 'neutral',
-                    href: recapHref,
-                    actionLabel: can?.reconcileData ? 'Kirim Pengingat' : 'Lihat Rekapitulasi',
+                    href: can?.sendReminders ? undefined : recapHref,
+                    actionLabel: can?.sendReminders ? 'Kirim Pengingat' : 'Lihat Rekapitulasi',
+                    onAction: can?.sendReminders
+                        ? () => {
+                              setRemindReason('');
+                              setRemindTarget(div);
+                          }
+                        : undefined,
                 });
             }
         }
 
         return items;
     }, [
+        pending_suggestions_count,
         conflictOnly,
         needsEvidenceOnly,
         sortedDivisions,
@@ -273,7 +335,7 @@ export default function Dashboard({
 
                 {/* Single Unified KPI Strip with Vertical Dividers */}
                 <HaluvaCard className="overflow-hidden [&_.haluva-card__body]:p-0">
-                    <div className="grid divide-y divide-[var(--haluva-border)] sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
+                    <div className="grid grid-cols-2 divide-x divide-y divide-[var(--haluva-border)] lg:grid-cols-4 lg:divide-y-0">
                         <Link
                             href={recapHref}
                             className="group block min-w-0 p-4 transition-colors hover:bg-[var(--haluva-hover-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--haluva-focus)]"
@@ -567,12 +629,22 @@ export default function Dashboard({
                                             </p>
                                             <p className="text-xs text-[var(--haluva-muted-text)]">{item.meta}</p>
                                         </div>
-                                        <Link
-                                            href={item.href}
-                                            className="shrink-0 pt-0.5 text-xs font-medium text-[var(--haluva-action)] hover:underline"
-                                        >
-                                            {item.actionLabel}
-                                        </Link>
+                                        {item.onAction ? (
+                                            <button
+                                                type="button"
+                                                onClick={item.onAction}
+                                                className="shrink-0 pt-0.5 text-xs font-medium text-[var(--haluva-action)] hover:underline"
+                                            >
+                                                {item.actionLabel}
+                                            </button>
+                                        ) : (
+                                            <Link
+                                                href={item.href ?? recapHref}
+                                                className="shrink-0 pt-0.5 text-xs font-medium text-[var(--haluva-action)] hover:underline"
+                                            >
+                                                {item.actionLabel}
+                                            </Link>
+                                        )}
                                     </div>
                                 ))}
                             </div>
@@ -798,6 +870,59 @@ export default function Dashboard({
                         </HaluvaCard>
                     )}
                 </div>
+
+                {/* Individual Reminder Confirmation Modal */}
+                <Dialog
+                    open={Boolean(remindTarget)}
+                    onOpenChange={(open) => {
+                        if (!open) {
+                            setRemindTarget(null);
+                            setRemindReason('');
+                        }
+                    }}
+                >
+                    <DialogContent className="sm:max-w-md">
+                        <DialogHeader>
+                            <DialogTitle>Kirim Pengingat Pengajuan Data</DialogTitle>
+                            <DialogDescription>
+                                Kirim pengingat kepada divisi{' '}
+                                <span className="font-semibold text-foreground">
+                                    {remindTarget
+                                        ? `${remindTarget.divisi_code} — ${remindTarget.divisi_name}`
+                                        : ''}
+                                </span>{' '}
+                                untuk segera mengirimkan data periode {formattedPeriod}.
+                            </DialogDescription>
+                        </DialogHeader>
+                        <div className="space-y-3">
+                            <HaluvaInput
+                                id="dashboard-remind-reason"
+                                label="Catatan tambahan (opsional)"
+                                value={remindReason}
+                                onChange={(e) => setRemindReason(e.target.value)}
+                                placeholder="Contoh: Mohon kirim sebelum penutupan laporan bulanan."
+                            />
+                        </div>
+                        <DialogFooter>
+                            <HaluvaButton
+                                variant="secondary"
+                                onClick={() => {
+                                    setRemindTarget(null);
+                                    setRemindReason('');
+                                }}
+                            >
+                                Batal
+                            </HaluvaButton>
+                            <HaluvaButton
+                                variant="primary"
+                                disabled={remindSubmitting}
+                                onClick={sendIndividualReminder}
+                            >
+                                {remindSubmitting ? 'Mengirim...' : 'Kirim Pengingat'}
+                            </HaluvaButton>
+                        </DialogFooter>
+                    </DialogContent>
+                </Dialog>
             </AppLayout>
         );
     }
