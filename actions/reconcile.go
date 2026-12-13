@@ -848,9 +848,9 @@ func publishRowInTx(
 	relations := refRes.Relations
 	parentMasterID := refRes.ParentMasterID
 
-	// Dependency-safe check (C.4): when a column declares RelationTarget to another entity_type,
-	// ensure the parent MasterRecord is published before publishing the child record.
-	if parentMasterID == nil {
+	// Dependency-safe check (C.4): when a child entity (aset/utilitas) declares RelationTarget
+	// to another MasterRecord entity_type, ensure the parent MasterRecord is published first.
+	if parentMasterID == nil && (batch.EntityType == models.EntityAset || batch.EntityType == models.EntityUtilitas) {
 		for _, col := range cols {
 			if col.RelationTarget == nil || strings.TrimSpace(*col.RelationTarget) == "" {
 				continue
