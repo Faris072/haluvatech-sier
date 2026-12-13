@@ -10,14 +10,9 @@ import { Input } from '@/components/ui/input';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
-import {
-    type BatchStatus,
-    type Divisi,
-    formatEntityTypeLabel,
-    type ImportBatch,
-    type Instansi,
-    type Paginator,
-} from '@/types';
+import { formatNumber, formatPeriodMonth } from '@/lib/format';
+import { getBatchStatusMeta } from '@/lib/status';
+import { type Divisi, formatEntityTypeLabel, type ImportBatch, type Instansi, type Paginator } from '@/types';
 
 interface DivisionUploadsProps {
     batches: Paginator<ImportBatch>;
@@ -31,31 +26,14 @@ interface DivisionUploadsProps {
     };
 }
 
-const BATCH_STATUS_MAP: Record<
-    BatchStatus,
-    { label: string; variant: 'secondary' | 'warning' | 'success' | 'destructive' }
-> = {
-    draft: { label: 'Draf', variant: 'secondary' },
-    submitted: { label: 'Dikirim', variant: 'warning' },
-    partially_published: { label: 'Terbit Sebagian', variant: 'warning' },
-    published: { label: 'Terpublikasi', variant: 'success' },
-    rejected: { label: 'Ditolak', variant: 'destructive' },
-};
-
 const STATUS_OPTIONS = [
     { value: 'draft', label: 'Draf' },
-    { value: 'submitted', label: 'Dikirim' },
-    { value: 'partially_published', label: 'Terbit Sebagian' },
-    { value: 'published', label: 'Terpublikasi' },
-    { value: 'rejected', label: 'Ditolak' },
+    { value: 'submitted', label: 'Menunggu Pemeriksaan' },
+    { value: 'partially_published', label: 'Dalam Pemeriksaan' },
+    { value: 'published', label: 'Terbit' },
 ];
 
-export default function DivisionUploads({
-    batches,
-    instansis = [],
-    divisis = [],
-    filters,
-}: DivisionUploadsProps) {
+export default function DivisionUploads({ batches, instansis = [], divisis = [], filters }: DivisionUploadsProps) {
     const [instansiId, setInstansiId] = useState(filters?.instansi_id ?? 'all');
     const [divisiId, setDivisiId] = useState(filters?.divisi_id ?? 'all');
     const [status, setStatus] = useState(filters?.status ?? 'all');
@@ -82,16 +60,18 @@ export default function DivisionUploads({
     const filteredDivisis =
         instansiId !== 'all' ? divisis.filter((d) => String(d.instansi_id) === instansiId) : divisis;
 
+    const hasActiveFilters = Boolean(instansiId !== 'all' || divisiId !== 'all' || status !== 'all' || search);
+
     return (
-        <AppLayout title="Riwayat Upload Divisi">
-            <Head title="Riwayat Upload Divisi" />
+        <AppLayout title="Riwayat Unggahan Divisi">
+            <Head title="Riwayat Unggahan Divisi" />
 
             <Card>
                 <CardHeader className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
                     <div>
-                        <CardTitle>Riwayat Upload Divisi</CardTitle>
+                        <CardTitle>Riwayat Unggahan Divisi</CardTitle>
                         <CardDescription>
-                            Pantau seluruh riwayat pengajuan dan unggahan data dari setiap divisi secara read-only.
+                            Pantau seluruh riwayat pengajuan dan unggahan data dari setiap divisi.
                         </CardDescription>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -164,7 +144,7 @@ export default function DivisionUploads({
                             <TableRow>
                                 <TableHead className="whitespace-nowrap">Periode</TableHead>
                                 <TableHead>Kawasan / Instansi &amp; Divisi</TableHead>
-                                <TableHead>Template</TableHead>
+                                <TableHead>Templat</TableHead>
                                 <TableHead>Sumber / Berkas</TableHead>
                                 <TableHead>Pengunggah</TableHead>
                                 <TableHead className="whitespace-nowrap">Ringkasan Baris</TableHead>
@@ -175,19 +155,18 @@ export default function DivisionUploads({
                             {batches.data.length === 0 ? (
                                 <TableRow>
                                     <TableCell colSpan={7} className="py-8 text-center text-muted-foreground">
-                                        Tidak ada riwayat upload divisi yang sesuai dengan filter.
+                                        {hasActiveFilters
+                                            ? 'Tidak ada riwayat unggahan yang cocok dengan pencarian atau filter.'
+                                            : 'Belum ada riwayat unggahan divisi.'}
                                     </TableCell>
                                 </TableRow>
                             ) : (
                                 batches.data.map((batch) => {
-                                    const badge = BATCH_STATUS_MAP[batch.status] ?? {
-                                        label: batch.status,
-                                        variant: 'secondary' as const,
-                                    };
+                                    const badge = getBatchStatusMeta(batch.status);
                                     return (
                                         <TableRow key={batch.id}>
-                                            <TableCell className="font-mono text-xs whitespace-nowrap">
-                                                {batch.period_month}
+                                            <TableCell className="text-xs whitespace-nowrap">
+                                                {formatPeriodMonth(batch.period_month)}
                                             </TableCell>
                                             <TableCell className="text-xs">
                                                 <div className="font-medium">
@@ -216,10 +195,19 @@ export default function DivisionUploads({
                                                 {batch.uploader?.name ?? '—'}
                                             </TableCell>
                                             <TableCell className="text-xs whitespace-nowrap">
-                                                <span className="font-medium">{batch.total_rows}</span> total •{' '}
-                                                <span className="text-emerald-700">{batch.valid_rows} valid</span> •{' '}
-                                                <span className="text-amber-700">{batch.flagged_rows} ditandai</span> •{' '}
-                                                <span className="text-primary">{batch.published_rows} terbit</span>
+                                                <span className="font-medium">{formatNumber(batch.total_rows)}</span>{' '}
+                                                total ·{' '}
+                                                <span className="text-emerald-700">
+                                                    {formatNumber(batch.valid_rows)} lolos validasi
+                                                </span>{' '}
+                                                ·{' '}
+                                                <span className="text-destructive">
+                                                    {formatNumber(batch.flagged_rows)} perlu diperbaiki
+                                                </span>{' '}
+                                                ·{' '}
+                                                <span className="text-emerald-800">
+                                                    {formatNumber(batch.published_rows)} terbit
+                                                </span>
                                             </TableCell>
                                             <TableCell className="whitespace-nowrap">
                                                 <Badge variant={badge.variant}>{badge.label}</Badge>

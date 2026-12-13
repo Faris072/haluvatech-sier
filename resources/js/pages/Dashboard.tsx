@@ -1,9 +1,21 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { Bell, Building2, Check, CheckCircle2, Eye, FileClock, Layers, Shield, Users } from 'lucide-react';
+import {
+    AlertTriangle,
+    ArrowUpRight,
+    Bell,
+    Check,
+    CheckCircle2,
+    Database,
+    FileClock,
+    FileSpreadsheet,
+    Layers,
+} from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { formatDateTime, formatNumber, formatPeriodMonth } from '@/lib/format';
+import { formatAuditActionLabel, formatAuditTargetLabel, getReconciliationStatusMeta } from '@/lib/status';
 import AppLayout from '@/layouts/AppLayout';
 import {
     type AuditLog,
@@ -11,7 +23,7 @@ import {
     ENTITY_TYPE_LABELS,
     type EntityType,
     type PeriodReminder,
-    ROLE_LABELS,
+    type RecapDivisionSummary,
     type SharedProps,
 } from '@/types';
 
@@ -20,21 +32,18 @@ interface DashboardProps {
     master_counts?: Partial<Record<EntityType, number>>;
     reconciliation_counts?: DashboardStats['reconciliation_counts'];
     period_status?: DashboardStats['period_status'];
+    divisions?: RecapDivisionSummary[];
     reminders?: PeriodReminder[];
     recent_audit_logs?: AuditLog[];
 }
 
 const ENTITY_TYPES: EntityType[] = ['tenant', 'aset', 'lokasi', 'utilitas'];
 
-const RECONCILIATION_CARDS: {
-    key: keyof NonNullable<DashboardStats['reconciliation_counts']>;
-    label: string;
-    variant: 'success' | 'warning' | 'secondary';
-}[] = [
-    { key: 'clean', label: 'Bersih (Clean)', variant: 'success' },
-    { key: 'conflict', label: 'Konflik', variant: 'warning' },
-    { key: 'needs_evidence', label: 'Butuh Bukti', variant: 'warning' },
-    { key: 'approved', label: 'Disetujui', variant: 'secondary' },
+const RECONCILIATION_KEYS: (keyof NonNullable<DashboardStats['reconciliation_counts']>)[] = [
+    'clean',
+    'conflict',
+    'needs_evidence',
+    'approved',
 ];
 
 export default function Dashboard({
@@ -42,92 +51,150 @@ export default function Dashboard({
     master_counts,
     reconciliation_counts,
     period_status,
+    divisions = [],
     reminders = [],
     recent_audit_logs = [],
 }: DashboardProps) {
     const { props } = usePage<SharedProps>();
-    const user = props.auth?.user;
     const can = props.auth?.can;
 
     const masterCounts = master_counts ?? stats?.master_counts;
     const reconciliationCounts = reconciliation_counts ?? stats?.reconciliation_counts;
     const periodStatus = period_status ?? stats?.period_status;
+    const formattedPeriod = formatPeriodMonth(periodStatus?.period_month);
+
+    const totalDivisions = divisions.length > 0 ? divisions.length : (stats?.divisi_count ?? 0);
+    const submittedDivisions = divisions.filter((d) => d.submitted_batches > 0);
+    const missingDivisions = divisions.filter((d) => d.submitted_batches === 0);
+    const completedDivisions = divisions.filter((d) => d.is_complete);
+
+    const totalPublishedMasters =
+        stats?.total_published_masters ?? ENTITY_TYPES.reduce((sum, type) => sum + (masterCounts?.[type] ?? 0), 0);
+
+    const conflictCount = (reconciliationCounts?.conflict ?? 0) + (reconciliationCounts?.needs_evidence ?? 0);
 
     const markReminderRead = (id: number) => {
         router.post(`/reminders/${id}/read`, {}, { preserveScroll: true });
     };
+
+    const submissionsHref = can?.viewSubmissionFlow ? '/submissions/status' : '/division-uploads';
 
     return (
         <AppLayout title="Dashboard">
             <Head title="Dashboard" />
 
             <div className="space-y-1">
-                <h2 className="text-lg font-semibold tracking-tight">Ringkasan Platform Data</h2>
+                <h2 className="text-lg font-semibold tracking-tight">Ringkasan Kelengkapan &amp; Pengawasan Data</h2>
                 <p className="text-sm text-muted-foreground">
-                    Pantau statistik kawasan/instansi, kelengkapan master data, dan antrean rekonsiliasi terkini.
+                    Pantau kepatuhan pengiriman divisi, status konflik rekonsiliasi, dan data bersama yang telah terbit
+                    {formattedPeriod !== '—' ? ` pada periode ${formattedPeriod}` : ''}.
                 </p>
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <Card>
-                    <CardHeader className="flex flex-row items-center justify-between pb-2">
-                        <CardDescription>Total Kawasan / Instansi</CardDescription>
-                        <Building2 className="size-4 text-muted-foreground" />
-                    </CardHeader>
-                    <CardContent>
-                        <p className="text-2xl font-bold">{stats?.instansi_count ?? '—'}</p>
-                        <p className="mt-1 text-xs text-muted-foreground">Kawasan / Instansi terdaftar</p>
-                    </CardContent>
-                </Card>
+                <Link
+                    href="/recap"
+                    className="group block min-w-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                    <Card className="h-full transition-colors group-hover:border-primary/50">
+                        <CardHeader className="flex flex-row items-center justify-between pb-2">
+                            <CardDescription>Kelengkapan Divisi</CardDescription>
+                            <Layers className="size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
+                        </CardHeader>
+                        <CardContent>
+                            <div className="flex items-baseline justify-between gap-2">
+                                <p className="text-2xl font-bold">
+                                    {formatNumber(submittedDivisions.length)} / {formatNumber(totalDivisions)}
+                                </p>
+                                <ArrowUpRight className="size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+                            </div>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                                {missingDivisions.length > 0
+                                    ? `${formatNumber(missingDivisions.length)} divisi belum mengirim`
+                                    : `${formatNumber(completedDivisions.length)} divisi selesai seluruhnya`}
+                            </p>
+                        </CardContent>
+                    </Card>
+                </Link>
 
-                <Card>
-                    <CardHeader className="flex flex-row items-center justify-between pb-2">
-                        <CardDescription>Total Divisi</CardDescription>
-                        <Layers className="size-4 text-muted-foreground" />
-                    </CardHeader>
-                    <CardContent>
-                        <p className="text-2xl font-bold">{stats?.divisi_count ?? '—'}</p>
-                        <p className="mt-1 text-xs text-muted-foreground">Unit kerja aktif</p>
-                    </CardContent>
-                </Card>
+                <Link
+                    href={submissionsHref}
+                    className="group block min-w-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                    <Card className="h-full transition-colors group-hover:border-primary/50">
+                        <CardHeader className="flex flex-row items-center justify-between pb-2">
+                            <CardDescription>Total Pengajuan</CardDescription>
+                            <FileSpreadsheet className="size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
+                        </CardHeader>
+                        <CardContent>
+                            <div className="flex items-baseline justify-between gap-2">
+                                <p className="text-2xl font-bold">{formatNumber(stats?.total_batches ?? 0)}</p>
+                                <ArrowUpRight className="size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+                            </div>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                                {formatNumber(stats?.submitted_batches ?? 0)} dikirim ·{' '}
+                                {formatNumber(stats?.draft_batches ?? 0)} draf
+                            </p>
+                        </CardContent>
+                    </Card>
+                </Link>
 
-                <Card>
-                    <CardHeader className="flex flex-row items-center justify-between pb-2">
-                        <CardDescription>Pengguna Aktif</CardDescription>
-                        <Users className="size-4 text-muted-foreground" />
-                    </CardHeader>
-                    <CardContent>
-                        <p className="text-2xl font-bold">{stats?.active_users_count ?? '—'}</p>
-                        <p className="mt-1 text-xs text-muted-foreground">Akun dapat mengakses</p>
-                    </CardContent>
-                </Card>
+                <Link
+                    href="/reconciliation?status=conflict"
+                    className="group block min-w-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                    <Card className="h-full transition-colors group-hover:border-primary/50">
+                        <CardHeader className="flex flex-row items-center justify-between pb-2">
+                            <CardDescription>Konflik &amp; Menunggu Bukti</CardDescription>
+                            <AlertTriangle className="size-4 shrink-0 text-orange-600" />
+                        </CardHeader>
+                        <CardContent>
+                            <div className="flex items-baseline justify-between gap-2">
+                                <p className="text-2xl font-bold">{formatNumber(conflictCount)}</p>
+                                <ArrowUpRight className="size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+                            </div>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                                {formatNumber(reconciliationCounts?.conflict ?? 0)} konflik ·{' '}
+                                {formatNumber(reconciliationCounts?.needs_evidence ?? 0)} menunggu bukti
+                            </p>
+                        </CardContent>
+                    </Card>
+                </Link>
 
-                <Card>
-                    <CardHeader className="flex flex-row items-center justify-between pb-2">
-                        <CardDescription>Akses Data Sensitif</CardDescription>
-                        <Eye className="size-4 text-muted-foreground" />
-                    </CardHeader>
-                    <CardContent>
-                        <Badge variant={user?.can_view_sensitive ? 'success' : 'secondary'}>
-                            {user?.can_view_sensitive ? 'Diizinkan' : 'Terbatas'}
-                        </Badge>
-                        <p className="mt-2 text-xs text-muted-foreground">Hak lihat kolom sensitif</p>
-                    </CardContent>
-                </Card>
+                <Link
+                    href="/master-data"
+                    className="group block min-w-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                    <Card className="h-full transition-colors group-hover:border-primary/50">
+                        <CardHeader className="flex flex-row items-center justify-between pb-2">
+                            <CardDescription>Data Bersama Terbit</CardDescription>
+                            <Database className="size-4 shrink-0 text-emerald-700" />
+                        </CardHeader>
+                        <CardContent>
+                            <div className="flex items-baseline justify-between gap-2">
+                                <p className="text-2xl font-bold">{formatNumber(totalPublishedMasters)}</p>
+                                <ArrowUpRight className="size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+                            </div>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                                Rekaman terpublikasi &amp; siap digunakan
+                            </p>
+                        </CardContent>
+                    </Card>
+                </Link>
             </div>
 
-            <div className="grid gap-6 lg:grid-cols-2">
-                <Card>
-                    <CardHeader className="flex flex-row items-center justify-between">
-                        <div>
-                            <CardTitle className="text-base">Ringkasan Master Data</CardTitle>
+            {/* Division completeness & missing divisions */}
+            <div className="grid gap-6 lg:grid-cols-3">
+                <Card className="min-w-0 lg:col-span-2">
+                    <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0">
+                            <CardTitle className="text-base">Progres Kelengkapan Data per Divisi</CardTitle>
                             <CardDescription>
-                                Jumlah rekaman master terpublikasi
-                                {periodStatus?.period_month ? ` • Periode ${periodStatus.period_month}` : ''}
+                                Status pengiriman dan penyelesaian baris pada periode {formattedPeriod}
                             </CardDescription>
                         </div>
                         {periodStatus && (
-                            <Badge variant={periodStatus.is_complete ? 'success' : 'warning'}>
+                            <Badge variant={periodStatus.is_complete ? 'published' : 'warning'} className="self-start">
                                 {periodStatus.is_complete ? (
                                     <span className="flex items-center gap-1">
                                         <CheckCircle2 className="size-3" /> {periodStatus.status_label || 'Lengkap'}
@@ -139,150 +206,287 @@ export default function Dashboard({
                         )}
                     </CardHeader>
                     <CardContent>
+                        {divisions.length === 0 ? (
+                            <p className="py-6 text-center text-sm text-muted-foreground">
+                                Belum ada data divisi aktif yang tercatat untuk periode ini.
+                            </p>
+                        ) : (
+                            <div className="space-y-3.5">
+                                {divisions.map((div) => {
+                                    const hasSubmitted = div.submitted_batches > 0;
+                                    const rowTotal = hasSubmitted ? div.total_rows : 0;
+                                    const conflictRows = hasSubmitted ? div.conflict_rows : 0;
+                                    const publishedRows = hasSubmitted ? div.published_rows : 0;
+                                    const pendingRows = Math.max(0, rowTotal - publishedRows - conflictRows);
+
+                                    const publishedWidth = rowTotal > 0 ? (publishedRows / rowTotal) * 100 : 0;
+                                    const pendingWidth = rowTotal > 0 ? (pendingRows / rowTotal) * 100 : 0;
+                                    const conflictWidth = rowTotal > 0 ? (conflictRows / rowTotal) * 100 : 0;
+
+                                    const divStatus = !hasSubmitted
+                                        ? { label: 'Belum Mengirim', variant: 'destructive' as const }
+                                        : div.is_complete
+                                          ? { label: 'Selesai', variant: 'published' as const }
+                                          : { label: 'Dalam Proses', variant: 'info' as const };
+
+                                    return (
+                                        <div key={div.divisi_id} className="min-w-0 space-y-1.5">
+                                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                                <div className="flex min-w-0 items-center gap-2">
+                                                    <span className="font-mono font-semibold text-foreground">
+                                                        {div.divisi_code}
+                                                    </span>
+                                                    <span className="truncate text-muted-foreground">
+                                                        {div.divisi_name}
+                                                    </span>
+                                                </div>
+                                                <div className="flex shrink-0 items-center gap-2">
+                                                    <span className="text-muted-foreground">
+                                                        {hasSubmitted
+                                                            ? `${formatNumber(publishedRows)}/${formatNumber(rowTotal)} baris terbit`
+                                                            : div.total_rows > 0
+                                                              ? 'Draf belum dikirim'
+                                                              : '0 pengajuan'}
+                                                    </span>
+                                                    <Badge variant={divStatus.variant}>{divStatus.label}</Badge>
+                                                </div>
+                                            </div>
+                                            <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted">
+                                                {rowTotal > 0 && (
+                                                    <>
+                                                        <div
+                                                            className="bg-emerald-700 transition-all"
+                                                            style={{ width: `${publishedWidth}%` }}
+                                                            title={`Terbit: ${publishedRows}`}
+                                                        />
+                                                        <div
+                                                            className="bg-blue-500 transition-all"
+                                                            style={{ width: `${pendingWidth}%` }}
+                                                            title={`Dalam proses: ${pendingRows}`}
+                                                        />
+                                                        <div
+                                                            className="bg-orange-500 transition-all"
+                                                            style={{ width: `${conflictWidth}%` }}
+                                                            title={`Konflik: ${conflictRows}`}
+                                                        />
+                                                    </>
+                                                )}
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+
+                                <div className="flex flex-wrap items-center gap-4 border-t pt-3 text-xs text-muted-foreground">
+                                    <span className="inline-flex items-center gap-1.5">
+                                        <span className="size-2.5 rounded-full bg-emerald-700" />
+                                        Terbit
+                                    </span>
+                                    <span className="inline-flex items-center gap-1.5">
+                                        <span className="size-2.5 rounded-full bg-blue-500" />
+                                        Dalam Proses
+                                    </span>
+                                    <span className="inline-flex items-center gap-1.5">
+                                        <span className="size-2.5 rounded-full bg-orange-500" />
+                                        Konflik
+                                    </span>
+                                </div>
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
+
+                <Card className="min-w-0">
+                    <CardHeader className="flex flex-row items-center justify-between gap-2">
+                        <div className="min-w-0">
+                            <CardTitle className="text-base">Divisi Belum Mengirim</CardTitle>
+                            <CardDescription>Periode {formattedPeriod}</CardDescription>
+                        </div>
+                        <Badge variant={missingDivisions.length > 0 ? 'destructive' : 'published'}>
+                            {formatNumber(missingDivisions.length)} Divisi
+                        </Badge>
+                    </CardHeader>
+                    <CardContent>
+                        {divisions.length === 0 ? (
+                            <p className="py-6 text-center text-sm text-muted-foreground">
+                                Belum ada daftar divisi untuk dievaluasi.
+                            </p>
+                        ) : missingDivisions.length === 0 ? (
+                            <div className="flex flex-col items-center gap-2 py-6 text-center">
+                                <CheckCircle2 className="size-6 text-emerald-700" />
+                                <p className="text-sm font-medium">Seluruh divisi telah mengirim data</p>
+                                <p className="text-xs text-muted-foreground">
+                                    Tidak ada divisi yang tertinggal pada periode {formattedPeriod}.
+                                </p>
+                            </div>
+                        ) : (
+                            <div className="space-y-2.5">
+                                {missingDivisions.map((div) => (
+                                    <div
+                                        key={div.divisi_id}
+                                        className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm"
+                                    >
+                                        <div className="min-w-0">
+                                            <p className="font-medium leading-snug">{div.divisi_name}</p>
+                                            <p className="font-mono text-xs text-muted-foreground">{div.divisi_code}</p>
+                                        </div>
+                                        <Badge variant="destructive" className="shrink-0">
+                                            Belum Mengirim
+                                        </Badge>
+                                    </div>
+                                ))}
+                                <Button variant="outline" size="sm" className="mt-2 w-full" asChild>
+                                    <Link href="/recap">Lihat Rekapitulasi Lengkap</Link>
+                                </Button>
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
+            </div>
+
+            <div className="grid gap-6 lg:grid-cols-2">
+                <Card className="min-w-0">
+                    <CardHeader className="flex flex-row items-center justify-between gap-2">
+                        <div className="min-w-0">
+                            <CardTitle className="text-base">Ringkasan Data Bersama</CardTitle>
+                            <CardDescription>Jumlah rekaman terbit per kategori entitas</CardDescription>
+                        </div>
+                        <Link href="/master-data" className="shrink-0 text-xs font-medium text-primary hover:underline">
+                            Buka Data Bersama
+                        </Link>
+                    </CardHeader>
+                    <CardContent>
                         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                             {ENTITY_TYPES.map((type) => (
-                                <div key={type} className="rounded-lg border p-3">
-                                    <p className="text-xs text-muted-foreground">{ENTITY_TYPE_LABELS[type]}</p>
-                                    <p className="mt-1 text-xl font-bold">{masterCounts?.[type] ?? 0}</p>
-                                </div>
+                                <Link
+                                    key={type}
+                                    href={`/master-data?entity_type=${type}`}
+                                    className="rounded-lg border p-3 transition-colors hover:border-primary/50 hover:bg-muted/30"
+                                >
+                                    <p className="truncate text-xs text-muted-foreground">{ENTITY_TYPE_LABELS[type]}</p>
+                                    <p className="mt-1 text-xl font-bold">{formatNumber(masterCounts?.[type] ?? 0)}</p>
+                                </Link>
                             ))}
                         </div>
                     </CardContent>
                 </Card>
 
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="text-base">Status Antrean Rekonsiliasi</CardTitle>
-                        <CardDescription>Distribusi baris pengajuan pada tahap rekonsiliasi</CardDescription>
+                <Card className="min-w-0">
+                    <CardHeader className="flex flex-row items-center justify-between gap-2">
+                        <div className="min-w-0">
+                            <CardTitle className="text-base">Status Antrean Rekonsiliasi</CardTitle>
+                            <CardDescription>Klik status untuk membuka daftar baris terkait</CardDescription>
+                        </div>
+                        <Link
+                            href="/reconciliation"
+                            className="shrink-0 text-xs font-medium text-primary hover:underline"
+                        >
+                            Buka Rekonsiliasi
+                        </Link>
                     </CardHeader>
                     <CardContent>
                         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                            {RECONCILIATION_CARDS.map((item) => (
-                                <div key={item.key} className="rounded-lg border p-3">
-                                    <Badge variant={item.variant} className="mb-1.5">
-                                        {item.label}
-                                    </Badge>
-                                    <p className="text-xl font-bold">{reconciliationCounts?.[item.key] ?? 0}</p>
-                                </div>
-                            ))}
+                            {RECONCILIATION_KEYS.map((key) => {
+                                const meta = getReconciliationStatusMeta(key);
+                                return (
+                                    <Link
+                                        key={key}
+                                        href={`/reconciliation?status=${key}`}
+                                        className="rounded-lg border p-3 transition-colors hover:border-primary/50 hover:bg-muted/30"
+                                    >
+                                        <Badge variant={meta.variant} className="mb-1.5 max-w-full truncate">
+                                            {meta.label}
+                                        </Badge>
+                                        <p className="text-xl font-bold">
+                                            {formatNumber(reconciliationCounts?.[key] ?? 0)}
+                                        </p>
+                                    </Link>
+                                );
+                            })}
                         </div>
                     </CardContent>
                 </Card>
             </div>
 
-            <Card>
-                <CardHeader className="flex flex-row items-center justify-between">
-                    <div>
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <Bell className="size-4 text-primary" />
-                            Pengingat Periode Belum Dibaca
-                        </CardTitle>
-                        <CardDescription>Notifikasi kelengkapan periode dan permintaan bukti</CardDescription>
-                    </div>
-                    <Badge variant={reminders.length > 0 ? 'warning' : 'secondary'}>
-                        {reminders.length} Belum dibaca
-                    </Badge>
-                </CardHeader>
-                <CardContent>
-                    {reminders.length === 0 ? (
-                        <p className="py-4 text-center text-sm text-muted-foreground">
-                            Tidak ada pengingat yang belum dibaca.
-                        </p>
-                    ) : (
-                        <div className="space-y-3">
-                            {reminders.map((reminder) => (
-                                <div
-                                    key={reminder.id}
-                                    className="flex flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between"
-                                >
-                                    <div className="min-w-0 space-y-1">
-                                        <div className="flex flex-wrap items-center gap-2">
-                                            <Badge variant="outline">{reminder.period_month}</Badge>
-                                            <Badge
-                                                variant={
-                                                    reminder.reminder_type === 'needs_evidence'
-                                                        ? 'warning'
-                                                        : 'secondary'
-                                                }
-                                            >
-                                                {reminder.reminder_type === 'needs_evidence'
-                                                    ? 'Butuh Bukti'
-                                                    : 'Periode Belum Lengkap'}
-                                            </Badge>
-                                            {reminder.divisi && (
-                                                <span className="text-xs font-medium text-muted-foreground">
-                                                    {reminder.divisi.code} — {reminder.divisi.name}
-                                                </span>
-                                            )}
-                                        </div>
-                                        <p className="text-sm">{reminder.message}</p>
-                                    </div>
-                                    <Button
-                                        size="sm"
-                                        variant="outline"
-                                        className="shrink-0"
-                                        onClick={() => markReminderRead(reminder.id)}
-                                    >
-                                        <Check className="size-4" />
-                                        Tandai Dibaca
-                                    </Button>
-                                </div>
-                            ))}
+            <div className="grid gap-6 lg:grid-cols-2">
+                <Card className="min-w-0">
+                    <CardHeader className="flex flex-row items-center justify-between gap-2">
+                        <div className="min-w-0">
+                            <CardTitle className="flex items-center gap-2 text-base">
+                                <Bell className="size-4 shrink-0 text-primary" />
+                                Pengingat Periode Belum Dibaca
+                            </CardTitle>
+                            <CardDescription>Notifikasi kelengkapan periode dan permintaan bukti</CardDescription>
                         </div>
-                    )}
-                </CardContent>
-            </Card>
-
-            <div className="grid gap-6 lg:grid-cols-3">
-                <Card className="lg:col-span-1">
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2 text-base">
-                            <Shield className="size-4 text-primary" />
-                            Identitas Akun
-                        </CardTitle>
-                        <CardDescription>Ringkasan peran dan unit organisasi Anda</CardDescription>
+                        <Badge variant={reminders.length > 0 ? 'warning' : 'secondary'} className="shrink-0">
+                            {formatNumber(reminders.length)} Belum dibaca
+                        </Badge>
                     </CardHeader>
-                    <CardContent className="space-y-3 text-sm">
-                        <div className="flex items-center justify-between border-b pb-2">
-                            <span className="text-muted-foreground">Nama</span>
-                            <span className="font-medium">{user?.name}</span>
-                        </div>
-                        <div className="flex items-center justify-between border-b pb-2">
-                            <span className="text-muted-foreground">Email</span>
-                            <span className="font-medium">{user?.email}</span>
-                        </div>
-                        <div className="flex items-center justify-between border-b pb-2">
-                            <span className="text-muted-foreground">Peran</span>
-                            <Badge>{user ? (ROLE_LABELS[user.role] ?? user.role) : '—'}</Badge>
-                        </div>
-                        <div className="flex items-center justify-between border-b pb-2">
-                            <span className="text-muted-foreground">Kawasan / Instansi</span>
-                            <span className="font-medium">
-                                {user?.instansi
-                                    ? `${user.instansi.code} — ${user.instansi.name}`
-                                    : 'Semua / Tidak terikat'}
-                            </span>
-                        </div>
-                        <div className="flex items-center justify-between">
-                            <span className="text-muted-foreground">Divisi</span>
-                            <span className="font-medium">
-                                {user?.divisi ? `${user.divisi.code} — ${user.divisi.name}` : 'Semua / Tidak terikat'}
-                            </span>
-                        </div>
+                    <CardContent>
+                        {reminders.length === 0 ? (
+                            <p className="py-6 text-center text-sm text-muted-foreground">
+                                Tidak ada pengingat yang belum dibaca.
+                            </p>
+                        ) : (
+                            <div className="space-y-3">
+                                {reminders.map((reminder) => (
+                                    <div
+                                        key={reminder.id}
+                                        className="flex flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between"
+                                    >
+                                        <div className="min-w-0 space-y-1">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <Badge variant="outline">
+                                                    {formatPeriodMonth(reminder.period_month)}
+                                                </Badge>
+                                                <Badge
+                                                    variant={
+                                                        reminder.reminder_type === 'needs_evidence'
+                                                            ? 'warning'
+                                                            : 'secondary'
+                                                    }
+                                                >
+                                                    {reminder.reminder_type === 'needs_evidence'
+                                                        ? 'Menunggu Bukti'
+                                                        : 'Periode Belum Lengkap'}
+                                                </Badge>
+                                                {reminder.divisi && (
+                                                    <span className="truncate text-xs font-medium text-muted-foreground">
+                                                        {reminder.divisi.code} — {reminder.divisi.name}
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <p className="break-words text-sm">{reminder.message}</p>
+                                        </div>
+                                        <Button
+                                            size="sm"
+                                            variant="outline"
+                                            className="shrink-0"
+                                            onClick={() => markReminderRead(reminder.id)}
+                                        >
+                                            <Check className="size-4" />
+                                            Tandai Dibaca
+                                        </Button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                     </CardContent>
                 </Card>
 
                 {can?.viewAuditLogs && (
-                    <Card className="lg:col-span-2">
-                        <CardHeader className="flex flex-row items-center justify-between">
-                            <div>
+                    <Card className="min-w-0">
+                        <CardHeader className="flex flex-row items-center justify-between gap-2">
+                            <div className="min-w-0">
                                 <CardTitle className="flex items-center gap-2 text-base">
-                                    <FileClock className="size-4 text-primary" />
-                                    Aktivitas Audit Terbaru
+                                    <FileClock className="size-4 shrink-0 text-primary" />
+                                    Aktivitas Terbaru
                                 </CardTitle>
-                                <CardDescription>Catatan perubahan terakhir pada sistem</CardDescription>
+                                <CardDescription>Ringkasan aktivitas pengguna dan perubahan sistem</CardDescription>
                             </div>
-                            <Link href="/audit-logs" className="text-sm font-medium text-primary hover:underline">
+                            <Link
+                                href="/audit-logs"
+                                className="shrink-0 text-sm font-medium text-primary hover:underline"
+                            >
                                 Lihat semua
                             </Link>
                         </CardHeader>
@@ -296,22 +500,19 @@ export default function Dashboard({
                                     {recent_audit_logs.map((log) => (
                                         <div
                                             key={log.id}
-                                            className="flex items-center justify-between gap-4 border-b pb-2.5 text-sm last:border-0 last:pb-0"
+                                            className="flex flex-col gap-1 border-b pb-2.5 text-sm last:border-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
                                         >
                                             <div className="min-w-0">
-                                                <div className="flex items-center gap-2">
-                                                    <Badge variant="outline">{log.action}</Badge>
-                                                    <span className="truncate font-medium">
-                                                        {log.target_type}
-                                                        {log.target_id ? ` #${log.target_id}` : ''}
-                                                    </span>
-                                                </div>
+                                                <p className="truncate font-medium text-foreground">
+                                                    {formatAuditActionLabel(log.action)}
+                                                </p>
                                                 <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                                                    Oleh: {log.actor?.name ?? 'Sistem'}
+                                                    {log.actor?.name ?? 'Sistem'} ·{' '}
+                                                    {formatAuditTargetLabel(log.target_type, log.target_id)}
                                                 </p>
                                             </div>
                                             <span className="shrink-0 text-xs text-muted-foreground">
-                                                {new Date(log.created_at).toLocaleString('id-ID')}
+                                                {formatDateTime(log.created_at)}
                                             </span>
                                         </div>
                                     ))}

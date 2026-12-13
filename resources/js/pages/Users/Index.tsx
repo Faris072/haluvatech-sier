@@ -15,6 +15,7 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
+import { IconTooltip } from '@/components/ui/icon-tooltip';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PasswordInput } from '@/components/ui/password-input';
@@ -30,6 +31,13 @@ import {
     type SharedProps,
     type User,
 } from '@/types';
+
+const ROLE_DESCRIPTIONS: Record<Role, string> = {
+    pic_divisi: 'Mengunggah laporan divisi, melengkapi wizard pemetaan kolom, serta mengirim bukti klarifikasi.',
+    pic_master: 'Memeriksa pengajuan divisi, menangani konflik rekonsiliasi, dan menerbitkan data ke data bersama.',
+    admin: 'Mengelola organisasi, templat dokumen, kamus data, pengguna, serta memantau laporan tanpa aksi mutasi pengajuan.',
+    ti: 'Akses penuh seluruh fitur sistem termasuk konfigurasi templat, manajemen pengguna TI, pengajuan, dan rekonsiliasi.',
+};
 
 interface UsersIndexProps {
     users: Paginator<User>;
@@ -174,14 +182,20 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
             <Head title="Manajemen Pengguna" />
 
             <Card>
-                <CardHeader className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-                    <div>
-                        <CardTitle>Daftar Pengguna</CardTitle>
-                        <CardDescription>
-                            Kelola akun pengguna, peran RBAC, akses data sensitif, dan unit organisasi.
-                        </CardDescription>
+                <CardHeader className="space-y-4">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                            <CardTitle>Daftar Pengguna</CardTitle>
+                            <CardDescription>
+                                Kelola akun pengguna, peran dan hak akses, izin data sensitif, serta unit organisasi.
+                            </CardDescription>
+                        </div>
+                        <Button onClick={openCreate} size="sm" className="self-start sm:self-auto">
+                            <Plus className="size-4" />
+                            Tambah Pengguna
+                        </Button>
                     </div>
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         <div className="flex items-center rounded-md border p-0.5">
                             <Button
                                 type="button"
@@ -190,7 +204,7 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                                 className="h-7 px-2.5 text-xs"
                                 onClick={() => setViewTab('all')}
                             >
-                                Semua User
+                                Semua Pengguna
                             </Button>
                             <Button
                                 type="button"
@@ -250,11 +264,6 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                                 Cari
                             </Button>
                         </form>
-
-                        <Button onClick={openCreate} size="sm">
-                            <Plus className="size-4" />
-                            Tambah Pengguna
-                        </Button>
                     </div>
                 </CardHeader>
 
@@ -274,9 +283,12 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                             {displayedUsers.length === 0 ? (
                                 <TableRow>
                                     <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
-                                        {viewTab === 'admin'
-                                            ? 'Tidak ada akun Admin atau TI pada halaman ini.'
-                                            : 'Tidak ada data pengguna.'}
+                                        {search ||
+                                        roleFilter !== 'all' ||
+                                        instansiFilter !== 'all' ||
+                                        viewTab === 'admin'
+                                            ? 'Tidak ada pengguna yang cocok dengan pencarian atau filter yang dipilih.'
+                                            : 'Belum ada data pengguna yang terdaftar.'}
                                     </TableCell>
                                 </TableRow>
                             ) : (
@@ -312,24 +324,40 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                                             </TableCell>
                                             <TableCell className="text-right">
                                                 <div className="flex justify-end gap-1">
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        disabled={!canModify}
-                                                        onClick={() => openEdit(item)}
-                                                        aria-label={`Edit ${item.name}`}
+                                                    <IconTooltip
+                                                        label={
+                                                            canModify ? 'Edit pengguna' : 'Tidak dapat mengubah akun TI'
+                                                        }
                                                     >
-                                                        <Pencil className="size-4" />
-                                                    </Button>
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        disabled={!canModify || isSelf || !item.is_active}
-                                                        onClick={() => setDeactivating(item)}
-                                                        aria-label={`Nonaktifkan ${item.name}`}
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon"
+                                                            disabled={!canModify}
+                                                            onClick={() => openEdit(item)}
+                                                            aria-label={`Edit ${item.name}`}
+                                                        >
+                                                            <Pencil className="size-4" />
+                                                        </Button>
+                                                    </IconTooltip>
+                                                    <IconTooltip
+                                                        label={
+                                                            isSelf
+                                                                ? 'Tidak dapat menonaktifkan akun sendiri'
+                                                                : !item.is_active
+                                                                  ? 'Akun sudah nonaktif'
+                                                                  : 'Nonaktifkan pengguna'
+                                                        }
                                                     >
-                                                        <UserX className="size-4 text-destructive" />
-                                                    </Button>
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon"
+                                                            disabled={!canModify || isSelf || !item.is_active}
+                                                            onClick={() => setDeactivating(item)}
+                                                            aria-label={`Nonaktifkan ${item.name}`}
+                                                        >
+                                                            <UserX className="size-4 text-destructive" />
+                                                        </Button>
+                                                    </IconTooltip>
                                                 </div>
                                             </TableCell>
                                         </TableRow>
@@ -347,7 +375,9 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                 <DialogContent className="sm:max-w-lg">
                     <DialogHeader>
                         <DialogTitle>{editing ? 'Edit Pengguna' : 'Tambah Pengguna'}</DialogTitle>
-                        <DialogDescription>Atur identitas, peran RBAC, dan unit organisasi pengguna.</DialogDescription>
+                        <DialogDescription>
+                            Atur identitas, peran dan hak akses, serta unit organisasi pengguna.
+                        </DialogDescription>
                     </DialogHeader>
                     <form onSubmit={submitForm} className="space-y-4">
                         <div className="grid gap-4 sm:grid-cols-2">
@@ -380,7 +410,7 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                         <div className="grid gap-4 sm:grid-cols-2">
                             <div className="space-y-2">
                                 <Label htmlFor="user-password">
-                                    {editing ? 'Password Baru (Opsional)' : 'Password'}
+                                    {editing ? 'Kata Sandi Baru (Opsional)' : 'Kata Sandi'}
                                 </Label>
                                 <PasswordInput
                                     id="user-password"
@@ -396,7 +426,7 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                             </div>
 
                             <div className="space-y-2">
-                                <Label>Peran (Role)</Label>
+                                <Label>Peran dan Hak Akses</Label>
                                 <SearchableSelect
                                     value={form.data.role}
                                     onValueChange={(value) => form.setData('role', value as Role)}
@@ -406,6 +436,15 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                                 {form.errors.role && <p className="text-xs text-destructive">{form.errors.role}</p>}
                             </div>
                         </div>
+
+                        {form.data.role && ROLE_DESCRIPTIONS[form.data.role] && (
+                            <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                                <span className="font-semibold text-foreground">
+                                    Hak akses {ROLE_LABELS[form.data.role]}:
+                                </span>{' '}
+                                {ROLE_DESCRIPTIONS[form.data.role]}
+                            </div>
+                        )}
 
                         <div className="grid gap-4 sm:grid-cols-2">
                             <div className="space-y-2">
@@ -450,26 +489,33 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                             </div>
                         </div>
 
-                        <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:gap-6">
-                            <div className="flex items-center gap-2">
+                        <div className="space-y-3 rounded-lg border bg-muted/20 p-3">
+                            <div className="flex items-start gap-2.5">
                                 <Checkbox
                                     id="user-sensitive"
+                                    className="mt-0.5"
                                     checked={form.data.can_view_sensitive}
                                     onCheckedChange={(checked) => form.setData('can_view_sensitive', checked === true)}
                                 />
-                                <Label htmlFor="user-sensitive" className="cursor-pointer font-normal">
-                                    Dapat melihat data sensitif
-                                </Label>
+                                <div className="space-y-0.5">
+                                    <Label htmlFor="user-sensitive" className="cursor-pointer font-medium">
+                                        Izinkan melihat data sensitif
+                                    </Label>
+                                    <p className="text-xs text-muted-foreground">
+                                        Konsekuensi: pengguna dapat melihat nilai asli kolom sensitif (seperti nilai
+                                        kontrak atau data rahasia) tanpa sensor pada halaman yang dapat diaksesnya.
+                                    </p>
+                                </div>
                             </div>
 
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2.5 border-t pt-2.5">
                                 <Checkbox
                                     id="user-active"
                                     checked={form.data.is_active}
                                     onCheckedChange={(checked) => form.setData('is_active', checked === true)}
                                 />
                                 <Label htmlFor="user-active" className="cursor-pointer font-normal">
-                                    Akun aktif
+                                    Akun aktif (dapat masuk ke sistem)
                                 </Label>
                             </div>
                         </div>

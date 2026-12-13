@@ -56,6 +56,7 @@ func Show(r *web.Request) *web.Response {
 		"status_label": "Belum lengkap",
 		"is_complete":  false,
 	}
+	var divisions []recap.RecapDivisionSummary
 
 	if user != nil && (user.IsAdminOrTI() || user.InstansiID != nil) {
 		var instansiID *int64
@@ -69,9 +70,15 @@ func Show(r *web.Request) *web.Response {
 		masterCounts = summary.Counts
 		periodStatus["status_label"] = summary.StatusLabel
 		periodStatus["is_complete"] = summary.IsComplete
+		divisions = summary.Divisions
 	}
 
 	reconciliationCounts, err := loadReconciliationCounts(r, user)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	submissionStats, err := loadSubmissionStats(r, user)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -81,16 +88,26 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	totalPublishedMasters := 0
+	for _, c := range masterCounts {
+		totalPublishedMasters += c
+	}
+
 	return inertia.Render("Dashboard", inertia.Props{
 		"stats": map[string]int{
-			"instansi_count":     instansiCount,
-			"divisi_count":       divisiCount,
-			"active_users_count": activeUsersCount,
+			"instansi_count":          instansiCount,
+			"divisi_count":            divisiCount,
+			"active_users_count":      activeUsersCount,
+			"total_batches":           submissionStats["total_batches"],
+			"submitted_batches":       submissionStats["submitted_batches"],
+			"draft_batches":           submissionStats["draft_batches"],
+			"total_published_masters": totalPublishedMasters,
 		},
 		"recent_audit_logs":     recentAuditLogs,
 		"master_counts":         masterCounts,
 		"reconciliation_counts": reconciliationCounts,
 		"period_status":         periodStatus,
+		"divisions":             divisions,
 		"reminders":             reminders,
 	})
 }
@@ -216,4 +233,45 @@ func loadUnreadReminders(ctx context.Context, user *models.User) ([]models.Perio
 	}
 
 	return q.Get(ctx)
+}
+
+func loadSubmissionStats(ctx context.Context, user *models.User) (map[string]int, error) {
+	stats := map[string]int{
+		"total_batches":     0,
+		"submitted_batches": 0,
+		"draft_batches":     0,
+	}
+	if user == nil {
+		return stats, nil
+	}
+
+	q := model.Query[models.ImportBatch]()
+	if !user.IsAdminOrTI() {
+		if user.HasRole(models.RolePicDivisi) {
+			if user.DivisiID == nil {
+				return stats, nil
+			}
+			q = q.WhereEq("divisi_id", *user.DivisiID)
+		} else if user.InstansiID != nil {
+			q = q.WhereEq("instansi_id", *user.InstansiID)
+		} else {
+			return stats, nil
+		}
+	}
+
+	batches, err := q.Get(ctx)
+	if err != nil {
+		return stats, err
+	}
+
+	stats["total_batches"] = len(batches)
+	for _, b := range batches {
+		if b.Status == models.BatchDraft {
+			stats["draft_batches"]++
+		} else {
+			stats["submitted_batches"]++
+		}
+	}
+
+	return stats, nil
 }

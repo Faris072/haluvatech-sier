@@ -1,7 +1,20 @@
 import { Head, router, useForm } from '@inertiajs/react';
-import { BookOpen, Check, FolderPlus, Layers, Lock, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import {
+    AlertTriangle,
+    BookOpen,
+    Check,
+    FolderPlus,
+    Layers,
+    Lock,
+    Pencil,
+    Plus,
+    Search,
+    Trash2,
+    X,
+} from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -13,6 +26,7 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
+import { IconTooltip } from '@/components/ui/icon-tooltip';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
@@ -41,7 +55,7 @@ interface DictionaryIndexProps {
 
 const SCOPE_OPTIONS: SearchableSelectOption[] = [
     { value: 'column', label: 'Nama Kolom' },
-    { value: 'value', label: 'Nilai / Value' },
+    { value: 'value', label: 'Nilai Data' },
 ];
 
 function getSuggestionScope(item: SuggestionDictionary): 'column' | 'value' {
@@ -112,13 +126,7 @@ function formatColumnLabel(key: string): string {
     return key.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-export default function Index({
-    templates,
-    suggestions,
-    categories,
-    activeColumnKeys,
-    filters,
-}: DictionaryIndexProps) {
+export default function Index({ templates, suggestions, categories, activeColumnKeys, filters }: DictionaryIndexProps) {
     const activeKeySet = useMemo(() => {
         const set = new Set<string>(activeColumnKeys ?? []);
         for (const tpl of templates) {
@@ -219,14 +227,59 @@ export default function Index({
         return mergedCategories.filter((c) => {
             if (columnFilter !== 'all' && c.column_key !== columnFilter) return false;
             if (q) {
-                const matchesCat =
-                    c.column_key.toLowerCase().includes(q) || c.display_label.toLowerCase().includes(q);
+                const matchesCat = c.column_key.toLowerCase().includes(q) || c.display_label.toLowerCase().includes(q);
                 const hasMatchingSug = filteredSuggestions.some((s) => s.target_column_key === c.column_key);
                 return matchesCat || hasMatchingSug;
             }
             return true;
         });
     }, [mergedCategories, columnFilter, searchQuery, filteredSuggestions]);
+
+    const [activeTab, setActiveTab] = useState<'suggestions' | 'business'>('suggestions');
+
+    const conflictAnalysis = useMemo(() => {
+        const termTargets = new Map<string, Set<string>>();
+        for (const s of suggestions) {
+            if (s.status === 'disabled') continue;
+            const scope = getSuggestionScope(s);
+            const target =
+                scope === 'value' ? `${s.target_column_key}:${s.source_term.toLowerCase()}` : s.target_column_key;
+            for (const rawTerm of getEffectiveRawTerms(s)) {
+                const norm = rawTerm.trim().toLowerCase();
+                if (!norm) continue;
+                const mapKey = `${scope}::${norm}`;
+                if (!termTargets.has(mapKey)) {
+                    termTargets.set(mapKey, new Set());
+                }
+                termTargets.get(mapKey)!.add(target);
+            }
+        }
+
+        const conflictingTerms = new Set<string>();
+        const suggestionConflicts = new Map<number, string[]>();
+        for (const s of suggestions) {
+            if (s.status === 'disabled') continue;
+            const scope = getSuggestionScope(s);
+            const hits: string[] = [];
+            for (const rawTerm of getEffectiveRawTerms(s)) {
+                const norm = rawTerm.trim().toLowerCase();
+                const mapKey = `${scope}::${norm}`;
+                const targets = termTargets.get(mapKey);
+                if (targets && targets.size > 1) {
+                    conflictingTerms.add(norm);
+                    hits.push(rawTerm);
+                }
+            }
+            if (hits.length > 0) {
+                suggestionConflicts.set(s.id, hits);
+            }
+        }
+        return {
+            totalConflictingRules: suggestionConflicts.size,
+            conflictingTerms: Array.from(conflictingTerms),
+            suggestionConflicts,
+        };
+    }, [suggestions]);
 
     const applyFilters = (nextColumn: string, nextStatus: string, nextScope: string = scopeFilter) => {
         setColumnFilter(nextColumn);
@@ -274,8 +327,7 @@ export default function Index({
             raw_terms: [],
             canonical_target: '',
             target_column_key:
-                defaultColumnKey ??
-                (columnFilter !== 'all' ? columnFilter : (mergedCategories[0]?.column_key ?? '')),
+                defaultColumnKey ?? (columnFilter !== 'all' ? columnFilter : (mergedCategories[0]?.column_key ?? '')),
             scope: scopeFilter === 'value' ? 'value' : 'column',
             status: 'approved',
         });
@@ -358,38 +410,87 @@ export default function Index({
     };
 
     return (
-        <AppLayout title="Kamus Data & Kamus Saran">
-            <Head title="Kamus Data & Kamus Saran" />
+        <AppLayout title="Kamus Data &amp; Saran">
+            <Head title="Kamus Data & Saran" />
 
             <Card>
-                <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                        <CardTitle className="flex items-center gap-2">
-                            <BookOpen className="size-5 text-primary" />
-                            Kamus Data &amp; Kamus Saran
-                        </CardTitle>
-                        <CardDescription>
-                            Kelola kategori kolom standar dan pemetaan istilah header sumber (raw terms) ke kolom
-                            template secara case-insensitive.
-                        </CardDescription>
+                <CardHeader className="space-y-4">
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                            <CardTitle className="flex items-center gap-2">
+                                <BookOpen className="size-5 text-primary" />
+                                Kamus Data Bisnis &amp; Kamus Saran
+                            </CardTitle>
+                            <CardDescription className="mt-1">
+                                {activeTab === 'suggestions'
+                                    ? 'Atur istilah yang memiliki arti sama agar sistem dapat mencocokkan nama kolom dari berbagai divisi secara otomatis.'
+                                    : 'Daftar kolom standar bisnis dari templat dokumen aktif yang menjadi acuan pemetaan data divisi.'}
+                            </CardDescription>
+                        </div>
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                    categoryForm.reset();
+                                    categoryForm.clearErrors();
+                                    setCategoryDialogOpen(true);
+                                }}
+                            >
+                                <FolderPlus className="size-4" />
+                                Tambah Kategori Kolom
+                            </Button>
+                            <Button size="sm" onClick={() => openCreateSuggestion()}>
+                                <Plus className="size-4" />
+                                Tambah Kamus Saran
+                            </Button>
+                        </div>
                     </div>
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+
+                    <div className="flex flex-wrap items-center gap-2 border-b pb-3">
                         <Button
+                            type="button"
                             size="sm"
-                            variant="outline"
-                            onClick={() => {
-                                categoryForm.reset();
-                                categoryForm.clearErrors();
-                                setCategoryDialogOpen(true);
-                            }}
+                            variant={activeTab === 'suggestions' ? 'default' : 'outline'}
+                            onClick={() => setActiveTab('suggestions')}
                         >
-                            <FolderPlus className="size-4" />
-                            Tambah Kategori Kolom
+                            Kamus Saran (Pencocokan Otomatis)
+                            <Badge variant="secondary" className="ml-1.5">
+                                {suggestions.length}
+                            </Badge>
                         </Button>
-                        <Button size="sm" onClick={() => openCreateSuggestion()}>
-                            <Plus className="size-4" />
-                            Tambah Kamus Saran
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant={activeTab === 'business' ? 'default' : 'outline'}
+                            onClick={() => setActiveTab('business')}
+                        >
+                            Kamus Data Bisnis (Kolom Standar)
+                            <Badge variant="secondary" className="ml-1.5">
+                                {mergedCategories.length}
+                            </Badge>
                         </Button>
+                    </div>
+
+                    <div className="rounded-lg border bg-muted/30 px-3.5 py-2.5 text-xs text-muted-foreground">
+                        {activeTab === 'suggestions' ? (
+                            <p>
+                                <span className="font-semibold text-foreground">Contoh penggunaan:</span>{' '}
+                                <span className="font-mono">Nama PT</span>,{' '}
+                                <span className="font-mono">Nama Perusahaan</span>, dan{' '}
+                                <span className="font-mono">Nama Penyewa</span> dapat dikenali sebagai{' '}
+                                <span className="font-semibold text-foreground">Nama Tenant</span> (cakupan{' '}
+                                <em>Nama Kolom</em>), atau <span className="font-mono">Kab. Malang</span> dikenali
+                                sebagai <span className="font-mono">Kabupaten Malang</span> (cakupan <em>Nilai Data</em>
+                                ).
+                            </p>
+                        ) : (
+                            <p>
+                                <span className="font-semibold text-foreground">Fungsi Kamus Data Bisnis:</span>{' '}
+                                Menyediakan daftar kode dan nama kolom standar yang digunakan sebagai target pemetaan
+                                pada saat divisi mengunggah laporan.
+                            </p>
+                        )}
                     </div>
                 </CardHeader>
                 <CardContent>
@@ -407,40 +508,47 @@ export default function Index({
                         <SearchableSelect
                             value={columnFilter}
                             onValueChange={(val) => applyFilters(val, statusFilter, scopeFilter)}
-                            pinnedOptions={[{ value: 'all', label: 'Semua Kolom Template' }]}
+                            pinnedOptions={[{ value: 'all', label: 'Semua Kolom Standar' }]}
                             options={categoryOptions}
                             limit={100}
-                            placeholder="Semua Kolom Template"
+                            placeholder="Semua Kolom Standar"
                             searchPlaceholder="Cari kolom..."
                             className="w-60"
                         />
 
-                        <SearchableSelect
-                            value={statusFilter}
-                            onValueChange={(val) => applyFilters(columnFilter, val, scopeFilter)}
-                            pinnedOptions={[{ value: 'all', label: 'Semua Status' }]}
-                            options={STATUS_SELECT_OPTIONS}
-                            placeholder="Semua Status"
-                            searchPlaceholder="Cari status..."
-                            className="w-48"
-                        />
+                        {activeTab === 'suggestions' && (
+                            <>
+                                <SearchableSelect
+                                    value={statusFilter}
+                                    onValueChange={(val) => applyFilters(columnFilter, val, scopeFilter)}
+                                    pinnedOptions={[{ value: 'all', label: 'Semua Status' }]}
+                                    options={STATUS_SELECT_OPTIONS}
+                                    placeholder="Semua Status"
+                                    searchPlaceholder="Cari status..."
+                                    className="w-48"
+                                />
 
-                        <SearchableSelect
-                            value={scopeFilter}
-                            onValueChange={(val) => applyFilters(columnFilter, statusFilter, val)}
-                            pinnedOptions={[{ value: 'all', label: 'Semua Cakupan' }]}
-                            options={SCOPE_OPTIONS}
-                            placeholder="Semua Cakupan"
-                            searchPlaceholder="Cari cakupan..."
-                            className="w-44"
-                        />
+                                <SearchableSelect
+                                    value={scopeFilter}
+                                    onValueChange={(val) => applyFilters(columnFilter, statusFilter, val)}
+                                    pinnedOptions={[{ value: 'all', label: 'Semua Cakupan' }]}
+                                    options={SCOPE_OPTIONS}
+                                    placeholder="Semua Cakupan"
+                                    searchPlaceholder="Cari cakupan..."
+                                    className="w-44"
+                                />
+                            </>
+                        )}
 
-                        {(columnFilter !== 'all' || statusFilter !== 'all' || scopeFilter !== 'all') && (
+                        {(searchQuery || columnFilter !== 'all' || statusFilter !== 'all' || scopeFilter !== 'all') && (
                             <Button
                                 type="button"
                                 variant="ghost"
                                 size="sm"
-                                onClick={() => applyFilters('all', 'all', 'all')}
+                                onClick={() => {
+                                    setSearchQuery('');
+                                    applyFilters('all', 'all', 'all');
+                                }}
                             >
                                 Reset Filter
                             </Button>
@@ -449,10 +557,102 @@ export default function Index({
                 </CardContent>
             </Card>
 
-            {groupedCategories.length === 0 ? (
+            {conflictAnalysis.totalConflictingRules > 0 && (
+                <Alert variant="destructive">
+                    <AlertTriangle className="size-4" />
+                    <AlertDescription>
+                        <p className="leading-relaxed">
+                            <strong>Deteksi Konflik Aturan:</strong> Ditemukan {conflictAnalysis.totalConflictingRules}{' '}
+                            aturan pencocokan dengan istilah dari berkas yang sama namun mengarah ke target berbeda (
+                            <span className="font-mono">
+                                {conflictAnalysis.conflictingTerms.slice(0, 5).join(', ')}
+                            </span>
+                            {conflictAnalysis.conflictingTerms.length > 5 ? ', ...' : ''}). Periksa baris bertanda{' '}
+                            <strong>Konflik Aturan</strong> di bawah ini.
+                        </p>
+                    </AlertDescription>
+                </Alert>
+            )}
+
+            {activeTab === 'business' ? (
+                <Card>
+                    <CardHeader>
+                        <CardTitle className="text-base">Daftar Kolom Standar Bisnis</CardTitle>
+                        <CardDescription>
+                            Acuan kode kolom, nama kolom, dan jumlah aturan pencocokan yang terhubung.
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent className="p-0">
+                        <Table>
+                            <TableHeader>
+                                <TableRow>
+                                    <TableHead>Kode Kolom</TableHead>
+                                    <TableHead>Nama Kolom</TableHead>
+                                    <TableHead>Status Pemakaian</TableHead>
+                                    <TableHead>Jumlah Aturan Saran</TableHead>
+                                    <TableHead className="text-right">Aksi</TableHead>
+                                </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                                {groupedCategories.length === 0 ? (
+                                    <TableRow>
+                                        <TableCell colSpan={5} className="py-10 text-center text-muted-foreground">
+                                            {mergedCategories.length === 0
+                                                ? 'Belum ada kategori kolom bisnis yang terdaftar.'
+                                                : 'Tidak ada kolom standar yang cocok dengan pencarian atau filter.'}
+                                        </TableCell>
+                                    </TableRow>
+                                ) : (
+                                    groupedCategories.map((cat) => {
+                                        const inActive = Boolean(
+                                            cat.in_active_template || activeKeySet.has(cat.column_key),
+                                        );
+                                        const ruleCount = suggestions.filter(
+                                            (s) => s.target_column_key === cat.column_key,
+                                        ).length;
+                                        return (
+                                            <TableRow key={cat.column_key}>
+                                                <TableCell className="font-mono text-xs">{cat.column_key}</TableCell>
+                                                <TableCell className="font-medium">{cat.display_label}</TableCell>
+                                                <TableCell>
+                                                    {inActive ? (
+                                                        <Badge variant="success" className="gap-1">
+                                                            <Lock className="size-3" />
+                                                            Dipakai Templat Aktif
+                                                        </Badge>
+                                                    ) : (
+                                                        <Badge variant="secondary">Kategori Tambahan</Badge>
+                                                    )}
+                                                </TableCell>
+                                                <TableCell className="text-sm text-muted-foreground">
+                                                    {ruleCount} aturan pencocokan
+                                                </TableCell>
+                                                <TableCell className="text-right">
+                                                    <Button
+                                                        variant="outline"
+                                                        size="sm"
+                                                        onClick={() => {
+                                                            setActiveTab('suggestions');
+                                                            applyFilters(cat.column_key, statusFilter, scopeFilter);
+                                                        }}
+                                                    >
+                                                        Lihat Saran
+                                                    </Button>
+                                                </TableCell>
+                                            </TableRow>
+                                        );
+                                    })
+                                )}
+                            </TableBody>
+                        </Table>
+                    </CardContent>
+                </Card>
+            ) : groupedCategories.length === 0 ? (
                 <Card>
                     <CardContent className="py-10 text-center text-muted-foreground">
-                        Belum ada kategori kolom atau kamus saran untuk filter ini.
+                        {mergedCategories.length === 0
+                            ? 'Belum ada kategori kolom atau aturan kamus saran.'
+                            : 'Tidak ada kamus saran yang cocok dengan pencarian atau filter ini.'}
                     </CardContent>
                 </Card>
             ) : (
@@ -475,7 +675,7 @@ export default function Index({
                                         {inActive && (
                                             <Badge variant="success" className="gap-1">
                                                 <Lock className="size-3" />
-                                                Dipakai Template Aktif
+                                                Dipakai Templat Aktif
                                             </Badge>
                                         )}
                                     </div>
@@ -516,9 +716,9 @@ export default function Index({
                                     <Table>
                                         <TableHeader>
                                             <TableRow>
-                                                <TableHead>Istilah Sumber (Raw Terms)</TableHead>
-                                                <TableHead>Target Standar</TableHead>
-                                                <TableHead>Cakupan</TableHead>
+                                                <TableHead>Istilah dari Berkas</TableHead>
+                                                <TableHead>Kolom Standar</TableHead>
+                                                <TableHead>Cakupan Aturan</TableHead>
                                                 <TableHead>Status</TableHead>
                                                 <TableHead className="text-right">Aksi</TableHead>
                                             </TableRow>
@@ -530,7 +730,9 @@ export default function Index({
                                                         colSpan={5}
                                                         className="py-6 text-center text-muted-foreground"
                                                     >
-                                                        Belum ada istilah sumber yang dipetakan ke kolom ini.
+                                                        {searchQuery || statusFilter !== 'all' || scopeFilter !== 'all'
+                                                            ? 'Tidak ada aturan pencocokan yang cocok dengan filter pada kolom ini.'
+                                                            : 'Belum ada istilah dari berkas yang dipetakan ke kolom ini.'}
                                                     </TableCell>
                                                 </TableRow>
                                             ) : (
@@ -538,15 +740,28 @@ export default function Index({
                                                     const terms = getEffectiveRawTerms(item);
                                                     const statusMeta = getStatusMeta(item.status);
                                                     const itemScope = getSuggestionScope(item);
+                                                    const conflictingHits =
+                                                        conflictAnalysis.suggestionConflicts.get(item.id) ?? [];
 
                                                     return (
-                                                        <TableRow key={item.id}>
+                                                        <TableRow
+                                                            key={item.id}
+                                                            className={
+                                                                conflictingHits.length > 0
+                                                                    ? 'bg-orange-50/50 dark:bg-orange-950/15'
+                                                                    : undefined
+                                                            }
+                                                        >
                                                             <TableCell>
                                                                 <div className="flex flex-wrap gap-1.5">
                                                                     {terms.map((term) => (
                                                                         <Badge
                                                                             key={term}
-                                                                            variant="outline"
+                                                                            variant={
+                                                                                conflictingHits.includes(term)
+                                                                                    ? 'orange'
+                                                                                    : 'outline'
+                                                                            }
                                                                             className="font-mono text-xs"
                                                                         >
                                                                             {term}
@@ -566,50 +781,70 @@ export default function Index({
                                                                 )}
                                                             </TableCell>
                                                             <TableCell className="whitespace-nowrap">
-                                                                <Badge variant={itemScope === 'value' ? 'secondary' : 'outline'}>
-                                                                    {itemScope === 'value' ? 'Nilai / Value' : 'Nama Kolom'}
+                                                                <Badge
+                                                                    variant={
+                                                                        itemScope === 'value' ? 'secondary' : 'outline'
+                                                                    }
+                                                                >
+                                                                    {itemScope === 'value'
+                                                                        ? 'Nilai Data'
+                                                                        : 'Nama Kolom'}
                                                                 </Badge>
                                                             </TableCell>
                                                             <TableCell>
-                                                                <Badge variant={statusMeta.variant}>
-                                                                    {statusMeta.label}
-                                                                </Badge>
+                                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                                    <Badge variant={statusMeta.variant}>
+                                                                        {statusMeta.label}
+                                                                    </Badge>
+                                                                    {conflictingHits.length > 0 && (
+                                                                        <Badge variant="orange">Konflik Aturan</Badge>
+                                                                    )}
+                                                                </div>
                                                             </TableCell>
                                                             <TableCell className="text-right">
                                                                 <div className="flex justify-end gap-1">
                                                                     {item.status !== 'approved' && (
+                                                                        <IconTooltip label="Setujui aturan saran">
+                                                                            <Button
+                                                                                variant="ghost"
+                                                                                size="icon"
+                                                                                onClick={() =>
+                                                                                    updateSuggestionStatus(
+                                                                                        item,
+                                                                                        'approved',
+                                                                                    )
+                                                                                }
+                                                                                aria-label={`Setujui ${terms[0] ?? item.source_term}`}
+                                                                            >
+                                                                                <Check className="size-4 text-emerald-600" />
+                                                                            </Button>
+                                                                        </IconTooltip>
+                                                                    )}
+                                                                    <IconTooltip label="Edit aturan saran">
+                                                                        <Button
+                                                                            variant="ghost"
+                                                                            size="icon"
+                                                                            onClick={() => openEditSuggestion(item)}
+                                                                            aria-label={`Edit ${terms[0] ?? item.source_term}`}
+                                                                        >
+                                                                            <Pencil className="size-4" />
+                                                                        </Button>
+                                                                    </IconTooltip>
+                                                                    <IconTooltip label="Hapus aturan saran">
                                                                         <Button
                                                                             variant="ghost"
                                                                             size="icon"
                                                                             onClick={() =>
-                                                                                updateSuggestionStatus(item, 'approved')
+                                                                                router.delete(
+                                                                                    `/dictionary/suggestions/${item.id}`,
+                                                                                    { preserveScroll: true },
+                                                                                )
                                                                             }
-                                                                            aria-label={`Setujui ${terms[0] ?? item.source_term}`}
+                                                                            aria-label={`Hapus ${terms[0] ?? item.source_term}`}
                                                                         >
-                                                                            <Check className="size-4 text-emerald-600" />
+                                                                            <Trash2 className="size-4 text-destructive" />
                                                                         </Button>
-                                                                    )}
-                                                                    <Button
-                                                                        variant="ghost"
-                                                                        size="icon"
-                                                                        onClick={() => openEditSuggestion(item)}
-                                                                        aria-label={`Edit ${terms[0] ?? item.source_term}`}
-                                                                    >
-                                                                        <Pencil className="size-4" />
-                                                                    </Button>
-                                                                    <Button
-                                                                        variant="ghost"
-                                                                        size="icon"
-                                                                        onClick={() =>
-                                                                            router.delete(
-                                                                                `/dictionary/suggestions/${item.id}`,
-                                                                                { preserveScroll: true },
-                                                                            )
-                                                                        }
-                                                                        aria-label={`Hapus ${terms[0] ?? item.source_term}`}
-                                                                    >
-                                                                        <Trash2 className="size-4 text-destructive" />
-                                                                    </Button>
+                                                                    </IconTooltip>
                                                                 </div>
                                                             </TableCell>
                                                         </TableRow>
@@ -635,7 +870,7 @@ export default function Index({
                     </DialogHeader>
                     <form onSubmit={submitCategory} className="space-y-4">
                         <div className="space-y-2">
-                            <Label htmlFor="cat-key">Key Kolom Standar</Label>
+                            <Label htmlFor="cat-key">Kode Kolom Standar</Label>
                             <Input
                                 id="cat-key"
                                 value={categoryForm.data.column_key}
@@ -648,7 +883,7 @@ export default function Index({
                             )}
                         </div>
                         <div className="space-y-2">
-                            <Label htmlFor="cat-label">Label Tampil</Label>
+                            <Label htmlFor="cat-label">Nama Kolom</Label>
                             <Input
                                 id="cat-label"
                                 value={categoryForm.data.display_label}
@@ -682,13 +917,13 @@ export default function Index({
                     <form onSubmit={submitSuggestion} className="space-y-4">
                         <div className="grid gap-4 sm:grid-cols-2">
                             <div className="space-y-2">
-                                <Label>Kolom Template Standar</Label>
+                                <Label>Kolom Standar</Label>
                                 <SearchableSelect
                                     value={suggestionForm.data.target_column_key}
                                     onValueChange={(v) => suggestionForm.setData('target_column_key', v)}
                                     options={categoryOptions}
                                     limit={100}
-                                    placeholder="Pilih kolom target..."
+                                    placeholder="Pilih kolom standar..."
                                     searchPlaceholder="Cari kolom..."
                                     aria-invalid={Boolean(suggestionForm.errors.target_column_key)}
                                 />
@@ -716,13 +951,18 @@ export default function Index({
                         </div>
 
                         <div className="space-y-2">
-                            <Label>Cakupan Aturan (Scope)</Label>
+                            <Label>Cakupan Aturan</Label>
                             <SearchableSelect
                                 value={suggestionForm.data.scope}
                                 onValueChange={(v) => suggestionForm.setData('scope', v as 'column' | 'value')}
                                 options={SCOPE_OPTIONS}
                                 placeholder="Pilih cakupan..."
                             />
+                            <p className="text-xs text-muted-foreground">
+                                {suggestionForm.data.scope === 'value'
+                                    ? 'Contoh: istilah "Kab. Malang" atau "Malang Kab" diseragamkan menjadi "Kabupaten Malang".'
+                                    : 'Contoh: header "Nama PT" atau "Nama Perusahaan" otomatis dikenali sebagai kolom standar.'}
+                            </p>
                         </div>
 
                         {suggestionForm.data.scope === 'value' && (
@@ -742,7 +982,7 @@ export default function Index({
                         )}
 
                         <div className="space-y-2">
-                            <Label htmlFor="sug-raw-terms">Istilah Sumber / Raw Terms</Label>
+                            <Label htmlFor="sug-raw-terms">Istilah dari Berkas</Label>
                             <div className="flex flex-wrap items-center gap-1.5 rounded-md border bg-background px-2.5 py-2 focus-within:ring-2 focus-within:ring-ring">
                                 {suggestionForm.data.raw_terms.map((term) => (
                                     <Badge key={term} variant="secondary" className="gap-1 font-mono text-xs">

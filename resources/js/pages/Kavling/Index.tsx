@@ -41,11 +41,7 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
     });
 
     const applySearch = (nextSearch: string) => {
-        router.get(
-            '/kavlings',
-            { search: nextSearch || undefined },
-            { preserveState: true, replace: true },
-        );
+        router.get('/kavlings', { search: nextSearch || undefined }, { preserveState: true, replace: true });
     };
 
     const handleSearch = (e: FormEvent) => {
@@ -113,7 +109,8 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
                     <div>
                         <CardTitle>Daftar Kavling</CardTitle>
                         <CardDescription>
-                            Kelola data master kavling dan lokasi di kawasan SIER sebagai referensi validasi laporan divisi.
+                            Kelola data master kavling dan lokasi di kawasan SIER sebagai referensi validasi laporan
+                            divisi.
                         </CardDescription>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">

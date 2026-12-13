@@ -41,11 +41,7 @@ export default function Index({ tenants, filters }: TenantIndexProps) {
     });
 
     const applySearch = (nextSearch: string) => {
-        router.get(
-            '/tenants',
-            { search: nextSearch || undefined },
-            { preserveState: true, replace: true },
-        );
+        router.get('/tenants', { search: nextSearch || undefined }, { preserveState: true, replace: true });
     };
 
     const handleSearch = (e: FormEvent) => {
@@ -113,7 +109,8 @@ export default function Index({ tenants, filters }: TenantIndexProps) {
                     <div>
                         <CardTitle>Daftar Tenant</CardTitle>
                         <CardDescription>
-                            Kelola data master perusahaan penyewa (tenant) resmi di kawasan SIER sebagai acuan validasi laporan divisi.
+                            Kelola data master perusahaan penyewa (tenant) resmi di kawasan SIER sebagai acuan validasi
+                            laporan divisi.
                         </CardDescription>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">

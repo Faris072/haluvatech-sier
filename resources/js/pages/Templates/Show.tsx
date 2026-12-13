@@ -1,15 +1,8 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import {
-    ArrowLeft,
-    Copy,
-    Pencil,
-    Plus,
-    Power,
-    TableProperties,
-    Trash2,
-} from 'lucide-react';
+import { ArrowLeft, Copy, Pencil, Plus, Power, Search, TableProperties, Trash2 } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -22,11 +15,13 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
+import { IconTooltip } from '@/components/ui/icon-tooltip';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
+import { formatDateTime } from '@/lib/format';
 import {
     type ColumnDataType,
     type DataDictionaryColumn,
@@ -101,6 +96,23 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
     const [columnDialogOpen, setColumnDialogOpen] = useState(false);
     const [editingColumn, setEditingColumn] = useState<DataDictionaryColumn | null>(null);
     const [deletingColumn, setDeletingColumn] = useState<DataDictionaryColumn | null>(null);
+
+    const [colSearch, setColSearch] = useState('');
+    const [colTypeFilter, setColTypeFilter] = useState('all');
+    const [colRuleFilter, setColRuleFilter] = useState('all');
+
+    const filteredColumns = useMemo(() => {
+        const q = colSearch.trim().toLowerCase();
+        return columns.filter((col) => {
+            if (colTypeFilter !== 'all' && col.data_type !== colTypeFilter) return false;
+            if (colRuleFilter === 'required' && !col.is_required) return false;
+            if (colRuleFilter === 'optional' && col.is_required) return false;
+            if (colRuleFilter === 'sensitive' && !col.is_sensitive) return false;
+            if (colRuleFilter === 'unique' && !col.is_unique_key) return false;
+            if (!q) return true;
+            return col.column_key.toLowerCase().includes(q) || col.display_label.toLowerCase().includes(q);
+        });
+    }, [columns, colSearch, colTypeFilter, colRuleFilter]);
 
     const versionForm = useForm({
         entity_type: template.entity_type,
@@ -374,7 +386,8 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
                             <CardDescription>
                                 {template.description?.trim()
                                     ? template.description
-                                    : 'Tidak ada keterangan tambahan untuk versi template ini.'}
+                                    : 'Tidak ada catatan perubahan untuk versi templat ini.'}{' '}
+                                · Diperbarui {formatDateTime(template.updated_at || template.created_at)}
                             </CardDescription>
                         </div>
 
@@ -405,7 +418,7 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
                     {columns.length > 0 && (
                         <CardContent className="border-t pt-4">
                             <p className="mb-2 text-xs font-medium text-muted-foreground">
-                                Preview Urutan Header Kolom Dokumen ({columns.length} kolom)
+                                Pratinjau Kolom ({columns.length} kolom)
                             </p>
                             <div className="flex gap-2 overflow-x-auto pb-1">
                                 {columns.map((col, idx) => (
@@ -438,21 +451,72 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
                 </Card>
 
                 <Card>
-                    <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div>
-                            <CardTitle className="flex items-center gap-2 text-base">
-                                <TableProperties className="size-4 text-primary" />
-                                Pengaturan Kolom Template Dokumen
-                            </CardTitle>
-                            <CardDescription>
-                                Definisikan key kolom, label header dokumen, tipe data, aturan validasi, dan urutan
-                                kolom untuk versi ini.
-                            </CardDescription>
+                    <CardHeader className="space-y-4">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div>
+                                <CardTitle className="flex items-center gap-2 text-base">
+                                    <TableProperties className="size-4 text-primary" />
+                                    Pengaturan Kolom Templat Dokumen
+                                </CardTitle>
+                                <CardDescription>
+                                    Definisikan kode kolom, nama kolom, tipe data, aturan validasi, dan urutan kolom
+                                    untuk versi ini.
+                                </CardDescription>
+                            </div>
+                            <Button size="sm" onClick={openAddColumn}>
+                                <Plus className="size-4" />
+                                Tambah Kolom
+                            </Button>
                         </div>
-                        <Button size="sm" onClick={openAddColumn}>
-                            <Plus className="size-4" />
-                            Tambah Kolom
-                        </Button>
+
+                        {columns.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-2">
+                                <div className="relative w-full sm:w-64">
+                                    <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground" />
+                                    <Input
+                                        value={colSearch}
+                                        onChange={(e) => setColSearch(e.target.value)}
+                                        placeholder="Cari kode atau nama kolom..."
+                                        className="pl-9"
+                                    />
+                                </div>
+                                <SearchableSelect
+                                    value={colTypeFilter}
+                                    onValueChange={setColTypeFilter}
+                                    pinnedOptions={[{ value: 'all', label: 'Semua Tipe Data' }]}
+                                    options={DATA_TYPE_OPTIONS}
+                                    placeholder="Semua Tipe Data"
+                                    className="w-44"
+                                />
+                                <SearchableSelect
+                                    value={colRuleFilter}
+                                    onValueChange={setColRuleFilter}
+                                    pinnedOptions={[{ value: 'all', label: 'Semua Aturan' }]}
+                                    options={[
+                                        { value: 'required', label: 'Wajib Diisi' },
+                                        { value: 'optional', label: 'Opsional' },
+                                        { value: 'unique', label: 'Kunci Unik' },
+                                        { value: 'sensitive', label: 'Data Sensitif' },
+                                    ]}
+                                    placeholder="Semua Aturan"
+                                    className="w-44"
+                                />
+                                {(colSearch || colTypeFilter !== 'all' || colRuleFilter !== 'all') && (
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => {
+                                            setColSearch('');
+                                            setColTypeFilter('all');
+                                            setColRuleFilter('all');
+                                        }}
+                                    >
+                                        Reset Filter
+                                    </Button>
+                                )}
+                            </div>
+                        )}
                     </CardHeader>
 
                     <CardContent className="p-0">
@@ -460,25 +524,31 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
                             <TableHeader>
                                 <TableRow>
                                     <TableHead className="w-20">Urutan</TableHead>
-                                    <TableHead>Key Kolom</TableHead>
-                                    <TableHead>Label Header</TableHead>
-                                    <TableHead>Tipe & Validasi</TableHead>
+                                    <TableHead>Kode Kolom</TableHead>
+                                    <TableHead>Nama Kolom</TableHead>
+                                    <TableHead>Tipe &amp; Validasi</TableHead>
                                     <TableHead>Aturan</TableHead>
-                                    <TableHead>Divisi & Relasi</TableHead>
+                                    <TableHead>Divisi &amp; Relasi</TableHead>
                                     <TableHead className="text-right">Aksi</TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
-                                {columns.length === 0 ? (
+                                {filteredColumns.length === 0 ? (
                                     <TableRow>
                                         <TableCell colSpan={7} className="py-12 text-center text-muted-foreground">
-                                            Belum ada kolom yang diatur pada versi template ini. Klik{' '}
-                                            <span className="font-medium text-foreground">Tambah Kolom</span> untuk
-                                            mulai menyusun struktur dokumen.
+                                            {columns.length === 0 ? (
+                                                <>
+                                                    Belum ada kolom yang diatur pada versi templat ini. Klik{' '}
+                                                    <span className="font-medium text-foreground">Tambah Kolom</span>{' '}
+                                                    untuk mulai menyusun struktur dokumen.
+                                                </>
+                                            ) : (
+                                                'Tidak ada kolom yang cocok dengan pencarian atau filter.'
+                                            )}
                                         </TableCell>
                                     </TableRow>
                                 ) : (
-                                    columns.map((col) => (
+                                    filteredColumns.map((col) => (
                                         <TableRow key={col.id}>
                                             <TableCell className="font-mono text-xs text-muted-foreground">
                                                 #{col.sort_order}
@@ -541,9 +611,7 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
                                                     {col.is_unique_key && <Badge variant="default">Kunci Unik</Badge>}
                                                     {col.is_sensitive && <Badge variant="warning">Sensitif</Badge>}
                                                     {!col.is_required && !col.is_unique_key && !col.is_sensitive && (
-                                                        <span className="text-xs text-muted-foreground">
-                                                            Nullable / Opsional
-                                                        </span>
+                                                        <span className="text-xs text-muted-foreground">Opsional</span>
                                                     )}
                                                 </div>
                                             </TableCell>
@@ -563,22 +631,26 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
                                             </TableCell>
                                             <TableCell className="text-right">
                                                 <div className="flex justify-end gap-1">
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        onClick={() => openEditColumn(col)}
-                                                        aria-label={`Edit kolom ${col.column_key}`}
-                                                    >
-                                                        <Pencil className="size-4" />
-                                                    </Button>
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        onClick={() => setDeletingColumn(col)}
-                                                        aria-label={`Hapus kolom ${col.column_key}`}
-                                                    >
-                                                        <Trash2 className="size-4 text-destructive" />
-                                                    </Button>
+                                                    <IconTooltip label="Edit kolom">
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon"
+                                                            onClick={() => openEditColumn(col)}
+                                                            aria-label={`Edit kolom ${col.column_key}`}
+                                                        >
+                                                            <Pencil className="size-4" />
+                                                        </Button>
+                                                    </IconTooltip>
+                                                    <IconTooltip label="Hapus kolom">
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon"
+                                                            onClick={() => setDeletingColumn(col)}
+                                                            aria-label={`Hapus kolom ${col.column_key}`}
+                                                        >
+                                                            <Trash2 className="size-4 text-destructive" />
+                                                        </Button>
+                                                    </IconTooltip>
                                                 </div>
                                             </TableCell>
                                         </TableRow>
@@ -698,7 +770,7 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
                     <form onSubmit={submitColumn} className="space-y-4">
                         <div className="grid gap-4 sm:grid-cols-2">
                             <div className="space-y-2">
-                                <Label htmlFor="col-key">Key Kolom</Label>
+                                <Label htmlFor="col-key">Kode Kolom</Label>
                                 <Input
                                     id="col-key"
                                     value={columnForm.data.column_key}
@@ -711,7 +783,7 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
                                 )}
                             </div>
                             <div className="space-y-2">
-                                <Label htmlFor="col-label">Label Header Dokumen</Label>
+                                <Label htmlFor="col-label">Nama Kolom</Label>
                                 <Input
                                     id="col-label"
                                     value={columnForm.data.display_label}
@@ -826,9 +898,7 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
                                 <Checkbox
                                     id="col-unique"
                                     checked={columnForm.data.is_unique_key}
-                                    onCheckedChange={(checked) =>
-                                        columnForm.setData('is_unique_key', checked === true)
-                                    }
+                                    onCheckedChange={(checked) => columnForm.setData('is_unique_key', checked === true)}
                                 />
                                 <Label htmlFor="col-unique" className="cursor-pointer font-normal">
                                     Kunci unik
@@ -838,9 +908,7 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
                                 <Checkbox
                                     id="col-sensitive"
                                     checked={columnForm.data.is_sensitive}
-                                    onCheckedChange={(checked) =>
-                                        columnForm.setData('is_sensitive', checked === true)
-                                    }
+                                    onCheckedChange={(checked) => columnForm.setData('is_sensitive', checked === true)}
                                 />
                                 <Label htmlFor="col-sensitive" className="cursor-pointer font-normal">
                                     Data sensitif
@@ -887,14 +955,22 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
             >
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>Konfirmasi Aktivasi Versi Template</DialogTitle>
+                        <DialogTitle>Konfirmasi Aktivasi Versi Templat</DialogTitle>
                         <DialogDescription>
                             Anda akan mengaktifkan{' '}
                             <span className="font-semibold text-foreground">{template.name}</span> (v
-                            {template.version}). Versi template yang sedang aktif saat ini akan otomatis diarsipkan dan
-                            seluruh dokumen baru akan mengikuti struktur kolom versi ini.
+                            {template.version}). Versi templat yang sedang aktif saat ini akan otomatis diarsipkan,
+                            sedangkan data pengajuan dan data bersama terdahulu tetap tersimpan dan dapat diakses.
                         </DialogDescription>
                     </DialogHeader>
+                    {columns.length === 0 && (
+                        <Alert variant="destructive">
+                            <AlertDescription>
+                                <strong>Peringatan:</strong> Templat ini belum memiliki kolom. Mengaktifkan templat
+                                kosong dapat menghambat divisi saat mengunggah laporan standar.
+                            </AlertDescription>
+                        </Alert>
+                    )}
                     <div className="flex items-start gap-2.5 rounded-md border bg-muted/30 p-3">
                         <Checkbox
                             id="confirm-activate-show"
@@ -902,8 +978,8 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
                             onCheckedChange={(checked) => setActivateConfirmed(checked === true)}
                         />
                         <Label htmlFor="confirm-activate-show" className="cursor-pointer text-xs leading-relaxed">
-                            Saya memahami bahwa versi template aktif sebelumnya akan diarsipkan dan versi ini akan
-                            digunakan sebagai standar aktif.
+                            Saya memahami bahwa versi templat aktif sebelumnya akan diarsipkan dan versi ini akan
+                            digunakan sebagai standar aktif untuk pengajuan berikutnya.
                         </Label>
                     </div>
                     <DialogFooter>

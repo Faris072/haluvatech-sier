@@ -368,6 +368,10 @@ export interface DashboardStats {
     instansi_count?: number;
     divisi_count?: number;
     active_users_count?: number;
+    total_batches?: number;
+    submitted_batches?: number;
+    draft_batches?: number;
+    total_published_masters?: number;
     master_counts?: Partial<Record<EntityType, number>>;
     reconciliation_counts?: {
         clean?: number;

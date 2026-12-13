@@ -142,9 +142,7 @@ export default function Index({ records, entityTypes, templates, activeTemplate,
                                     dynamicColumns.map((col) => (
                                         <TableHead key={col.id} className="whitespace-nowrap">
                                             {col.display_label}
-                                            {col.is_sensitive && (
-                                                <Lock className="ml-1 inline size-3 text-amber-600" />
-                                            )}
+                                            {col.is_sensitive && <Lock className="ml-1 inline size-3 text-amber-600" />}
                                         </TableHead>
                                     ))
                                 ) : (
@@ -158,7 +156,10 @@ export default function Index({ records, entityTypes, templates, activeTemplate,
                         <TableBody>
                             {records.data.length === 0 ? (
                                 <TableRow>
-                                    <TableCell colSpan={tableColSpan} className="py-8 text-center text-muted-foreground">
+                                    <TableCell
+                                        colSpan={tableColSpan}
+                                        className="py-8 text-center text-muted-foreground"
+                                    >
                                         Belum ada master data terpublikasi untuk template ini.
                                     </TableCell>
                                 </TableRow>
@@ -181,7 +182,9 @@ export default function Index({ records, entityTypes, templates, activeTemplate,
                                                     >
                                                         {col.is_sensitive ? (
                                                             canViewSensitive ? (
-                                                                rawVal !== undefined && rawVal !== null && rawVal !== '' ? (
+                                                                rawVal !== undefined &&
+                                                                rawVal !== null &&
+                                                                rawVal !== '' ? (
                                                                     String(rawVal)
                                                                 ) : (
                                                                     '—'
@@ -205,7 +208,9 @@ export default function Index({ records, entityTypes, templates, activeTemplate,
                                                 <TableCell className="font-mono text-xs whitespace-nowrap">
                                                     {rec.master_code}
                                                 </TableCell>
-                                                <TableCell className="max-w-xs truncate font-medium">{rec.name}</TableCell>
+                                                <TableCell className="max-w-xs truncate font-medium">
+                                                    {rec.name}
+                                                </TableCell>
                                             </>
                                         )}
                                     </TableRow>

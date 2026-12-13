@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -24,11 +25,13 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
+import { IconTooltip } from '@/components/ui/icon-tooltip';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
+import { formatDateTime } from '@/lib/format';
 import { type DataDictionaryTemplate } from '@/types';
 
 interface TemplatesIndexProps {
@@ -169,17 +172,18 @@ export default function Index({ templates }: TemplatesIndexProps) {
     };
 
     return (
-        <AppLayout title="Template Dokumen">
-            <Head title="Template Dokumen" />
+        <AppLayout title="Templat Dokumen">
+            <Head title="Templat Dokumen" />
 
             <div className="space-y-6">
                 <Card>
                     <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                         <div>
-                            <CardTitle>Versioning Template Dokumen</CardTitle>
+                            <CardTitle>Versi Templat Dokumen</CardTitle>
                             <CardDescription>
-                                Kelola daftar versi template dokumen Master Data dan tentukan versi aktif. Buka detail
-                                versi untuk mengatur format kolom-kolom dokumen.
+                                Kelola daftar versi templat dokumen data bersama dan tentukan versi aktif. Pergantian
+                                versi aktif hanya berlaku untuk pengajuan baru dan tidak menghapus akses ke data
+                                terdahulu.
                             </CardDescription>
                         </div>
                         <Button size="sm" className="shrink-0" onClick={openCreateTemplate}>
@@ -193,7 +197,7 @@ export default function Index({ templates }: TemplatesIndexProps) {
                             <div className="flex items-center gap-3 rounded-lg border bg-muted/20 px-4 py-3">
                                 <FileSpreadsheet className="size-5 text-primary" />
                                 <div>
-                                    <p className="text-xs text-muted-foreground">Total Versi Template</p>
+                                    <p className="text-xs text-muted-foreground">Total Versi Templat</p>
                                     <p className="text-lg font-semibold">{stats.total}</p>
                                 </div>
                             </div>
@@ -253,7 +257,7 @@ export default function Index({ templates }: TemplatesIndexProps) {
                             <TableHeader>
                                 <TableRow>
                                     <TableHead className="w-20">Versi</TableHead>
-                                    <TableHead>Nama Template</TableHead>
+                                    <TableHead>Nama Templat &amp; Riwayat</TableHead>
                                     <TableHead>Kolom</TableHead>
                                     <TableHead>Status</TableHead>
                                     <TableHead className="text-right">Aksi</TableHead>
@@ -263,9 +267,15 @@ export default function Index({ templates }: TemplatesIndexProps) {
                                 {filteredTemplates.length === 0 ? (
                                     <TableRow>
                                         <TableCell colSpan={5} className="py-12 text-center text-muted-foreground">
-                                            Belum ada versi template dokumen. Klik{' '}
-                                            <span className="font-medium text-foreground">Buat Versi Baru</span> untuk
-                                            memulai.
+                                            {templates.length === 0 ? (
+                                                <>
+                                                    Belum ada versi templat dokumen. Klik{' '}
+                                                    <span className="font-medium text-foreground">Buat Versi Baru</span>{' '}
+                                                    untuk memulai.
+                                                </>
+                                            ) : (
+                                                'Tidak ada versi templat yang cocok dengan pencarian atau filter.'
+                                            )}
                                         </TableCell>
                                     </TableRow>
                                 ) : (
@@ -286,7 +296,10 @@ export default function Index({ templates }: TemplatesIndexProps) {
                                                 <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
                                                     {tpl.description?.trim()
                                                         ? tpl.description
-                                                        : 'Tidak ada keterangan tambahan.'}
+                                                        : 'Tidak ada catatan perubahan.'}
+                                                </p>
+                                                <p className="mt-0.5 text-[11px] text-muted-foreground/80">
+                                                    Diperbarui {formatDateTime(tpl.updated_at || tpl.created_at)}
                                                 </p>
                                             </TableCell>
                                             <TableCell>
@@ -321,34 +334,39 @@ export default function Index({ templates }: TemplatesIndexProps) {
                                                             Aktifkan
                                                         </Button>
                                                     )}
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        onClick={() => openEditTemplate(tpl)}
-                                                        aria-label={`Edit versi ${tpl.name}`}
-                                                    >
-                                                        <Pencil className="size-4" />
-                                                    </Button>
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        disabled={tpl.is_active}
-                                                        onClick={() => setDeletingTemplate(tpl)}
-                                                        aria-label={`Hapus versi ${tpl.name}`}
-                                                        title={
+                                                    <IconTooltip label="Edit informasi versi">
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon"
+                                                            onClick={() => openEditTemplate(tpl)}
+                                                            aria-label={`Edit versi ${tpl.name}`}
+                                                        >
+                                                            <Pencil className="size-4" />
+                                                        </Button>
+                                                    </IconTooltip>
+                                                    <IconTooltip
+                                                        label={
                                                             tpl.is_active
                                                                 ? 'Versi aktif tidak dapat dihapus'
                                                                 : 'Hapus versi'
                                                         }
                                                     >
-                                                        <Trash2
-                                                            className={
-                                                                tpl.is_active
-                                                                    ? 'size-4 text-muted-foreground/40'
-                                                                    : 'size-4 text-destructive'
-                                                            }
-                                                        />
-                                                    </Button>
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon"
+                                                            disabled={tpl.is_active}
+                                                            onClick={() => setDeletingTemplate(tpl)}
+                                                            aria-label={`Hapus versi ${tpl.name}`}
+                                                        >
+                                                            <Trash2
+                                                                className={
+                                                                    tpl.is_active
+                                                                        ? 'size-4 text-muted-foreground/40'
+                                                                        : 'size-4 text-destructive'
+                                                                }
+                                                            />
+                                                        </Button>
+                                                    </IconTooltip>
                                                 </div>
                                             </TableCell>
                                         </TableRow>
@@ -428,8 +446,8 @@ export default function Index({ templates }: TemplatesIndexProps) {
                     <DialogHeader>
                         <DialogTitle>Hapus Versi Template</DialogTitle>
                         <DialogDescription>
-                            Yakin ingin menghapus versi{' '}
-                            <span className="font-semibold">{deletingTemplate?.name}</span> (v
+                            Yakin ingin menghapus versi <span className="font-semibold">{deletingTemplate?.name}</span>{' '}
+                            (v
                             {deletingTemplate?.version})? Semua pengaturan kolom pada versi ini akan ikut terhapus.
                         </DialogDescription>
                     </DialogHeader>
@@ -454,14 +472,24 @@ export default function Index({ templates }: TemplatesIndexProps) {
             >
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>Konfirmasi Aktivasi Versi Template</DialogTitle>
+                        <DialogTitle>Konfirmasi Aktivasi Versi Templat</DialogTitle>
                         <DialogDescription>
                             Anda akan mengaktifkan{' '}
                             <span className="font-semibold text-foreground">{activatingTemplate?.name}</span> (v
-                            {activatingTemplate?.version}). Versi template yang sedang aktif saat ini akan otomatis
-                            diarsipkan dan seluruh dokumen baru akan mengikuti struktur kolom versi ini.
+                            {activatingTemplate?.version}). Versi templat yang sedang aktif saat ini akan otomatis
+                            diarsipkan, sedangkan data pengajuan dan data bersama terdahulu tetap tersimpan dan dapat
+                            diakses.
                         </DialogDescription>
                     </DialogHeader>
+                    {(activatingTemplate?.columns?.length ?? 0) === 0 && (
+                        <Alert variant="destructive">
+                            <AlertDescription>
+                                <strong>Peringatan:</strong> Templat ini belum memiliki kolom. Mengaktifkan templat
+                                kosong akan membuat divisi tidak memiliki struktur kolom standar saat mengunggah
+                                laporan.
+                            </AlertDescription>
+                        </Alert>
+                    )}
                     <div className="flex items-start gap-2.5 rounded-md border bg-muted/30 p-3">
                         <Checkbox
                             id="confirm-activate-index"
@@ -469,8 +497,8 @@ export default function Index({ templates }: TemplatesIndexProps) {
                             onCheckedChange={(checked) => setActivateConfirmed(checked === true)}
                         />
                         <Label htmlFor="confirm-activate-index" className="cursor-pointer text-xs leading-relaxed">
-                            Saya memahami bahwa versi template aktif sebelumnya akan diarsipkan dan versi ini akan
-                            digunakan sebagai standar aktif.
+                            Saya memahami bahwa versi templat aktif sebelumnya akan diarsipkan dan versi ini akan
+                            digunakan sebagai standar aktif untuk pengajuan berikutnya.
                         </Label>
                     </div>
                     <DialogFooter>

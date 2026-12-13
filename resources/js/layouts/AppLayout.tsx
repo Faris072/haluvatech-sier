@@ -193,7 +193,7 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
             title: 'Konfigurasi & Referensi',
             items: [
                 {
-                    label: 'Template Dokumen',
+                    label: 'Templat Dokumen',
                     href: '/templates',
                     icon: TableProperties,
                     visible: Boolean(can?.manageTemplates ?? can?.manageDictionary),
@@ -233,13 +233,13 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
             title: 'Riwayat & Audit',
             items: [
                 {
-                    label: 'Riwayat Upload Divisi',
+                    label: 'Riwayat Unggahan Divisi',
                     href: '/division-uploads',
                     icon: History,
                     visible: Boolean(can?.manageDictionary || can?.manageUsers || can?.viewAuditLogs),
                 },
                 {
-                    label: 'Global Log',
+                    label: 'Log Aktivitas',
                     href: '/audit-logs',
                     icon: FileClock,
                     visible: Boolean(can?.viewAuditLogs),
@@ -451,7 +451,7 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
                                         <DropdownMenuItem asChild>
                                             <Link href="/profile" className="flex w-full items-center gap-2">
                                                 <UserIcon className="size-4" />
-                                                <span>Profil & Password</span>
+                                                <span>Profil &amp; Kata Sandi</span>
                                             </Link>
                                         </DropdownMenuItem>
                                         <DropdownMenuSeparator />
@@ -492,9 +492,7 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
                     )}
                 </header>
 
-                <main className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">
-                    {children}
-                </main>
+                <main className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">{children}</main>
 
                 {floatingAlert && dismissedMsg !== floatingAlert.message && (
                     <div className="fixed top-4 right-4 z-[200] w-full max-w-sm animate-in fade-in slide-in-from-top-2">

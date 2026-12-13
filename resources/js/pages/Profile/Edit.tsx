@@ -1,13 +1,15 @@
 import { Head, useForm, usePage } from '@inertiajs/react';
+import { Eye, Shield } from 'lucide-react';
 import { type FormEvent } from 'react';
 
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PasswordInput } from '@/components/ui/password-input';
 import AppLayout from '@/layouts/AppLayout';
-import type { SharedProps } from '@/types';
+import { ROLE_LABELS, type SharedProps } from '@/types';
 
 export default function Edit() {
     const { props } = usePage<SharedProps>();
@@ -38,8 +40,58 @@ export default function Edit() {
     };
 
     return (
-        <AppLayout title="Profil & Password">
-            <Head title="Profil & Password" />
+        <AppLayout title="Profil & Kata Sandi">
+            <Head title="Profil & Kata Sandi" />
+
+            <Card>
+                <CardHeader>
+                    <CardTitle className="flex items-center gap-2 text-base">
+                        <Shield className="size-4 text-primary" />
+                        Identitas Akun &amp; Akses Data Sensitif
+                    </CardTitle>
+                    <CardDescription>
+                        Ringkasan peran, unit organisasi, dan hak lihat kolom sensitif pada akun Anda.
+                    </CardDescription>
+                </CardHeader>
+                <CardContent className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="rounded-lg border p-3">
+                        <p className="text-xs text-muted-foreground">Peran Akun</p>
+                        <div className="mt-1.5">
+                            <Badge>{user ? (ROLE_LABELS[user.role] ?? user.role) : '—'}</Badge>
+                        </div>
+                    </div>
+                    <div className="rounded-lg border p-3">
+                        <p className="text-xs text-muted-foreground">Kawasan / Instansi</p>
+                        <p className="mt-1 font-medium">
+                            {user?.instansi
+                                ? `${user.instansi.code} — ${user.instansi.name}`
+                                : 'Semua / Lintas Instansi'}
+                        </p>
+                    </div>
+                    <div className="rounded-lg border p-3">
+                        <p className="text-xs text-muted-foreground">Divisi</p>
+                        <p className="mt-1 font-medium">
+                            {user?.divisi ? `${user.divisi.code} — ${user.divisi.name}` : 'Semua / Lintas Divisi'}
+                        </p>
+                    </div>
+                    <div className="rounded-lg border p-3">
+                        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                            <Eye className="size-3.5" />
+                            Akses Data Sensitif
+                        </p>
+                        <div className="mt-1.5 flex items-center gap-2">
+                            <Badge variant={user?.can_view_sensitive ? 'success' : 'secondary'}>
+                                {user?.can_view_sensitive ? 'Diizinkan' : 'Terbatas'}
+                            </Badge>
+                        </div>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                            {user?.can_view_sensitive
+                                ? 'Dapat melihat nilai kolom sensitif tanpa sensor.'
+                                : 'Kolom sensitif ditampilkan tersensor.'}
+                        </p>
+                    </div>
+                </CardContent>
+            </Card>
 
             <div className="grid gap-6 lg:grid-cols-2">
                 <Card>
@@ -87,13 +139,13 @@ export default function Edit() {
 
                 <Card>
                     <CardHeader>
-                        <CardTitle>Ubah Password</CardTitle>
+                        <CardTitle>Ubah Kata Sandi</CardTitle>
                         <CardDescription>Gunakan minimal 8 karakter untuk menjaga keamanan akun.</CardDescription>
                     </CardHeader>
                     <CardContent>
                         <form onSubmit={submitPassword} className="space-y-4">
                             <div className="space-y-2">
-                                <Label htmlFor="current_password">Password Saat Ini</Label>
+                                <Label htmlFor="current_password">Kata Sandi Saat Ini</Label>
                                 <PasswordInput
                                     id="current_password"
                                     value={passwordForm.data.current_password}
@@ -107,7 +159,7 @@ export default function Edit() {
                             </div>
 
                             <div className="space-y-2">
-                                <Label htmlFor="password">Password Baru</Label>
+                                <Label htmlFor="password">Kata Sandi Baru</Label>
                                 <PasswordInput
                                     id="password"
                                     value={passwordForm.data.password}
@@ -121,7 +173,7 @@ export default function Edit() {
                             </div>
 
                             <div className="space-y-2">
-                                <Label htmlFor="password_confirmation">Konfirmasi Password Baru</Label>
+                                <Label htmlFor="password_confirmation">Konfirmasi Kata Sandi Baru</Label>
                                 <PasswordInput
                                     id="password_confirmation"
                                     value={passwordForm.data.password_confirmation}
@@ -131,7 +183,7 @@ export default function Edit() {
                             </div>
 
                             <Button type="submit" disabled={passwordForm.processing}>
-                                {passwordForm.processing ? 'Memperbarui...' : 'Ubah Password'}
+                                {passwordForm.processing ? 'Memperbarui...' : 'Ubah Kata Sandi'}
                             </Button>
                         </form>
                     </CardContent>

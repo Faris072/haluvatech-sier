@@ -58,14 +58,21 @@ export function SearchableSelect({
     // Sync known labels from props
     useEffect(() => {
         setLabelCache((prev) => {
+            let changed = false;
             const next = { ...prev };
             for (const opt of pinnedOptions) {
-                next[opt.value] = opt.label;
+                if (next[opt.value] !== opt.label) {
+                    next[opt.value] = opt.label;
+                    changed = true;
+                }
             }
             for (const opt of options) {
-                next[opt.value] = opt.label;
+                if (next[opt.value] !== opt.label) {
+                    next[opt.value] = opt.label;
+                    changed = true;
+                }
             }
-            return next;
+            return changed ? next : prev;
         });
     }, [options, pinnedOptions]);
 
@@ -295,7 +302,10 @@ export function SearchableSelect({
                                             )}
                                         >
                                             <Check
-                                                className={cn('size-3.5 shrink-0', selected ? 'opacity-100' : 'opacity-0')}
+                                                className={cn(
+                                                    'size-3.5 shrink-0',
+                                                    selected ? 'opacity-100' : 'opacity-0',
+                                                )}
                                             />
                                             <span className="truncate">{opt.label}</span>
                                         </Button>

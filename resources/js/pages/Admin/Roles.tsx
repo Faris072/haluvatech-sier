@@ -24,14 +24,38 @@ const DEFAULT_ROLE_SUMMARIES: RoleSummaryItem[] = [
     {
         role: 'ti',
         label: ROLE_LABELS.ti,
-        description: 'Superadmin sistem dengan akses penuh terhadap pengguna TI, organisasi, kamus data, template, dan audit log.',
-        routes: ['/dashboard', '/dictionary', '/templates', '/master-data', '/division-uploads', '/instansis', '/divisis', '/users', '/roles', '/audit-logs'],
+        description:
+            'Superadmin sistem dengan akses penuh terhadap pengguna TI, organisasi, kamus data, template, dan audit log.',
+        routes: [
+            '/dashboard',
+            '/dictionary',
+            '/templates',
+            '/master-data',
+            '/division-uploads',
+            '/instansis',
+            '/divisis',
+            '/users',
+            '/roles',
+            '/audit-logs',
+        ],
     },
     {
         role: 'admin',
         label: ROLE_LABELS.admin,
-        description: 'Administrator tata kelola data: mengelola kamus data, template, organisasi, pengguna non-TI, dan pemantauan upload divisi.',
-        routes: ['/dashboard', '/dictionary', '/templates', '/master-data', '/division-uploads', '/instansis', '/divisis', '/users', '/roles', '/audit-logs'],
+        description:
+            'Administrator tata kelola data: mengelola kamus data, template, organisasi, pengguna non-TI, dan pemantauan upload divisi.',
+        routes: [
+            '/dashboard',
+            '/dictionary',
+            '/templates',
+            '/master-data',
+            '/division-uploads',
+            '/instansis',
+            '/divisis',
+            '/users',
+            '/roles',
+            '/audit-logs',
+        ],
     },
     {
         role: 'pic_master',
@@ -63,7 +87,7 @@ const CAPABILITY_MATRIX: CapabilityRow[] = [
     },
     {
         key: 'manageTemplates',
-        label: 'Kelola Template Dokumen',
+        label: 'Kelola Templat Dokumen',
         scope: '/templates',
         roles: { ti: true, admin: true, pic_master: false, pic_divisi: false },
     },
@@ -160,10 +184,16 @@ export default function Roles({ roles }: RolesPageProps) {
                             <CardContent className="space-y-3">
                                 {routes.length > 0 && (
                                     <div>
-                                        <p className="mb-2 text-xs font-medium text-muted-foreground">Cakupan Rute Utama:</p>
+                                        <p className="mb-2 text-xs font-medium text-muted-foreground">
+                                            Cakupan Rute Utama:
+                                        </p>
                                         <div className="flex flex-wrap gap-1.5">
                                             {routes.map((route) => (
-                                                <Badge key={route} variant="secondary" className="font-mono text-[11px]">
+                                                <Badge
+                                                    key={route}
+                                                    variant="secondary"
+                                                    className="font-mono text-[11px]"
+                                                >
                                                     {route}
                                                 </Badge>
                                             ))}
@@ -215,7 +245,9 @@ export default function Roles({ roles }: RolesPageProps) {
                             {CAPABILITY_MATRIX.map((cap) => (
                                 <TableRow key={cap.key}>
                                     <TableCell className="font-medium">{cap.label}</TableCell>
-                                    <TableCell className="font-mono text-xs text-muted-foreground">{cap.scope}</TableCell>
+                                    <TableCell className="font-mono text-xs text-muted-foreground">
+                                        {cap.scope}
+                                    </TableCell>
                                     {ROLE_ORDER.map((r) => (
                                         <TableCell key={r} className="text-center">
                                             {cap.roles[r] ? (
