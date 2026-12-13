@@ -513,6 +513,9 @@ func CorrectRowValues(
 		if err != nil {
 			return err
 		}
+		if row.ReconciliationStatus == models.ReconcilePublished {
+			return errors.New("data sudah diterbitkan dan tidak dapat dikoreksi ulang")
+		}
 		batch, err := model.Find[models.ImportBatch](ctx, row.BatchID)
 		if err != nil {
 			return err
@@ -546,9 +549,26 @@ func CorrectRowValues(
 		for _, c := range cols {
 			colsByKey[c.ColumnKey] = c
 		}
+
+		fieldChanges := make([]TraceFieldChange, 0, len(updates))
 		for k, v := range updates {
 			col, ok := colsByKey[k]
 			if !ok {
+				continue
+			}
+			var oldVal any
+			if col.IsSensitive {
+				oldVal = sensData[k]
+			} else {
+				oldVal = normData[k]
+			}
+			// Skip no-op changes (business-equal or both empty)
+			if (isEmptyAttrValue(oldVal) && isEmptyAttrValue(v)) ||
+				(!isEmptyAttrValue(oldVal) && !isEmptyAttrValue(v) && valuesBusinessEqual(col, oldVal, v)) {
+				continue
+			}
+			// Do not overwrite an existing non-empty value with blank whitespace
+			if isEmptyAttrValue(v) && !isEmptyAttrValue(oldVal) {
 				continue
 			}
 			if col.IsSensitive {
@@ -556,48 +576,94 @@ func CorrectRowValues(
 			} else {
 				normData[k] = v
 			}
+			fieldChanges = append(fieldChanges, TraceFieldChange{
+				ColumnKey:   col.ColumnKey,
+				Label:       col.DisplayLabel,
+				OldValue:    oldVal,
+				NewValue:    v,
+				IsSensitive: col.IsSensitive,
+			})
+		}
+
+		if len(fieldChanges) == 0 {
+			return errors.New("tidak ada perubahan nilai untuk disimpan")
 		}
 
 		normJSON := db.NewJSON(normData)
-		row.NormalizedData = &normJSON
 		var sensJSON *db.JSON[map[string]any]
 		if len(sensData) > 0 {
 			wrapped := db.NewJSON(sensData)
 			sensJSON = &wrapped
-			row.SensitiveData = sensJSON
-		} else {
-			row.SensitiveData = nil
 		}
 
-		masterCode, displayName := extractCodeAndName(batch.ID, &row, cols)
+		// Evaluate derived code/name/diffs/references on a copy so model.Update sees the real diff on &row.
+		evalRow := row
+		evalRow.NormalizedData = &normJSON
+		evalRow.SensitiveData = sensJSON
+
+		masterCode, displayName := extractCodeAndName(batch.ID, &evalRow, cols)
 
 		var diffs []models.FieldDiff
 		if row.ConflictMasterID != nil {
 			if m, mErr := model.Find[models.MasterRecord](ctx, *row.ConflictMasterID); mErr == nil {
-				diffs = buildFieldDiffs(cols, m, row)
+				diffs = buildFieldDiffs(cols, m, evalRow)
 			}
 		} else if row.ConflictRowID != nil {
 			if cr, crErr := model.Find[models.SubmissionRow](ctx, *row.ConflictRowID); crErr == nil {
-				diffs = buildRowFieldDiffs(cols, cr, row)
+				diffs = buildRowFieldDiffs(cols, cr, evalRow)
 			}
 		}
+
+		// Re-run Data Referensi validation after manual correction (without auto-publishing or clearing needs_evidence)
+		updateVals := db.Values{
+			"normalized_data": normJSON,
+			"sensitive_data":  sensJSON,
+			"master_code":     &masterCode,
+			"display_name":    &displayName,
+		}
+		if refCache, refErr := loadReferenceValidationCache(ctx, batch.InstansiID); refErr == nil {
+			refRes := validateRowReferences(&batch, &evalRow, cols, refCache)
+			updateVals["tenant_id"] = refRes.TenantID
+			updateVals["divisi_id"] = refRes.DivisiID
+			updateVals["kavling_id"] = refRes.KavlingID
+			if !refRes.Valid {
+				at := models.AnomalyUnregisteredRef
+				updateVals["anomaly_type"] = &at
+				if row.ReconciliationStatus != models.ReconcileNeedsEvidence && row.ReconciliationStatus != models.ReconcilePublished {
+					updateVals["reconciliation_status"] = models.ReconcileConflict
+				}
+				if len(diffs) == 0 && len(refRes.Diffs) > 0 {
+					diffs = append(diffs, refRes.Diffs...)
+				}
+			} else if row.AnomalyType != nil && *row.AnomalyType == models.AnomalyUnregisteredRef {
+				if len(diffs) > 0 {
+					at := models.AnomalyValueAnomaly
+					updateVals["anomaly_type"] = &at
+				} else {
+					updateVals["anomaly_type"] = nil
+					if row.ReconciliationStatus == models.ReconcileConflict {
+						updateVals["reconciliation_status"] = models.ReconcileClean
+					}
+				}
+			}
+		}
+
 		var diffJSON *db.JSON[[]models.FieldDiff]
 		if len(diffs) > 0 {
 			wrapped := db.NewJSON(diffs)
 			diffJSON = &wrapped
 		}
+		updateVals["diff_summary"] = diffJSON
 
-		if err := model.Update(ctx, &row, db.Values{
-			"normalized_data": normJSON,
-			"sensitive_data":  sensJSON,
-			"master_code":     &masterCode,
-			"display_name":    &displayName,
-			"diff_summary":    diffJSON,
-		}); err != nil {
+		if err := model.Update(ctx, &row, updateVals); err != nil {
 			return err
 		}
 
 		afterAudit := map[string]any{
+			"batch_id":        batch.ID,
+			"divisi_id":       batch.DivisiID,
+			"row_number":      row.RowNumber,
+			"field_changes":   fieldChanges,
 			"normalized_data": normData,
 			"sensitive_data":  sensData,
 			"master_code":     masterCode,
@@ -781,6 +847,41 @@ func publishRowInTx(
 	}
 	relations := refRes.Relations
 	parentMasterID := refRes.ParentMasterID
+
+	// Dependency-safe check (C.4): when a column declares RelationTarget to another entity_type,
+	// ensure the parent MasterRecord is published before publishing the child record.
+	if parentMasterID == nil {
+		for _, col := range cols {
+			if col.RelationTarget == nil || strings.TrimSpace(*col.RelationTarget) == "" {
+				continue
+			}
+			targetType := strings.TrimSpace(*col.RelationTarget)
+			if targetType == batch.EntityType {
+				continue
+			}
+			val := strings.TrimSpace(lookupRowValue(normData, sensData, col.ColumnKey))
+			if val == "" {
+				continue
+			}
+			var foundParent *models.MasterRecord
+			for i := range refCache.masters {
+				m := &refCache.masters[i]
+				if m.EntityType == targetType && strings.EqualFold(m.MasterCode, val) {
+					foundParent = m
+					break
+				}
+			}
+			if foundParent == nil {
+				return fmt.Sprintf("Baris #%d: Menunggu data induk %s (%s) dipublikasikan terlebih dahulu.", row.RowNumber, targetType, val), nil
+			}
+			pid := foundParent.ID
+			parentMasterID = &pid
+			relations = append(relations, pendingRelation{
+				targetID:     foundParent.ID,
+				relationType: "relates_to_" + targetType,
+			})
+		}
+	}
 
 	masterCode, explicitName, name := extractCodeAndNames(batch.ID, row, cols)
 	now := date.Now(ctx)
@@ -1401,6 +1502,9 @@ func ReverifyRowReferences(ctx context.Context, actor *models.User, rowID int64)
 		if err != nil {
 			return err
 		}
+		if row.ReconciliationStatus == models.ReconcilePublished {
+			return errors.New("data sudah diterbitkan dan tidak dapat dikoreksi ulang")
+		}
 		batch, err := model.Find[models.ImportBatch](ctx, row.BatchID)
 		if err != nil {
 			return err
@@ -1463,10 +1567,15 @@ func ReverifyRowReferences(ctx context.Context, actor *models.User, rowID int64)
 			} else {
 				updateVals["anomaly_type"] = nil
 				updateVals["diff_summary"] = nil
-				if row.ReconciliationStatus != models.ReconcilePublished && row.ReconciliationStatus != models.ReconcileApproved {
-					updateVals["reconciliation_status"] = models.ReconcileClean
+				if row.ReconciliationStatus == models.ReconcileNeedsEvidence {
+					// Keep active evidence request until explicitly resolved by PIC Master.
+					message = "Data Referensi sudah sesuai. Permintaan bukti tetap aktif hingga diselesaikan oleh PIC Master."
+				} else {
+					if row.ReconciliationStatus != models.ReconcilePublished && row.ReconciliationStatus != models.ReconcileApproved {
+						updateVals["reconciliation_status"] = models.ReconcileClean
+					}
+					message = "Data sudah sesuai dengan referensi terbaru dan dapat dilanjutkan ke tahap berikutnya."
 				}
-				message = "Data sudah sesuai dengan referensi terbaru dan dapat dilanjutkan ke tahap berikutnya."
 			}
 		}
 

@@ -101,6 +101,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Delete("/dictionary/suggestions/{suggestion}", dictionary.DestroySuggestion)
 
 		route.Get("/master-data", masterdata.Index).Name("masterdata.index")
+		route.Get("/master-data/{master}/trace", masterdata.TraceMaster).Name("masterdata.trace")
 
 		route.Get("/submissions", submissions.Index).Name("submissions.index")
 		route.Get("/submissions/status", submissions.Status).Name("submissions.status")
@@ -125,6 +126,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/reconciliation/rows/{row}/approve", reconciliation.Approve)
 		route.Post("/reconciliation/rows/{row}/reject", reconciliation.Reject)
 		route.Post("/reconciliation/rows/{row}/correct", reconciliation.CorrectRow)
+		route.Get("/reconciliation/rows/{row}/trace", reconciliation.TraceRow).Name("reconciliation.trace")
 		route.Post("/reconciliation/rows/{row}/reverify-references", reconciliation.ReverifyReferences)
 		route.Post("/reconciliation/rows/{row}/publish", reconciliation.PublishRow)
 		route.Post("/reconciliation/batches/{batch}/publish-clean", reconciliation.PublishCleanBatch)

@@ -181,6 +181,29 @@ func Index(r *web.Request) *web.Response {
 	})
 }
 
+func TraceMaster(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, policies.ViewMasterData()); err != nil {
+		return web.Fail(err)
+	}
+
+	master, err := model.FromRoute[models.MasterRecord](r, "master")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	user := models.CurrentUser(r)
+	if user != nil && !user.IsAdminOrTI() && user.InstansiID != nil && *user.InstansiID != master.InstansiID {
+		return web.Abort(403)
+	}
+
+	trace, err := actions.BuildMasterRecordTrace(r, master, user)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(trace)
+}
+
 func buildLineages(r *web.Request, records []models.MasterRecord) map[int64]RecordLineage {
 	out := make(map[int64]RecordLineage, len(records))
 	if len(records) == 0 {

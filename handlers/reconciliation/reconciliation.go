@@ -443,6 +443,27 @@ func ReverifyReferences(r *web.Request) *web.Response {
 	return web.Back()
 }
 
+func TraceRow(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, policies.ViewSubmissionFlow()); err != nil {
+		return web.Fail(err)
+	}
+
+	row, batch, err := loadRowAndBatch(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.Authorize(r, policies.AccessBatch(batch)); err != nil {
+		return web.Fail(err)
+	}
+
+	trace, err := actions.BuildSubmissionRowTrace(r, row.ID, models.CurrentUser(r))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(trace)
+}
+
 func PublishCleanBatch(r *web.Request) *web.Response {
 	if err := auth.Authorize(r, policies.ReconcileData()); err != nil {
 		return web.Fail(err)

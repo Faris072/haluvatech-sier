@@ -131,13 +131,22 @@ func Store(r *web.Request) *web.Response {
 	if form.Role == models.RoleTI && !actor.IsTI() {
 		return web.Fail(auth.Deny("Hanya TI yang dapat membuat akun TI."))
 	}
-	if form.Role == models.RolePicDivisi && form.DivisiID == nil {
-		return web.Invalid("divisi_id", "Divisi wajib dipilih untuk peran PIC Divisi.")
+	if form.Role == models.RolePicDivisi && (form.DivisiID == nil || *form.DivisiID == 0) {
+		return web.Invalid("divisi_id", "Divisi wajib dipilih untuk PIC Divisi.")
+	}
+	if form.Role != models.RolePicDivisi {
+		form.DivisiID = nil
 	}
 
 	if form.InstansiID == nil && form.DivisiID != nil {
 		if div, err := model.Find[models.Divisi](r, *form.DivisiID); err == nil {
 			instID := div.InstansiID
+			form.InstansiID = &instID
+		}
+	}
+	if form.InstansiID == nil {
+		if inst, err := model.Query[models.Instansi]().WhereEq("code", "SIER").First(r); err == nil {
+			instID := inst.ID
 			form.InstansiID = &instID
 		}
 	}
@@ -190,8 +199,11 @@ func Update(r *web.Request) *web.Response {
 	if form.Role == models.RoleTI && !actor.IsTI() {
 		return web.Fail(auth.Deny("Hanya TI yang dapat menetapkan role TI."))
 	}
-	if form.Role == models.RolePicDivisi && form.DivisiID == nil {
-		return web.Invalid("divisi_id", "Divisi wajib dipilih untuk peran PIC Divisi.")
+	if form.Role == models.RolePicDivisi && (form.DivisiID == nil || *form.DivisiID == 0) {
+		return web.Invalid("divisi_id", "Divisi wajib dipilih untuk PIC Divisi.")
+	}
+	if form.Role != models.RolePicDivisi {
+		form.DivisiID = nil
 	}
 
 	if form.InstansiID == nil && form.DivisiID != nil {
@@ -199,6 +211,9 @@ func Update(r *web.Request) *web.Response {
 			instID := div.InstansiID
 			form.InstansiID = &instID
 		}
+	}
+	if form.InstansiID == nil {
+		form.InstansiID = target.InstansiID
 	}
 
 	if resp := validateDivisiBelongsToInstansi(r, form.InstansiID, form.DivisiID); resp != nil {

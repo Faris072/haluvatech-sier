@@ -164,19 +164,19 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
 
     const submitForm = (e: FormEvent) => {
         e.preventDefault();
-        const hasDivisi = Boolean(form.data.divisi_id && form.data.divisi_id !== 'none');
-        if (form.data.role === 'pic_divisi' && !hasDivisi) {
+        const isPicDivisi = form.data.role === 'pic_divisi';
+        if (isPicDivisi && (!form.data.divisi_id || form.data.divisi_id === 'none')) {
             form.setError('divisi_id', 'Divisi wajib dipilih.');
             return;
         }
-        const selectedDivisi = hasDivisi ? divisis.find((d) => String(d.id) === form.data.divisi_id) : undefined;
+        const selectedDivisi = isPicDivisi ? divisis.find((d) => String(d.id) === form.data.divisi_id) : undefined;
         const payload = {
             name: form.data.name,
             email: form.data.email,
             password: form.data.password || undefined,
             role: form.data.role,
-            instansi_id: selectedDivisi ? selectedDivisi.instansi_id : (editing?.instansi_id ?? null),
-            divisi_id: hasDivisi ? Number(form.data.divisi_id) : null,
+            instansi_id: selectedDivisi ? selectedDivisi.instansi_id : (instansis[0]?.id ?? null),
+            divisi_id: isPicDivisi && form.data.divisi_id ? Number(form.data.divisi_id) : null,
             can_view_sensitive: form.data.can_view_sensitive,
             is_active: form.data.is_active,
         };
@@ -603,7 +603,17 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                                 <Label required>Peran dan Hak Akses</Label>
                                 <SearchableSelect
                                     value={form.data.role}
-                                    onValueChange={(value) => form.setData('role', value as Role)}
+                                    onValueChange={(value) => {
+                                        const nextRole = value as Role;
+                                        form.setData((prev) => ({
+                                            ...prev,
+                                            role: nextRole,
+                                            divisi_id: nextRole === 'pic_divisi' ? prev.divisi_id : '',
+                                        }));
+                                        if (nextRole !== 'pic_divisi') {
+                                            form.clearErrors('divisi_id');
+                                        }
+                                    }}
                                     options={availableRoles.map((role) => ({ value: role, label: ROLE_LABELS[role] }))}
                                     placeholder="Pilih peran"
                                 />
@@ -620,32 +630,27 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                             </div>
                         )}
 
-                        <div className="space-y-1.5">
-                            <Label required={form.data.role === 'pic_divisi'}>
-                                Divisi{form.data.role !== 'pic_divisi' ? ' (Opsional)' : ''}
-                            </Label>
-                            <SearchableSelect
-                                value={form.data.divisi_id}
-                                onValueChange={(value) => {
-                                    form.setData('divisi_id', value);
-                                    form.clearErrors('divisi_id');
-                                }}
-                                pinnedOptions={
-                                    form.data.role !== 'pic_divisi'
-                                        ? [{ value: 'none', label: 'Tanpa Divisi (Lintas Divisi)' }]
-                                        : undefined
-                                }
-                                options={divisis.map((div) => ({
-                                    value: String(div.id),
-                                    label: `${div.code} — ${div.name}`,
-                                }))}
-                                searchEndpoint="/lookups/divisis"
-                                placeholder="Pilih divisi dari Master Data Divisi"
-                            />
-                            {form.errors.divisi_id && (
-                                <p className="text-xs text-destructive">{form.errors.divisi_id}</p>
-                            )}
-                        </div>
+                        {form.data.role === 'pic_divisi' && (
+                            <div className="space-y-1.5">
+                                <Label required>Divisi</Label>
+                                <SearchableSelect
+                                    value={form.data.divisi_id}
+                                    onValueChange={(value) => {
+                                        form.setData('divisi_id', value);
+                                        form.clearErrors('divisi_id');
+                                    }}
+                                    options={divisis.map((div) => ({
+                                        value: String(div.id),
+                                        label: `${div.code} — ${div.name}`,
+                                    }))}
+                                    searchEndpoint="/lookups/divisis"
+                                    placeholder="Pilih divisi dari Master Data Divisi"
+                                />
+                                {form.errors.divisi_id && (
+                                    <p className="text-xs text-destructive">{form.errors.divisi_id}</p>
+                                )}
+                            </div>
+                        )}
 
                         <div className="space-y-2.5">
                             <HaluvaCheckbox

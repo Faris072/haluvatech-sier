@@ -568,15 +568,17 @@ func TestDependencySafePartialPublish(t *testing.T) {
 	})
 
 	seedTenantTemplate(t, client, &instansi.ID)
-	seedAsetTemplate(t, client, &instansi.ID)
+	asetTpl := seedAsetTemplate(t, client, &instansi.ID)
 
-	if err := model.Create(client.Context(), &models.Tenant{
-		InstansiID: &instansi.ID,
-		Code:       new("TNT-UNPUB"),
-		Name:       "Tenant Unpub",
-		IsActive:   true,
-	}); err != nil {
-		t.Fatalf("create tenant ref: %v", err)
+	// Point AST-001's parent dependency to a non-Data-Referensi parent MasterRecord ("lokasi")
+	// so this test verifies MasterRecord parent-dependency blocking (while active Data Referensi
+	// tenants/kavlings/divisis publish directly per the Data Referensi business rule).
+	if col, err := model.Query[models.DataDictionaryColumn]().
+		WhereEq("template_id", asetTpl.ID).
+		WhereEq("column_key", "kode_tenant").
+		First(client.Context()); err == nil {
+		lokTarget := models.EntityLokasi
+		_ = model.Update(client.Context(), &col, db.Values{"relation_target": &lokTarget})
 	}
 
 	csvContent := "kode_aset,nama_aset,kode_tenant\n" +
@@ -650,10 +652,10 @@ func TestDependencySafePartialPublish(t *testing.T) {
 		Post(fmt.Sprintf("/reconciliation/rows/%d/publish", blockedRow.ID), nil).
 		AssertRedirectBackWithErrors("publish")
 
-	// Now publish parent tenant TNT-UNPUB
+	// Now publish parent lokasi TNT-UNPUB
 	parentTenant := models.MasterRecord{
 		InstansiID: instansi.ID,
-		EntityType: models.EntityTenant,
+		EntityType: models.EntityLokasi,
 		MasterCode: "TNT-UNPUB",
 		Name:       "PT Induk Terbit",
 		Attributes: db.NewJSON(map[string]any{
