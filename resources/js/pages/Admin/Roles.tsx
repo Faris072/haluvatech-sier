@@ -89,7 +89,7 @@ interface CapabilityRow {
 const CAPABILITY_MATRIX: CapabilityRow[] = [
     {
         key: 'manageDictionary',
-        label: 'Kelola Kamus Data & Saran',
+        label: 'Kelola Kamus Data',
         scope: '/dictionary',
         roles: { ti: true, admin: true, pic_master: false, pic_divisi: false },
     },
