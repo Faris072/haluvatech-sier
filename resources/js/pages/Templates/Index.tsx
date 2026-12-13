@@ -75,8 +75,7 @@ export default function Index({ templates }: TemplatesIndexProps) {
         if (typeof window === 'undefined') return { tab: 'all' as const, q: '', page: 1 };
         const params = new URLSearchParams(window.location.search);
         const rawTab = params.get('tab');
-        const tab: 'all' | 'active' | 'archived' =
-            rawTab === 'active' || rawTab === 'archived' ? rawTab : 'all';
+        const tab: 'all' | 'active' | 'archived' = rawTab === 'active' || rawTab === 'archived' ? rawTab : 'all';
         const q = params.get('q') ?? '';
         const parsedPage = Number(params.get('page') ?? '1');
         return { tab, q, page: Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1 };
@@ -99,7 +98,9 @@ export default function Index({ templates }: TemplatesIndexProps) {
         if (statusTab !== 'all') params.set('tab', statusTab);
         if (searchQuery.trim()) params.set('q', searchQuery.trim());
         if (page > 1) params.set('page', String(page));
-        const nextUrl = params.toString() ? `${window.location.pathname}?${params.toString()}` : window.location.pathname;
+        const nextUrl = params.toString()
+            ? `${window.location.pathname}?${params.toString()}`
+            : window.location.pathname;
         window.history.replaceState(null, '', nextUrl);
     }, [statusTab, searchQuery, page]);
 
@@ -217,8 +218,7 @@ export default function Index({ templates }: TemplatesIndexProps) {
         return filteredAndSorted.slice(start, start + pageSize);
     }, [filteredAndSorted, safePage, pageSize]);
 
-    const hasActiveCriteria =
-        statusTab !== 'all' || Boolean(searchQuery.trim()) || activeFilterChips.length > 0;
+    const hasActiveCriteria = statusTab !== 'all' || Boolean(searchQuery.trim()) || activeFilterChips.length > 0;
 
     const resetAllCriteria = () => {
         setStatusTab('all');

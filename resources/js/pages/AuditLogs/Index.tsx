@@ -226,7 +226,12 @@ export default function Index({ audit_logs, filters }: AuditLogsIndexProps) {
                 <thead>
                     <tr>
                         {visibleSet.has('created_at') && (
-                            <DataGridSortHeader sortKey="created_at" sort={sort} onSortChange={setSort} className="w-40">
+                            <DataGridSortHeader
+                                sortKey="created_at"
+                                sort={sort}
+                                onSortChange={setSort}
+                                className="w-40"
+                            >
                                 Waktu
                             </DataGridSortHeader>
                         )}

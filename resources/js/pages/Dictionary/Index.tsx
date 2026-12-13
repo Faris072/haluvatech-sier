@@ -24,19 +24,7 @@ import {
     useDataGridColumnVisibility,
 } from '@haluvatech/design-system/react';
 import { Head, router, useForm } from '@inertiajs/react';
-import {
-    AlertTriangle,
-    Ban,
-    Check,
-    Eye,
-    HelpCircle,
-    Pencil,
-    Plus,
-    Power,
-    Trash2,
-    X,
-    XCircle,
-} from 'lucide-react';
+import { AlertTriangle, Ban, Check, Eye, HelpCircle, Pencil, Plus, Power, Trash2, X, XCircle } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 
 import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
@@ -117,9 +105,7 @@ function getEffectiveRawTerms(item: SuggestionDictionary): string[] {
     const seen = new Set<string>();
     const out: string[] = [];
     const candidates =
-        getMatchType(item) === 'value'
-            ? [...(item.raw_terms ?? [])]
-            : [...(item.raw_terms ?? []), item.source_term];
+        getMatchType(item) === 'value' ? [...(item.raw_terms ?? [])] : [...(item.raw_terms ?? []), item.source_term];
     for (const t of candidates) {
         const trimmed = (t ?? '').trim();
         if (!trimmed) continue;
@@ -261,9 +247,7 @@ export default function Index({
             const matchType = getMatchType(s);
             const scopeBucket = `${matchType}::${s.instansi_id ?? 'global'}::${s.entity_type || 'master'}${matchType === 'value' ? `::${s.target_column_key}` : ''}`;
             const target =
-                matchType === 'value'
-                    ? normalizeTermForComparison(s.source_term)
-                    : s.target_column_key.toLowerCase();
+                matchType === 'value' ? normalizeTermForComparison(s.source_term) : s.target_column_key.toLowerCase();
             for (const rawTerm of getEffectiveRawTerms(s)) {
                 const norm = normalizeTermForComparison(rawTerm);
                 if (!norm) continue;
@@ -330,15 +314,9 @@ export default function Index({
         status: 'approved' as SuggestionStatus,
     });
 
-    const activeCount = useMemo(
-        () => suggestions.filter((s) => s.status === 'approved').length,
-        [suggestions],
-    );
+    const activeCount = useMemo(() => suggestions.filter((s) => s.status === 'approved').length, [suggestions]);
 
-    const pendingCount = useMemo(
-        () => suggestions.filter((s) => isPendingStatus(s.status)).length,
-        [suggestions],
-    );
+    const pendingCount = useMemo(() => suggestions.filter((s) => isPendingStatus(s.status)).length, [suggestions]);
 
     const historyCount = useMemo(
         () => suggestions.filter((s) => s.status === 'rejected' || s.status === 'disabled').length,
@@ -981,27 +959,18 @@ export default function Index({
                             const targetColLabel =
                                 columnLabelByKey.get(item.target_column_key) ??
                                 formatColumnLabel(item.target_column_key);
-                            const isTargetObsolete =
-                                activeKeySet.size > 0 && !activeKeySet.has(item.target_column_key);
+                            const isTargetObsolete = activeKeySet.size > 0 && !activeKeySet.has(item.target_column_key);
 
                             return (
-                                <tr
-                                    key={item.id}
-                                    className="cursor-pointer"
-                                    onClick={() => setDetailItem(item)}
-                                >
+                                <tr key={item.id} className="cursor-pointer" onClick={() => setDetailItem(item)}>
                                     {visibleSet.has('terms') && (
                                         <td>
                                             <div className="flex flex-wrap gap-1">
                                                 {terms.slice(0, 4).map((term) => (
                                                     <HaluvaBadge
                                                         key={term}
-                                                        variant={
-                                                            conflictingHits.includes(term) ? 'caution' : 'neutral'
-                                                        }
-                                                        appearance={
-                                                            conflictingHits.includes(term) ? 'soft' : 'outline'
-                                                        }
+                                                        variant={conflictingHits.includes(term) ? 'caution' : 'neutral'}
+                                                        appearance={conflictingHits.includes(term) ? 'soft' : 'outline'}
                                                     >
                                                         {term}
                                                     </HaluvaBadge>
@@ -1089,130 +1058,131 @@ export default function Index({
                             Tinjau rincian penyamaan istilah sebelum menyetujui, menolak, atau mengubah status aturan.
                         </DialogDescription>
                     </DialogHeader>
-                    {detailItem && (() => {
-                        const terms = getEffectiveRawTerms(detailItem);
-                        const matchType = getMatchType(detailItem);
-                        const statusMeta = getStatusMeta(detailItem.status);
-                        const conflicts = conflictAnalysis.suggestionConflicts.get(detailItem.id) ?? [];
-                        const targetLabel =
-                            columnLabelByKey.get(detailItem.target_column_key) ??
-                            formatColumnLabel(detailItem.target_column_key);
+                    {detailItem &&
+                        (() => {
+                            const terms = getEffectiveRawTerms(detailItem);
+                            const matchType = getMatchType(detailItem);
+                            const statusMeta = getStatusMeta(detailItem.status);
+                            const conflicts = conflictAnalysis.suggestionConflicts.get(detailItem.id) ?? [];
+                            const targetLabel =
+                                columnLabelByKey.get(detailItem.target_column_key) ??
+                                formatColumnLabel(detailItem.target_column_key);
 
-                        return (
-                            <div className="space-y-4 text-sm">
-                                {conflicts.length > 0 && (
-                                    <Alert variant="destructive">
-                                        <AlertTriangle className="size-4" />
-                                        <AlertDescription>
-                                            Istilah <span className="font-mono">{conflicts.join(', ')}</span> memiliki
-                                            lebih dari satu tujuan standar pada cakupan yang sama. Nonaktifkan atau
-                                            perbaiki aturan yang tidak relevan.
-                                        </AlertDescription>
-                                    </Alert>
-                                )}
+                            return (
+                                <div className="space-y-4 text-sm">
+                                    {conflicts.length > 0 && (
+                                        <Alert variant="destructive">
+                                            <AlertTriangle className="size-4" />
+                                            <AlertDescription>
+                                                Istilah <span className="font-mono">{conflicts.join(', ')}</span>{' '}
+                                                memiliki lebih dari satu tujuan standar pada cakupan yang sama.
+                                                Nonaktifkan atau perbaiki aturan yang tidak relevan.
+                                            </AlertDescription>
+                                        </Alert>
+                                    )}
 
-                                <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg border border-[var(--haluva-border)] p-3.5 text-xs">
-                                    <div className="col-span-2">
-                                        <dt className="text-[var(--haluva-muted-text)]">Istilah Sumber</dt>
-                                        <dd className="mt-1 flex flex-wrap gap-1">
-                                            {terms.map((t) => (
-                                                <HaluvaBadge key={t} variant="neutral" appearance="outline">
-                                                    {t}
+                                    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg border border-[var(--haluva-border)] p-3.5 text-xs">
+                                        <div className="col-span-2">
+                                            <dt className="text-[var(--haluva-muted-text)]">Istilah Sumber</dt>
+                                            <dd className="mt-1 flex flex-wrap gap-1">
+                                                {terms.map((t) => (
+                                                    <HaluvaBadge key={t} variant="neutral" appearance="outline">
+                                                        {t}
+                                                    </HaluvaBadge>
+                                                ))}
+                                            </dd>
+                                        </div>
+                                        <div>
+                                            <dt className="text-[var(--haluva-muted-text)]">Istilah Standar</dt>
+                                            <dd className="mt-0.5 font-semibold text-[var(--haluva-text-color)]">
+                                                {matchType === 'value' ? detailItem.source_term : targetLabel}
+                                            </dd>
+                                        </div>
+                                        <div>
+                                            <dt className="text-[var(--haluva-muted-text)]">Jenis Pencocokan</dt>
+                                            <dd className="mt-0.5 font-medium">
+                                                {matchType === 'value' ? 'Nilai Data' : 'Nama Kolom'}
+                                            </dd>
+                                        </div>
+                                        <div>
+                                            <dt className="text-[var(--haluva-muted-text)]">Kolom Terkait</dt>
+                                            <dd className="mt-0.5 font-medium">{targetLabel}</dd>
+                                        </div>
+                                        <div>
+                                            <dt className="text-[var(--haluva-muted-text)]">Cakupan Instansi</dt>
+                                            <dd className="mt-0.5 font-medium">
+                                                {detailItem.instansi
+                                                    ? `${detailItem.instansi.code} — ${detailItem.instansi.name}`
+                                                    : 'Semua Instansi'}
+                                            </dd>
+                                        </div>
+                                        <div>
+                                            <dt className="text-[var(--haluva-muted-text)]">Status Persetujuan</dt>
+                                            <dd className="mt-1">
+                                                <HaluvaBadge variant={statusMeta.variant}>
+                                                    {statusMeta.label}
                                                 </HaluvaBadge>
-                                            ))}
-                                        </dd>
-                                    </div>
-                                    <div>
-                                        <dt className="text-[var(--haluva-muted-text)]">Istilah Standar</dt>
-                                        <dd className="mt-0.5 font-semibold text-[var(--haluva-text-color)]">
-                                            {matchType === 'value' ? detailItem.source_term : targetLabel}
-                                        </dd>
-                                    </div>
-                                    <div>
-                                        <dt className="text-[var(--haluva-muted-text)]">Jenis Pencocokan</dt>
-                                        <dd className="mt-0.5 font-medium">
-                                            {matchType === 'value' ? 'Nilai Data' : 'Nama Kolom'}
-                                        </dd>
-                                    </div>
-                                    <div>
-                                        <dt className="text-[var(--haluva-muted-text)]">Kolom Terkait</dt>
-                                        <dd className="mt-0.5 font-medium">{targetLabel}</dd>
-                                    </div>
-                                    <div>
-                                        <dt className="text-[var(--haluva-muted-text)]">Cakupan Instansi</dt>
-                                        <dd className="mt-0.5 font-medium">
-                                            {detailItem.instansi
-                                                ? `${detailItem.instansi.code} — ${detailItem.instansi.name}`
-                                                : 'Semua Instansi'}
-                                        </dd>
-                                    </div>
-                                    <div>
-                                        <dt className="text-[var(--haluva-muted-text)]">Status Persetujuan</dt>
-                                        <dd className="mt-1">
-                                            <HaluvaBadge variant={statusMeta.variant}>{statusMeta.label}</HaluvaBadge>
-                                        </dd>
-                                    </div>
-                                    <div>
-                                        <dt className="text-[var(--haluva-muted-text)]">Disetujui Oleh</dt>
-                                        <dd className="mt-0.5 font-medium">
-                                            {detailItem.approver?.name ?? '—'}
-                                        </dd>
-                                    </div>
-                                    <div className="col-span-2">
-                                        <dt className="text-[var(--haluva-muted-text)]">Terakhir Diperbarui</dt>
-                                        <dd className="mt-0.5 font-medium">
-                                            {formatDateTime(detailItem.updated_at || detailItem.created_at)}
-                                        </dd>
-                                    </div>
-                                </dl>
+                                            </dd>
+                                        </div>
+                                        <div>
+                                            <dt className="text-[var(--haluva-muted-text)]">Disetujui Oleh</dt>
+                                            <dd className="mt-0.5 font-medium">{detailItem.approver?.name ?? '—'}</dd>
+                                        </div>
+                                        <div className="col-span-2">
+                                            <dt className="text-[var(--haluva-muted-text)]">Terakhir Diperbarui</dt>
+                                            <dd className="mt-0.5 font-medium">
+                                                {formatDateTime(detailItem.updated_at || detailItem.created_at)}
+                                            </dd>
+                                        </div>
+                                    </dl>
 
-                                <DialogFooter className="flex-wrap gap-2">
-                                    {detailItem.status !== 'approved' && (
-                                        <HaluvaButton
-                                            variant="primary"
-                                            size="md"
-                                            onClick={() => updateRuleStatus(detailItem, 'approved')}
-                                        >
-                                            <Check className="size-3.5" />
-                                            {detailItem.status === 'disabled' ? 'Aktifkan Kembali' : 'Setujui'}
-                                        </HaluvaButton>
-                                    )}
-                                    {isPendingStatus(detailItem.status) && (
-                                        <HaluvaButton
-                                            variant="destructive"
-                                            size="md"
-                                            onClick={() => updateRuleStatus(detailItem, 'rejected')}
-                                        >
-                                            <XCircle className="size-3.5" />
-                                            Tolak
-                                        </HaluvaButton>
-                                    )}
-                                    {detailItem.status === 'approved' && (
+                                    <DialogFooter className="flex-wrap gap-2">
+                                        {detailItem.status !== 'approved' && (
+                                            <HaluvaButton
+                                                variant="primary"
+                                                size="md"
+                                                onClick={() => updateRuleStatus(detailItem, 'approved')}
+                                            >
+                                                <Check className="size-3.5" />
+                                                {detailItem.status === 'disabled' ? 'Aktifkan Kembali' : 'Setujui'}
+                                            </HaluvaButton>
+                                        )}
+                                        {isPendingStatus(detailItem.status) && (
+                                            <HaluvaButton
+                                                variant="destructive"
+                                                size="md"
+                                                onClick={() => updateRuleStatus(detailItem, 'rejected')}
+                                            >
+                                                <XCircle className="size-3.5" />
+                                                Tolak
+                                            </HaluvaButton>
+                                        )}
+                                        {detailItem.status === 'approved' && (
+                                            <HaluvaButton
+                                                variant="secondary"
+                                                size="md"
+                                                onClick={() => updateRuleStatus(detailItem, 'disabled')}
+                                            >
+                                                <Power className="size-3.5" />
+                                                Nonaktifkan
+                                            </HaluvaButton>
+                                        )}
                                         <HaluvaButton
                                             variant="secondary"
                                             size="md"
-                                            onClick={() => updateRuleStatus(detailItem, 'disabled')}
+                                            onClick={() => {
+                                                const target = detailItem;
+                                                setDetailItem(null);
+                                                openEditRule(target);
+                                            }}
                                         >
-                                            <Power className="size-3.5" />
-                                            Nonaktifkan
+                                            <Pencil className="size-3.5" />
+                                            Edit
                                         </HaluvaButton>
-                                    )}
-                                    <HaluvaButton
-                                        variant="secondary"
-                                        size="md"
-                                        onClick={() => {
-                                            const target = detailItem;
-                                            setDetailItem(null);
-                                            openEditRule(target);
-                                        }}
-                                    >
-                                        <Pencil className="size-3.5" />
-                                        Edit
-                                    </HaluvaButton>
-                                </DialogFooter>
-                            </div>
-                        );
-                    })()}
+                                    </DialogFooter>
+                                </div>
+                            );
+                        })()}
                 </DialogContent>
             </Dialog>
 
@@ -1237,9 +1207,7 @@ export default function Index({
                         </div>
 
                         <div className="space-y-1.5">
-                            <Label>
-                                {ruleForm.data.scope === 'value' ? 'Berlaku pada Kolom' : 'Kolom Standar'}
-                            </Label>
+                            <Label>{ruleForm.data.scope === 'value' ? 'Berlaku pada Kolom' : 'Kolom Standar'}</Label>
                             <SearchableSelect
                                 value={ruleForm.data.target_column_key}
                                 onValueChange={(v) => ruleForm.setData('target_column_key', v)}
@@ -1355,7 +1323,9 @@ export default function Index({
                     {conflictModal && (
                         <div className="space-y-3 text-xs">
                             <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3">
-                                <p className="font-semibold text-amber-900">Aturan Aktif Saat Ini (Akan Dinonaktifkan):</p>
+                                <p className="font-semibold text-amber-900">
+                                    Aturan Aktif Saat Ini (Akan Dinonaktifkan):
+                                </p>
                                 <ul className="mt-1.5 space-y-1 text-amber-900">
                                     {conflictModal.conflicts.map((c) => (
                                         <li key={c.id}>
@@ -1363,7 +1333,8 @@ export default function Index({
                                             <strong>
                                                 {getMatchType(c) === 'value'
                                                     ? c.source_term
-                                                    : (columnLabelByKey.get(c.target_column_key) ?? c.target_column_key)}
+                                                    : (columnLabelByKey.get(c.target_column_key) ??
+                                                      c.target_column_key)}
                                             </strong>
                                         </li>
                                     ))}
@@ -1425,8 +1396,9 @@ export default function Index({
                         <div className="rounded-lg border border-[var(--haluva-border)] p-3">
                             <p className="font-semibold text-[var(--haluva-text-color)]">2. Aturan Nilai Data</p>
                             <p className="mt-1">
-                                Pada kolom <strong>Kabupaten/Kota</strong>: <span className="font-mono">Kab. Malang</span>
-                                , <span className="font-mono">Kab Malang</span> →{' '}
+                                Pada kolom <strong>Kabupaten/Kota</strong>:{' '}
+                                <span className="font-mono">Kab. Malang</span>,{' '}
+                                <span className="font-mono">Kab Malang</span> →{' '}
                                 <strong className="text-[var(--haluva-text-color)]">Kabupaten Malang</strong>
                             </p>
                         </div>

@@ -149,7 +149,9 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
                 label="Daftar Kavling"
                 toolbar={
                     <DataGridToolbar
-                        left={<DataGridTitle title="Daftar kavling" count={`${formatNumber(kavlings.total)} kavling`} />}
+                        left={
+                            <DataGridTitle title="Daftar kavling" count={`${formatNumber(kavlings.total)} kavling`} />
+                        }
                         right={
                             <>
                                 <DataGridColumnVisibility

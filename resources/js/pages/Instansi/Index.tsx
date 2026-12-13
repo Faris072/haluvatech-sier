@@ -294,11 +294,15 @@ export default function Index({ instansis, filters }: InstansiIndexProps) {
                                 {visibleSet.has('name') && <td>{item.name}</td>}
                                 {visibleSet.has('category') && (
                                     <td>
-                                        <HaluvaBadge variant="neutral">{item.category || 'Kawasan Industri'}</HaluvaBadge>
+                                        <HaluvaBadge variant="neutral">
+                                            {item.category || 'Kawasan Industri'}
+                                        </HaluvaBadge>
                                     </td>
                                 )}
                                 {visibleSet.has('divisis_count') && (
-                                    <td className="haluva-data-grid__number">{formatNumber(item.divisis_count ?? 0)}</td>
+                                    <td className="haluva-data-grid__number">
+                                        {formatNumber(item.divisis_count ?? 0)}
+                                    </td>
                                 )}
                                 {visibleSet.has('status') && (
                                     <td>

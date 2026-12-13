@@ -198,10 +198,7 @@ export default function Index({
         () => dynamicColumns.filter((c) => !hiddenCols.includes(c.column_key)),
         [dynamicColumns, hiddenCols],
     );
-    const visibleColIds = useMemo(
-        () => visibleDynamicColumns.map((c) => c.column_key),
-        [visibleDynamicColumns],
-    );
+    const visibleColIds = useMemo(() => visibleDynamicColumns.map((c) => c.column_key), [visibleDynamicColumns]);
 
     const hasSearch = Boolean(filters?.search);
 
@@ -312,7 +309,9 @@ export default function Index({
                                                     ? (SOURCE_TYPE_LABELS[selectedLineage.source_type] ??
                                                       selectedLineage.source_type)
                                                     : '—')}
-                                            {selectedLineage.row_number ? ` (Baris #${selectedLineage.row_number})` : ''}
+                                            {selectedLineage.row_number
+                                                ? ` (Baris #${selectedLineage.row_number})`
+                                                : ''}
                                         </dd>
                                     </div>
                                     <div>

@@ -220,12 +220,12 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
     );
 
     const displayedUsers = useMemo(() => {
-        const base =
-            viewTab === 'admin' ? users.data.filter((u) => u.role === 'admin' || u.role === 'ti') : users.data;
+        const base = viewTab === 'admin' ? users.data.filter((u) => u.role === 'admin' || u.role === 'ti') : users.data;
         if (!sort) return base;
         const mul = sort.direction === 'asc' ? 1 : -1;
         return [...base].sort((a, b) => {
-            if (sort.key === 'role') return (ROLE_LABELS[a.role] ?? a.role).localeCompare(ROLE_LABELS[b.role] ?? b.role, 'id') * mul;
+            if (sort.key === 'role')
+                return (ROLE_LABELS[a.role] ?? a.role).localeCompare(ROLE_LABELS[b.role] ?? b.role, 'id') * mul;
             if (sort.key === 'status') return ((b.is_active ? 1 : 0) - (a.is_active ? 1 : 0)) * mul;
             return a.name.localeCompare(b.name, 'id') * mul;
         });

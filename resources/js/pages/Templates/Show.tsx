@@ -16,7 +16,6 @@ import {
     DataGridTitle,
     DataGridToolbar,
     DataGridToolbarSeparator,
-    Input as HaluvaInput,
     Text as HaluvaText,
     type DataGridActiveFilterChip,
     type DataGridColumnOption,
@@ -867,7 +866,8 @@ export default function Show({
                                             )}
                                             {col.validation_rules?.example && (
                                                 <p className="mt-0.5 text-[11px] text-[var(--haluva-muted-text)]">
-                                                    Contoh: <span className="font-medium">{col.validation_rules.example}</span>
+                                                    Contoh:{' '}
+                                                    <span className="font-medium">{col.validation_rules.example}</span>
                                                 </p>
                                             )}
                                         </td>

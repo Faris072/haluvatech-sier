@@ -552,9 +552,7 @@ export default function Index({ summary, instansis, filters, reminder_history = 
                                             </td>
                                         )}
                                         {visibleSet.has('total_rows') && (
-                                            <td className="haluva-data-grid__number">
-                                                {formatNumber(div.total_rows)}
-                                            </td>
+                                            <td className="haluva-data-grid__number">{formatNumber(div.total_rows)}</td>
                                         )}
                                         {visibleSet.has('published') && (
                                             <td className="haluva-data-grid__number">
@@ -600,7 +598,9 @@ export default function Index({ summary, instansis, filters, reminder_history = 
                                 >
                                     <div className="min-w-0">
                                         <span className="font-medium text-[var(--haluva-text-color)]">
-                                            {rem.divisi ? `${rem.divisi.code} — ${rem.divisi.name}` : `Divisi #${rem.divisi_id}`}
+                                            {rem.divisi
+                                                ? `${rem.divisi.code} — ${rem.divisi.name}`
+                                                : `Divisi #${rem.divisi_id}`}
                                         </span>
                                         <p className="mt-0.5 text-[var(--haluva-muted-text)]">{rem.message}</p>
                                     </div>
@@ -658,9 +658,7 @@ export default function Index({ summary, instansis, filters, reminder_history = 
                                 onClick={submitBulkReminders}
                             >
                                 <BellRing className="size-3.5" />
-                                {sendingRemind
-                                    ? 'Mengirim...'
-                                    : `Kirim ke ${selectedRemindDivisis.length} Divisi`}
+                                {sendingRemind ? 'Mengirim...' : `Kirim ke ${selectedRemindDivisis.length} Divisi`}
                             </HaluvaButton>
                         </DialogFooter>
                     </DialogContent>

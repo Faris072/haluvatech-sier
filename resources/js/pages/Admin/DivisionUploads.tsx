@@ -192,10 +192,7 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
                 toolbar={
                     <DataGridToolbar
                         left={
-                            <DataGridTitle
-                                title="Daftar unggahan"
-                                count={`${formatNumber(batches.total)} unggahan`}
-                            />
+                            <DataGridTitle title="Daftar unggahan" count={`${formatNumber(batches.total)} unggahan`} />
                         }
                         right={
                             <>
@@ -217,8 +214,7 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
                                                 : typeof next.divisi_id === 'string' && next.divisi_id
                                                   ? next.divisi_id
                                                   : 'all';
-                                        const ns =
-                                            typeof next.status === 'string' && next.status ? next.status : 'all';
+                                        const ns = typeof next.status === 'string' && next.status ? next.status : 'all';
                                         setInstansiId(ni);
                                         setDivisiId(nd);
                                         setStatus(ns);

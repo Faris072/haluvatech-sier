@@ -164,9 +164,7 @@ export default function Roles({ roles }: RolesPageProps) {
     const filteredMatrix = useMemo(() => {
         const q = search.trim().toLowerCase();
         if (!q) return CAPABILITY_MATRIX;
-        return CAPABILITY_MATRIX.filter(
-            (r) => r.label.toLowerCase().includes(q) || r.scope.toLowerCase().includes(q),
-        );
+        return CAPABILITY_MATRIX.filter((r) => r.label.toLowerCase().includes(q) || r.scope.toLowerCase().includes(q));
     }, [search]);
 
     return (
@@ -239,12 +237,7 @@ export default function Roles({ roles }: RolesPageProps) {
                 label="Matriks Kewenangan Peran"
                 toolbar={
                     <DataGridToolbar
-                        left={
-                            <DataGridTitle
-                                title="Matriks kewenangan"
-                                count={`${filteredMatrix.length} fitur`}
-                            />
-                        }
+                        left={<DataGridTitle title="Matriks kewenangan" count={`${filteredMatrix.length} fitur`} />}
                         right={
                             <DataGridSearch
                                 value={search}

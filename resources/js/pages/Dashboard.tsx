@@ -887,9 +887,7 @@ export default function Dashboard({
                             <DialogDescription>
                                 Kirim pengingat kepada divisi{' '}
                                 <span className="font-semibold text-foreground">
-                                    {remindTarget
-                                        ? `${remindTarget.divisi_code} — ${remindTarget.divisi_name}`
-                                        : ''}
+                                    {remindTarget ? `${remindTarget.divisi_code} — ${remindTarget.divisi_name}` : ''}
                                 </span>{' '}
                                 untuk segera mengirimkan data periode {formattedPeriod}.
                             </DialogDescription>
