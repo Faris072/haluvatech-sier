@@ -2,50 +2,37 @@ import '@haluvatech/design-system/styles.css';
 import '../../css/haluva-admin.css';
 
 import { Avatar as HaluvaAvatar } from '@haluvatech/design-system/affect/avatar';
+import { Breadcrumb as HaluvaBreadcrumb, type BreadcrumbItem } from '@haluvatech/design-system/affect/breadcrumb';
 import {
-    AppShell,
-    Badge as HaluvaBadge,
-    Button as HaluvaButton,
-    NavGroup,
-    NavItem,
-    Separator,
-    Text,
-} from '@haluvatech/design-system/react';
+    LogoutIcon,
+    ProfileMenu as HaluvaProfileMenu,
+    type ProfileMenuItem,
+    SettingsIcon,
+} from '@haluvatech/design-system/affect/profile-menu';
+import { Tooltip as HaluvaTooltip } from '@haluvatech/design-system/affect/tooltip';
+import { AppShell, Button as HaluvaButton, NavGroup, NavItem, Text } from '@haluvatech/design-system/react';
 import { Link, router, usePage } from '@inertiajs/react';
 import {
     BarChart3,
     BookOpen,
     Building2,
-    ChevronDown,
+    ChevronsUpDown,
     Database,
     FileClock,
     GitCompareArrows,
     History,
     Layers,
     LayoutDashboard,
-    LogOut,
     type LucideIcon,
     MapPin,
-    Menu,
-    PanelLeftClose,
-    PanelLeftOpen,
     TableProperties,
-    User as UserIcon,
     Users,
     X,
 } from 'lucide-react';
 import { type MouseEvent, type ReactNode, useEffect, useState } from 'react';
 
 import { BrandMark } from '@/components/BrandMark';
-import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuLabel,
-    DropdownMenuSeparator,
-    DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { IconTooltip } from '@/components/ui/icon-tooltip';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ROLE_LABELS, type SharedProps } from '@/types';
 
 interface HaluvaAdminShellProps {
@@ -73,6 +60,8 @@ export default function HaluvaAdminShell({ title, children }: HaluvaAdminShellPr
     const { url, props, flash } = usePage<SharedProps>();
     const [mobileOpen, setMobileOpen] = useState(false);
     const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+    const [desktopProfileOpen, setDesktopProfileOpen] = useState(false);
+    const [mobileProfileOpen, setMobileProfileOpen] = useState(false);
 
     // Apply data-haluva-theme="sier" on <html> so Radix portals (Dialog, Dropdown, Popover)
     // inherit Inter typography and SIER theme tokens while staying isolated to Admin/TI.
@@ -220,6 +209,7 @@ export default function HaluvaAdminShell({ title, children }: HaluvaAdminShellPr
 
     const fullOrgName = user?.instansi?.name ?? 'PT Surabaya Industrial Estate Rungkut';
     const shortOrgName = getShortOrgName(fullOrgName);
+    const roleLabel = user ? (ROLE_LABELS[user.role] ?? user.role) : '';
 
     const brandNode = (
         <Link
@@ -254,127 +244,171 @@ export default function HaluvaAdminShell({ title, children }: HaluvaAdminShellPr
     );
 
     const renderNavList = (isDrawer = false) => (
-        <div className="flex h-full flex-col justify-between gap-4">
-            <div>
-                {navGroups.map((group) => {
-                    const visibleItems = group.items.filter((i) => i.visible);
-                    if (visibleItems.length === 0) return null;
-                    return (
-                        <NavGroup key={group.title} label={group.title}>
-                            {visibleItems.map((item) => {
-                                const Icon = item.icon;
-                                const navEl = (
-                                    <NavItem
-                                        key={item.href}
-                                        href={item.href}
-                                        active={isActive(item.href)}
-                                        icon={<Icon className="size-4" />}
-                                        onClick={handleNavClick(item.href)}
-                                        title={!isDrawer && sidebarCollapsed ? item.label : undefined}
-                                    >
-                                        {item.label}
-                                    </NavItem>
-                                );
-                                return navEl;
-                            })}
-                        </NavGroup>
-                    );
-                })}
-            </div>
-
-            {user && (
-                <div className="haluva-shell__sidebar-footer-expanded pt-2">
-                    <Separator className="mb-3" />
-                    <IconTooltip label={fullOrgName}>
-                        <div className="w-full rounded-lg border border-[var(--haluva-border)] bg-[var(--haluva-surface)] px-3 py-2">
-                            <Text as="p" variant="caption" className="truncate font-semibold">
-                                {shortOrgName}
-                            </Text>
-                            <Text as="p" variant="caption" muted className="mt-0.5 truncate">
-                                {user.divisi ? `${user.divisi.code} — ${user.divisi.name}` : 'Lintas Divisi'}
-                            </Text>
-                        </div>
-                    </IconTooltip>
-                </div>
-            )}
+        <div>
+            {navGroups.map((group) => {
+                const visibleItems = group.items.filter((i) => i.visible);
+                if (visibleItems.length === 0) return null;
+                return (
+                    <NavGroup key={group.title} label={group.title}>
+                        {visibleItems.map((item) => {
+                            const Icon = item.icon;
+                            return (
+                                <NavItem
+                                    key={item.href}
+                                    href={item.href}
+                                    active={isActive(item.href)}
+                                    icon={<Icon className="size-4" />}
+                                    onClick={handleNavClick(item.href)}
+                                    title={!isDrawer && sidebarCollapsed ? item.label : undefined}
+                                >
+                                    {item.label}
+                                </NavItem>
+                            );
+                        })}
+                    </NavGroup>
+                );
+            })}
         </div>
     );
 
-    const headingNode = (
-        <div className="flex min-w-0 items-center gap-2">
-            <span className="inline-flex lg:hidden">
-                <HaluvaButton
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setMobileOpen(true)}
-                    aria-label="Buka menu navigasi"
+    const renderProfileFooter = (isDrawer: boolean) => {
+        if (!user) return null;
+        const collapsed = !isDrawer && sidebarCollapsed;
+        const open = isDrawer ? mobileProfileOpen : desktopProfileOpen;
+        const setOpen = isDrawer ? setMobileProfileOpen : setDesktopProfileOpen;
+
+        const profileItems: ProfileMenuItem[] = [
+            {
+                id: 'profile',
+                label: 'Profil & Akun',
+                icon: <SettingsIcon />,
+                badge: roleLabel,
+                onSelect: () => {
+                    setOpen(false);
+                    setMobileOpen(false);
+                    router.visit('/profile');
+                },
+            },
+            {
+                id: 'organization',
+                label: shortOrgName,
+                icon: <Building2 className="size-4" />,
+                badge: user.divisi ? user.divisi.code : 'Lintas Divisi',
+                onSelect: () => {
+                    setOpen(false);
+                    setMobileOpen(false);
+                    router.visit('/profile');
+                },
+            },
+            {
+                id: 'logout',
+                label: 'Keluar',
+                icon: <LogoutIcon />,
+                onSelect: () => {
+                    setOpen(false);
+                    setMobileOpen(false);
+                    router.post('/logout');
+                },
+            },
+        ];
+
+        const triggerButton = (
+            <button
+                type="button"
+                aria-label={`Menu akun ${user.name}`}
+                className={
+                    collapsed
+                        ? 'flex size-9 items-center justify-center rounded-lg transition-colors hover:bg-[var(--haluva-hover-surface)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--haluva-focus)]'
+                        : 'flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-[var(--haluva-hover-surface)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--haluva-focus)]'
+                }
+            >
+                <HaluvaAvatar name={user.name} size={32} seed={String(user.id)} />
+                {!collapsed && (
+                    <>
+                        <div className="min-w-0 flex-1 leading-tight">
+                            <Text as="div" variant="label" className="truncate font-medium">
+                                {user.name}
+                            </Text>
+                            <Text as="div" variant="caption" muted className="truncate">
+                                {roleLabel} · {shortOrgName}
+                            </Text>
+                        </div>
+                        <ChevronsUpDown className="size-4 shrink-0 text-[var(--haluva-muted-text)]" />
+                    </>
+                )}
+            </button>
+        );
+
+        return (
+            <DropdownMenu open={open} onOpenChange={setOpen}>
+                {collapsed ? (
+                    <HaluvaTooltip content={`${user.name} · ${roleLabel}`} side="right">
+                        <DropdownMenuTrigger asChild>{triggerButton}</DropdownMenuTrigger>
+                    </HaluvaTooltip>
+                ) : (
+                    <DropdownMenuTrigger asChild>{triggerButton}</DropdownMenuTrigger>
+                )}
+                <DropdownMenuContent
+                    side={collapsed ? 'right' : 'top'}
+                    align="start"
+                    sideOffset={8}
+                    className="w-[272px] overflow-visible border-0 bg-transparent p-0 shadow-none"
                 >
-                    <Menu className="size-4" />
-                </HaluvaButton>
-            </span>
-            <span className="hidden lg:inline-flex">
-                <IconTooltip label={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}>
-                    <HaluvaButton
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setSidebarCollapsed((prev) => !prev)}
-                        aria-label={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
-                        aria-expanded={!sidebarCollapsed}
-                    >
-                        {sidebarCollapsed ? (
-                            <PanelLeftOpen className="size-4" />
-                        ) : (
-                            <PanelLeftClose className="size-4" />
-                        )}
-                    </HaluvaButton>
-                </IconTooltip>
-            </span>
-            <Text as="h1" variant="title" className="truncate font-semibold">
-                {title}
-            </Text>
-        </div>
-    );
-
-    const actionsNode = user ? (
-        <div className="flex shrink-0 items-center gap-2.5">
-            <HaluvaBadge variant="success" className="hidden sm:inline-flex">
-                {ROLE_LABELS[user.role] ?? user.role}
-            </HaluvaBadge>
-
-            <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                    <button
-                        type="button"
-                        className="flex items-center gap-2 rounded-lg border border-[var(--haluva-border)] bg-[var(--haluva-surface)] px-2 py-1 text-sm transition-colors hover:bg-[var(--haluva-hover-surface)]"
-                    >
-                        <HaluvaAvatar name={user.name} size={24} seed={String(user.id)} />
-                        <span className="hidden max-w-36 truncate text-[13px] font-medium md:inline">{user.name}</span>
-                        <ChevronDown className="size-3.5 text-[var(--haluva-muted-text)]" />
-                    </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-56">
-                    <DropdownMenuLabel>
-                        <div className="flex flex-col">
-                            <span className="truncate font-medium">{user.name}</span>
-                            <span className="truncate text-xs font-normal text-muted-foreground">{user.email}</span>
-                        </div>
-                    </DropdownMenuLabel>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem asChild>
-                        <Link href="/profile" className="flex w-full items-center gap-2">
-                            <UserIcon className="size-4" />
-                            <span>Profil &amp; Kata Sandi</span>
-                        </Link>
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem variant="destructive" onClick={() => router.post('/logout')}>
-                        <LogOut className="size-4" />
-                        <span>Keluar</span>
-                    </DropdownMenuItem>
+                    <HaluvaProfileMenu
+                        name={user.name}
+                        email={user.email}
+                        avatar={<HaluvaAvatar name={user.name} size={40} seed={String(user.id)} />}
+                        items={profileItems}
+                    />
                 </DropdownMenuContent>
             </DropdownMenu>
-        </div>
-    ) : null;
+        );
+    };
+
+    const pathOnly = url.split('?')[0] || '/';
+
+    const breadcrumbItems: BreadcrumbItem[] = (() => {
+        const makeLink = (label: string, href: string): BreadcrumbItem => ({
+            label,
+            href,
+            onClick: (e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                router.visit(href);
+            },
+        });
+
+        for (const group of navGroups) {
+            for (const item of group.items) {
+                if (item.href === pathOnly) {
+                    return [{ label: group.title }, { label: item.label }];
+                }
+                if (
+                    item.href === '/submissions/status' &&
+                    (pathOnly.startsWith('/submissions') || pathOnly.startsWith('/reconciliation'))
+                ) {
+                    return [{ label: group.title }, makeLink(item.label, item.href), { label: title }];
+                }
+                if (item.href !== '/dashboard' && pathOnly.startsWith(`${item.href}/`)) {
+                    return [{ label: group.title }, makeLink(item.label, item.href), { label: title }];
+                }
+            }
+        }
+
+        if (pathOnly.startsWith('/profile')) {
+            return [{ label: 'Akun' }, { label: title }];
+        }
+        if (pathOnly.startsWith('/instansis')) {
+            return [{ label: 'Data Referensi' }, { label: title }];
+        }
+        if (pathOnly.startsWith('/roles')) {
+            return [{ label: 'Pengaturan' }, { label: title }];
+        }
+
+        return [{ label: title }];
+    })();
+
+    const breadcrumbsNode = <HaluvaBreadcrumb items={breadcrumbItems} separator="chevron" />;
 
     return (
         <div data-haluva-theme="sier" className="haluva-theme min-h-screen">
@@ -383,12 +417,14 @@ export default function HaluvaAdminShell({ title, children }: HaluvaAdminShellPr
                 brand={brandNode}
                 navigation={renderNavList(false)}
                 mobileNavigation={renderNavList(true)}
+                sidebarFooter={renderProfileFooter(false)}
+                mobileSidebarFooter={renderProfileFooter(true)}
                 drawerHeader={drawerHeaderNode}
                 sidebarCollapsed={sidebarCollapsed}
+                onSidebarCollapsedChange={setSidebarCollapsed}
                 mobileOpen={mobileOpen}
                 onMobileOpenChange={setMobileOpen}
-                heading={headingNode}
-                actions={actionsNode}
+                breadcrumbs={breadcrumbsNode}
             >
                 <div className="mx-auto max-w-6xl space-y-5">
                     {firstErrorMessage && (

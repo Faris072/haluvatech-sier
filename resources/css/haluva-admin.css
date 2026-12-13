@@ -72,18 +72,7 @@
     color: oklch(0.32 0.085 166.913);
 }
 
-/* Flat workspace shell padding & visual hierarchy */
-[data-haluva-theme='sier'] .haluva-shell__brand {
-    min-height: 52px;
-    padding: 10px 14px;
-    border-block-end: 1px solid var(--haluva-border);
-}
-
-[data-haluva-theme='sier'] .haluva-shell__workspace-heading {
-    min-height: 52px;
-    padding: 10px 24px;
-}
-
+/* Flat workspace content padding & surface polish */
 [data-haluva-theme='sier'] .haluva-shell__main {
     padding: 24px;
 }
@@ -104,10 +93,6 @@
 }
 
 @media (max-width: 1023px) {
-    [data-haluva-theme='sier'] .haluva-shell__workspace-heading {
-        padding: 10px 16px;
-    }
-
     [data-haluva-theme='sier'] .haluva-shell__main {
         padding: 16px;
     }
