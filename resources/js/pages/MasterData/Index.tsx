@@ -4,6 +4,7 @@ import {
     Card as HaluvaCard,
     DataGrid as HaluvaDataGrid,
     EmptyState as HaluvaEmptyState,
+    Input as HaluvaInput,
     Text as HaluvaText,
 } from '@haluvatech/design-system/react';
 import { Head, router, usePage } from '@inertiajs/react';
@@ -40,6 +41,8 @@ import {
 interface MasterDataIndexProps {
     records: Paginator<MasterRecord>;
     entityTypes?: (string | EntityTypeOption)[];
+    entityCounts?: Record<string, number>;
+    totalPublishedCount?: number;
     templates?: DataDictionaryTemplate[];
     activeTemplate?: DataDictionaryTemplate | null;
     filters?: {
@@ -55,15 +58,74 @@ const DEFAULT_ENTITY_TYPES: EntityTypeOption[] = [
     { value: 'utilitas', label: 'Utilitas' },
 ];
 
-function formatAttrValue(val: unknown): string {
+const DECIMAL_ID_FORMATTER = new Intl.NumberFormat('id-ID', {
+    maximumFractionDigits: 4,
+});
+
+const COLUMN_UNIT_LABELS: Record<string, string> = {
+    ha: '(ha)',
+    m2: '(m²)',
+    kwh: '(kWh)',
+    m3: '(m³)',
+    rp: '(Rp)',
+    idr: '(Rp)',
+};
+
+function humanizeColumnKey(key: string): string {
+    const parts = key.split('_').filter(Boolean);
+    if (parts.length === 0) return key;
+    const last = parts[parts.length - 1]?.toLowerCase() ?? '';
+    const unit = parts.length > 1 ? COLUMN_UNIT_LABELS[last] : undefined;
+    const labelParts = unit ? parts.slice(0, -1) : parts;
+    const formatted = labelParts
+        .map((part) => {
+            const upper = part.toUpperCase();
+            if (['ID', 'NPWP', 'NIK', 'PT', 'PIC', 'TI', 'SIER'].includes(upper)) return upper;
+            return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+        })
+        .join(' ');
+    return unit ? `${formatted} ${unit}` : formatted;
+}
+
+function formatAttrValue(val: unknown, dataType?: string, columnKey?: string): string {
     if (val === undefined || val === null || val === '') return '—';
-    if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
-        return String(val);
+    const isCodeColumn = Boolean(columnKey && /(kode|code|nik|npwp|telp|phone|id$)/i.test(columnKey));
+    if (typeof val === 'number') {
+        if (dataType === 'currency') {
+            return `Rp${DECIMAL_ID_FORMATTER.format(val)}`;
+        }
+        return DECIMAL_ID_FORMATTER.format(val);
+    }
+    if (typeof val === 'string') {
+        const trimmed = val.trim();
+        const isNumericType =
+            dataType === 'number' || dataType === 'decimal' || dataType === 'integer' || dataType === 'currency';
+        const looksLikeDecimal = /^-?\d+\.\d+$/.test(trimmed);
+        if (!isCodeColumn && (isNumericType || looksLikeDecimal) && /^-?\d+(\.\d+)?$/.test(trimmed)) {
+            const parsed = Number(trimmed);
+            if (!Number.isNaN(parsed)) {
+                return dataType === 'currency'
+                    ? `Rp${DECIMAL_ID_FORMATTER.format(parsed)}`
+                    : DECIMAL_ID_FORMATTER.format(parsed);
+            }
+        }
+        return val;
+    }
+    if (typeof val === 'boolean') {
+        return val ? 'Ya' : 'Tidak';
     }
     return JSON.stringify(val);
 }
 
-export default function Index({ records, entityTypes, templates, activeTemplate, filters }: MasterDataIndexProps) {
+export default function Index({
+    records,
+    entityTypes,
+    entityCounts,
+    totalPublishedCount,
+    templates,
+    activeTemplate,
+    filters,
+}: MasterDataIndexProps) {
     const { props } = usePage<SharedProps>();
     const user = props.auth?.user;
     const isAdminOrTI = user?.role === 'admin' || user?.role === 'ti';
@@ -84,6 +146,20 @@ export default function Index({ records, entityTypes, templates, activeTemplate,
     const dynamicColumns = activeTemplate?.columns ?? [];
     const hasDynamicColumns = dynamicColumns.length > 0;
     const tableColSpan = hasDynamicColumns ? dynamicColumns.length : 2;
+
+    const columnMetaByKey = new Map<string, { label: string; dataType?: string }>();
+    for (const tpl of templates ?? []) {
+        for (const col of tpl.columns ?? []) {
+            if (!columnMetaByKey.has(col.column_key)) {
+                columnMetaByKey.set(col.column_key, { label: col.display_label, dataType: col.data_type });
+            }
+        }
+    }
+    for (const col of dynamicColumns) {
+        columnMetaByKey.set(col.column_key, { label: col.display_label, dataType: col.data_type });
+    }
+    const resolveColumnLabel = (key: string) => columnMetaByKey.get(key)?.label ?? humanizeColumnKey(key);
+    const resolveColumnType = (key: string) => columnMetaByKey.get(key)?.dataType;
 
     const [entityType, setEntityType] = useState<string>(filters?.entity_type ?? entityOptions[0]?.value ?? 'tenant');
     const [search, setSearch] = useState(filters?.search ?? '');
@@ -121,14 +197,14 @@ export default function Index({ records, entityTypes, templates, activeTemplate,
                 {selected && (
                     <div className="space-y-4 text-sm">
                         <div className="rounded-lg border p-3">
-                            <p className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                                Atribut Standar
-                            </p>
-                            <dl className="grid grid-cols-2 gap-x-4 gap-y-2">
+                            <p className="mb-2 text-xs font-semibold text-muted-foreground">Atribut Standar</p>
+                            <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5">
                                 {Object.entries(selected.attributes ?? {}).map(([key, val]) => (
                                     <div key={key}>
-                                        <dt className="text-xs text-muted-foreground">{key}</dt>
-                                        <dd className="font-medium break-words">{formatAttrValue(val)}</dd>
+                                        <dt className="text-xs text-muted-foreground">{resolveColumnLabel(key)}</dt>
+                                        <dd className="font-medium break-words">
+                                            {formatAttrValue(val, resolveColumnType(key), key)}
+                                        </dd>
                                     </div>
                                 ))}
                             </dl>
@@ -136,17 +212,17 @@ export default function Index({ records, entityTypes, templates, activeTemplate,
 
                         {(selected.has_sensitive || selected.sensitive_attributes) && (
                             <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3">
-                                <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold tracking-wide text-amber-800 uppercase">
+                                <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-amber-800">
                                     <Lock className="size-3.5" />
                                     Atribut Sensitif
                                 </p>
                                 {canViewSensitive && selected.sensitive_attributes ? (
-                                    <dl className="grid grid-cols-2 gap-x-4 gap-y-2">
+                                    <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5">
                                         {Object.entries(selected.sensitive_attributes).map(([key, val]) => (
                                             <div key={key}>
-                                                <dt className="text-xs text-amber-800/80">{key}</dt>
+                                                <dt className="text-xs text-amber-800/80">{resolveColumnLabel(key)}</dt>
                                                 <dd className="font-medium break-words text-amber-950">
-                                                    {formatAttrValue(val)}
+                                                    {formatAttrValue(val, resolveColumnType(key), key)}
                                                 </dd>
                                             </div>
                                         ))}
@@ -185,8 +261,15 @@ export default function Index({ records, entityTypes, templates, activeTemplate,
                     title="Data Terbit"
                     description={
                         activeTemplate
-                            ? `Struktur templat aktif: ${activeTemplate.name} (v${activeTemplate.version}). Klik baris untuk melihat rincian data.`
+                            ? `${activeTemplate.is_active ? 'Struktur templat aktif' : 'Templat yang ditampilkan'}: ${activeTemplate.name} (v${activeTemplate.version}${activeTemplate.is_active ? '' : ' · arsip'}). Klik baris untuk melihat rincian data.`
                             : 'Data bersama yang telah lolos pemeriksaan dan siap digunakan lintas divisi.'
+                    }
+                    actions={
+                        typeof totalPublishedCount === 'number' ? (
+                            <HaluvaBadge variant={totalPublishedCount > 0 ? 'success' : 'neutral'}>
+                                {formatNumber(totalPublishedCount)} Total Data Terbit
+                            </HaluvaBadge>
+                        ) : undefined
                     }
                 />
 
@@ -194,34 +277,50 @@ export default function Index({ records, entityTypes, templates, activeTemplate,
                 <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                     {entityOptions.length > 1 ? (
                         <div className="flex flex-wrap items-center gap-1.5">
-                            {entityOptions.map((opt) => (
-                                <HaluvaButton
-                                    key={opt.value}
-                                    variant={entityType === opt.value ? 'primary' : 'secondary'}
-                                    size="sm"
-                                    onClick={() => {
-                                        setEntityType(opt.value);
-                                        applyFilter(opt.value, search);
-                                    }}
-                                >
-                                    {opt.label}
-                                </HaluvaButton>
-                            ))}
+                            {entityOptions.map((opt) => {
+                                const count = entityCounts?.[opt.value];
+                                const isCurrent = entityType === opt.value;
+                                return (
+                                    <HaluvaButton
+                                        key={opt.value}
+                                        variant={isCurrent ? 'primary' : 'secondary'}
+                                        size="sm"
+                                        onClick={() => {
+                                            setEntityType(opt.value);
+                                            applyFilter(opt.value, search);
+                                        }}
+                                    >
+                                        <span>{opt.label}</span>
+                                        {typeof count === 'number' && (
+                                            <span
+                                                className={`rounded-full px-1.5 py-0.5 text-[11px] leading-none font-semibold ${
+                                                    isCurrent
+                                                        ? 'bg-white/20 text-white'
+                                                        : count > 0
+                                                          ? 'bg-[var(--haluva-success-surface)] text-[var(--haluva-success-text)]'
+                                                          : 'bg-[var(--haluva-badge-surface)] text-[var(--haluva-muted-text)]'
+                                                }`}
+                                            >
+                                                {formatNumber(count)}
+                                            </span>
+                                        )}
+                                    </HaluvaButton>
+                                );
+                            })}
                         </div>
                     ) : (
                         <div />
                     )}
 
                     <form onSubmit={handleSearch} className="flex shrink-0 items-center gap-2">
-                        <div className="relative flex-1 sm:flex-initial">
-                            <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-[var(--haluva-muted-text)]" />
-                            <input
-                                value={search}
-                                onChange={(e) => setSearch(e.target.value)}
-                                placeholder="Cari kode atau nama..."
-                                className="haluva-control w-full pl-8 sm:w-60"
-                            />
-                        </div>
+                        <HaluvaInput
+                            value={search}
+                            onChange={(e) => setSearch(e.target.value)}
+                            placeholder="Cari kode atau nama..."
+                            aria-label="Cari data terbit"
+                            leading={<Search />}
+                            fieldClassName="w-full sm:w-64"
+                        />
                         <HaluvaButton type="submit" variant="secondary" size="md">
                             Cari
                         </HaluvaButton>
@@ -301,7 +400,7 @@ export default function Index({ records, entityTypes, templates, activeTemplate,
                                                 >
                                                     {col.is_sensitive ? (
                                                         canViewSensitive ? (
-                                                            formatAttrValue(rawVal)
+                                                            formatAttrValue(rawVal, col.data_type, col.column_key)
                                                         ) : (
                                                             <HaluvaBadge variant="neutral" className="gap-1">
                                                                 <Lock className="size-3" />
@@ -309,7 +408,7 @@ export default function Index({ records, entityTypes, templates, activeTemplate,
                                                             </HaluvaBadge>
                                                         )
                                                     ) : (
-                                                        formatAttrValue(rawVal)
+                                                        formatAttrValue(rawVal, col.data_type, col.column_key)
                                                     )}
                                                 </td>
                                             );

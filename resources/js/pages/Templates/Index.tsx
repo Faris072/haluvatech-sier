@@ -232,15 +232,14 @@ export default function Index({ templates }: TemplatesIndexProps) {
 
             {/* Filter & Search Toolbar */}
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="relative flex-1 sm:max-w-sm">
-                    <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-[var(--haluva-muted-text)]" />
-                    <input
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Cari nama versi atau catatan..."
-                        className="haluva-control pl-8"
-                    />
-                </div>
+                <HaluvaInput
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari nama versi atau catatan..."
+                    aria-label="Cari versi templat"
+                    leading={<Search />}
+                    fieldClassName="flex-1 sm:max-w-sm"
+                />
 
                 <div className="flex flex-wrap items-center gap-1.5">
                     {(
@@ -310,7 +309,7 @@ export default function Index({ templates }: TemplatesIndexProps) {
                             <th scope="col">Nama Templat &amp; Riwayat</th>
                             <th scope="col">Kolom</th>
                             <th scope="col">Status</th>
-                            <th scope="col" className="text-right">
+                            <th scope="col" className="haluva-data-grid__actions">
                                 Aksi
                             </th>
                         </tr>
@@ -351,8 +350,8 @@ export default function Index({ templates }: TemplatesIndexProps) {
                                         {tpl.is_active ? 'Aktif' : 'Arsip'}
                                     </HaluvaBadge>
                                 </td>
-                                <td className="text-right whitespace-nowrap">
-                                    <div className="flex items-center justify-end gap-1.5">
+                                <td className="haluva-data-grid__actions">
+                                    <div className="inline-flex items-center justify-end gap-1.5">
                                         <Link href={`/templates/${tpl.id}`} className="no-underline">
                                             <HaluvaButton variant="secondary" size="sm">
                                                 <SlidersHorizontal className="size-3.5" />

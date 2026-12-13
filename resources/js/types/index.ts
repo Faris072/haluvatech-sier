@@ -333,9 +333,14 @@ export interface RecapDivisionSummary {
     divisi_code: string;
     divisi_name: string;
     submitted_batches: number;
+    draft_batches?: number;
+    draft_batch_id?: number | null;
     total_rows: number;
+    validation_flagged_rows?: number;
     published_rows: number;
     conflict_rows: number;
+    needs_evidence_rows?: number;
+    pending_review_rows?: number;
     is_complete: boolean;
 }
 

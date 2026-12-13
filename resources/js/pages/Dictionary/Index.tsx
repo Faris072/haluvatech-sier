@@ -4,28 +4,17 @@ import {
     Card as HaluvaCard,
     DataGrid as HaluvaDataGrid,
     EmptyState as HaluvaEmptyState,
+    Input as HaluvaInput,
     Text as HaluvaText,
 } from '@haluvatech/design-system/react';
 import { Head, router, useForm } from '@inertiajs/react';
-import {
-    AlertTriangle,
-    Check,
-    FolderPlus,
-    Layers,
-    Lock,
-    Pencil,
-    Plus,
-    Search,
-    Trash2,
-    X,
-} from 'lucide-react';
+import { AlertTriangle, Check, FolderPlus, Layers, Lock, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 
 import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
     Dialog,
     DialogContent,
@@ -38,7 +27,6 @@ import { IconTooltip } from '@/components/ui/icon-tooltip';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SearchableSelect, type SearchableSelectOption } from '@/components/ui/searchable-select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
 import {
     type DataDictionaryTemplate,
@@ -73,12 +61,12 @@ function getSuggestionScope(item: SuggestionDictionary): 'column' | 'value' {
 const STATUS_OPTIONS: {
     value: 'approved' | 'ai_suggested' | 'ambiguous' | 'disabled';
     label: string;
-    variant: 'success' | 'secondary' | 'warning' | 'outline';
+    variant: 'success' | 'info' | 'warning' | 'neutral';
 }[] = [
     { value: 'approved', label: 'Disetujui', variant: 'success' },
-    { value: 'ai_suggested', label: 'Disarankan AI', variant: 'secondary' },
+    { value: 'ai_suggested', label: 'Disarankan AI', variant: 'info' },
     { value: 'ambiguous', label: 'Belum Ditentukan / Ambigu', variant: 'warning' },
-    { value: 'disabled', label: 'Dinonaktifkan', variant: 'outline' },
+    { value: 'disabled', label: 'Dinonaktifkan', variant: 'neutral' },
 ];
 
 const STATUS_SELECT_OPTIONS: SearchableSelectOption[] = STATUS_OPTIONS.map((opt) => ({
@@ -91,7 +79,7 @@ function getStatusMeta(status: string) {
         STATUS_OPTIONS.find((s) => s.value === status) ?? {
             value: status,
             label: status === 'pending' ? 'Menunggu' : status,
-            variant: 'outline' as const,
+            variant: 'neutral' as const,
         }
     );
 }
@@ -499,15 +487,14 @@ export default function Index({ templates, suggestions, categories, activeColumn
 
                 {/* Filter & Search Toolbar */}
                 <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative w-full sm:w-64">
-                        <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-[var(--haluva-muted-text)]" />
-                        <input
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            placeholder="Cari kolom atau istilah..."
-                            className="haluva-control pl-8"
-                        />
-                    </div>
+                    <HaluvaInput
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Cari kolom atau istilah..."
+                        aria-label="Cari kolom atau istilah kamus"
+                        leading={<Search />}
+                        fieldClassName="w-full sm:w-64"
+                    />
 
                     <SearchableSelect
                         value={columnFilter}
@@ -605,7 +592,7 @@ export default function Index({ templates, suggestions, categories, activeColumn
                                 <th scope="col">Nama Kolom</th>
                                 <th scope="col">Status Pemakaian</th>
                                 <th scope="col">Jumlah Aturan Saran</th>
-                                <th scope="col" className="text-right">
+                                <th scope="col" className="haluva-data-grid__actions">
                                     Aksi
                                 </th>
                             </tr>
@@ -633,7 +620,7 @@ export default function Index({ templates, suggestions, categories, activeColumn
                                         <td className="text-xs text-[var(--haluva-muted-text)]">
                                             {ruleCount} aturan pencocokan
                                         </td>
-                                        <td className="text-right">
+                                        <td className="haluva-data-grid__actions">
                                             <HaluvaButton
                                                 variant="secondary"
                                                 size="sm"
@@ -663,205 +650,217 @@ export default function Index({ templates, suggestions, categories, activeColumn
                     />
                 </HaluvaCard>
             ) : (
-                <div className="space-y-6">
+                <div className="space-y-4">
                     {groupedCategories.map((cat) => {
                         const groupItems = filteredSuggestions.filter((s) => s.target_column_key === cat.column_key);
                         const inActive = Boolean(cat.in_active_template || activeKeySet.has(cat.column_key));
                         const canDeleteCategory = Boolean(cat.id) && !inActive;
 
                         return (
-                            <Card key={cat.column_key}>
-                                <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-center sm:justify-between">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        <Layers className="size-4 text-primary" />
-                                        <CardTitle className="text-base">{cat.display_label}</CardTitle>
-                                        <Badge variant="outline" className="font-mono text-xs">
-                                            {cat.column_key}
-                                        </Badge>
-                                        <Badge variant="secondary">{groupItems.length} pemetaan</Badge>
-                                        {inActive && (
-                                            <Badge variant="success" className="gap-1">
-                                                <Lock className="size-3" />
-                                                Dipakai Templat Aktif
-                                            </Badge>
-                                        )}
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <Button
-                                            variant="outline"
-                                            size="sm"
-                                            onClick={() => openCreateSuggestion(cat.column_key)}
-                                        >
-                                            <Plus className="size-4" />
-                                            Tambah Saran
-                                        </Button>
-                                        {cat.id && (
-                                            <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                disabled={!canDeleteCategory}
-                                                onClick={() => deleteCategory(cat)}
-                                                title={
-                                                    inActive
-                                                        ? 'Kategori dipakai oleh template aktif dan tidak dapat dihapus'
-                                                        : `Hapus kategori ${cat.display_label}`
-                                                }
-                                                aria-label={`Hapus kategori ${cat.display_label}`}
-                                            >
-                                                <Trash2
-                                                    className={
-                                                        canDeleteCategory
-                                                            ? 'size-4 text-destructive'
-                                                            : 'size-4 text-muted-foreground opacity-40'
-                                                    }
-                                                />
-                                            </Button>
-                                        )}
-                                    </div>
-                                </CardHeader>
-                                <CardContent>
-                                    <Table>
-                                        <TableHeader>
-                                            <TableRow>
-                                                <TableHead>Istilah dari Berkas</TableHead>
-                                                <TableHead>Kolom Standar</TableHead>
-                                                <TableHead>Cakupan Aturan</TableHead>
-                                                <TableHead>Status</TableHead>
-                                                <TableHead className="text-right">Aksi</TableHead>
-                                            </TableRow>
-                                        </TableHeader>
-                                        <TableBody>
-                                            {groupItems.length === 0 ? (
-                                                <TableRow>
-                                                    <TableCell
-                                                        colSpan={5}
-                                                        className="py-6 text-center text-muted-foreground"
-                                                    >
-                                                        {searchQuery || statusFilter !== 'all' || scopeFilter !== 'all'
-                                                            ? 'Tidak ada aturan pencocokan yang cocok dengan filter pada kolom ini.'
-                                                            : 'Belum ada istilah dari berkas yang dipetakan ke kolom ini.'}
-                                                    </TableCell>
-                                                </TableRow>
-                                            ) : (
-                                                groupItems.map((item) => {
-                                                    const terms = getEffectiveRawTerms(item);
-                                                    const statusMeta = getStatusMeta(item.status);
-                                                    const itemScope = getSuggestionScope(item);
-                                                    const conflictingHits =
-                                                        conflictAnalysis.suggestionConflicts.get(item.id) ?? [];
-
-                                                    return (
-                                                        <TableRow
-                                                            key={item.id}
-                                                            className={
-                                                                conflictingHits.length > 0
-                                                                    ? 'bg-orange-50/50 dark:bg-orange-950/15'
-                                                                    : undefined
-                                                            }
-                                                        >
-                                                            <TableCell>
-                                                                <div className="flex flex-wrap gap-1.5">
-                                                                    {terms.map((term) => (
-                                                                        <Badge
-                                                                            key={term}
-                                                                            variant={
-                                                                                conflictingHits.includes(term)
-                                                                                    ? 'orange'
-                                                                                    : 'outline'
-                                                                            }
-                                                                            className="font-mono text-xs"
-                                                                        >
-                                                                            {term}
-                                                                        </Badge>
-                                                                    ))}
-                                                                </div>
-                                                            </TableCell>
-                                                            <TableCell className="text-xs font-medium">
-                                                                {itemScope === 'value' ? (
-                                                                    <Badge variant="default" className="font-mono">
-                                                                        {item.source_term}
-                                                                    </Badge>
-                                                                ) : (
-                                                                    <span className="font-mono text-muted-foreground">
-                                                                        {item.target_column_key}
-                                                                    </span>
-                                                                )}
-                                                            </TableCell>
-                                                            <TableCell className="whitespace-nowrap">
-                                                                <Badge
-                                                                    variant={
-                                                                        itemScope === 'value' ? 'secondary' : 'outline'
-                                                                    }
-                                                                >
-                                                                    {itemScope === 'value'
-                                                                        ? 'Nilai Data'
-                                                                        : 'Nama Kolom'}
-                                                                </Badge>
-                                                            </TableCell>
-                                                            <TableCell>
-                                                                <div className="flex flex-wrap items-center gap-1.5">
-                                                                    <Badge variant={statusMeta.variant}>
-                                                                        {statusMeta.label}
-                                                                    </Badge>
-                                                                    {conflictingHits.length > 0 && (
-                                                                        <Badge variant="orange">Konflik Aturan</Badge>
-                                                                    )}
-                                                                </div>
-                                                            </TableCell>
-                                                            <TableCell className="text-right">
-                                                                <div className="flex justify-end gap-1">
-                                                                    {item.status !== 'approved' && (
-                                                                        <IconTooltip label="Setujui aturan saran">
-                                                                            <Button
-                                                                                variant="ghost"
-                                                                                size="icon"
-                                                                                onClick={() =>
-                                                                                    updateSuggestionStatus(
-                                                                                        item,
-                                                                                        'approved',
-                                                                                    )
-                                                                                }
-                                                                                aria-label={`Setujui ${terms[0] ?? item.source_term}`}
-                                                                            >
-                                                                                <Check className="size-4 text-emerald-600" />
-                                                                            </Button>
-                                                                        </IconTooltip>
-                                                                    )}
-                                                                    <IconTooltip label="Edit aturan saran">
-                                                                        <Button
-                                                                            variant="ghost"
-                                                                            size="icon"
-                                                                            onClick={() => openEditSuggestion(item)}
-                                                                            aria-label={`Edit ${terms[0] ?? item.source_term}`}
-                                                                        >
-                                                                            <Pencil className="size-4" />
-                                                                        </Button>
-                                                                    </IconTooltip>
-                                                                    <IconTooltip label="Hapus aturan saran">
-                                                                        <Button
-                                                                            variant="ghost"
-                                                                            size="icon"
-                                                                            onClick={() =>
-                                                                                router.delete(
-                                                                                    `/dictionary/suggestions/${item.id}`,
-                                                                                    { preserveScroll: true },
-                                                                                )
-                                                                            }
-                                                                            aria-label={`Hapus ${terms[0] ?? item.source_term}`}
-                                                                        >
-                                                                            <Trash2 className="size-4 text-destructive" />
-                                                                        </Button>
-                                                                    </IconTooltip>
-                                                                </div>
-                                                            </TableCell>
-                                                        </TableRow>
-                                                    );
-                                                })
+                            <HaluvaCard
+                                key={cat.column_key}
+                                className="[&_.haluva-card__body]:p-0"
+                                header={
+                                    <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <Layers className="size-4 text-[var(--haluva-action)]" />
+                                            <HaluvaText as="h3" variant="label" className="font-semibold">
+                                                {cat.display_label}
+                                            </HaluvaText>
+                                            <HaluvaBadge variant="neutral" appearance="outline" className="font-mono">
+                                                {cat.column_key}
+                                            </HaluvaBadge>
+                                            <HaluvaBadge variant="neutral">{groupItems.length} pemetaan</HaluvaBadge>
+                                            {inActive && (
+                                                <HaluvaBadge variant="success" className="gap-1">
+                                                    <Lock className="size-3" />
+                                                    Dipakai Templat Aktif
+                                                </HaluvaBadge>
                                             )}
-                                        </TableBody>
-                                    </Table>
-                                </CardContent>
-                            </Card>
+                                        </div>
+                                        <div className="flex items-center gap-1.5">
+                                            <HaluvaButton
+                                                variant="secondary"
+                                                size="sm"
+                                                onClick={() => openCreateSuggestion(cat.column_key)}
+                                            >
+                                                <Plus className="size-3.5" />
+                                                Tambah Saran
+                                            </HaluvaButton>
+                                            {cat.id && (
+                                                <IconTooltip
+                                                    label={
+                                                        inActive
+                                                            ? 'Kategori dipakai oleh templat aktif dan tidak dapat dihapus'
+                                                            : `Hapus kategori ${cat.display_label}`
+                                                    }
+                                                >
+                                                    <HaluvaButton
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        disabled={!canDeleteCategory}
+                                                        onClick={() => deleteCategory(cat)}
+                                                        aria-label={`Hapus kategori ${cat.display_label}`}
+                                                    >
+                                                        <Trash2
+                                                            className={
+                                                                canDeleteCategory
+                                                                    ? 'size-3.5 text-[var(--haluva-danger-text)]'
+                                                                    : 'size-3.5 text-[var(--haluva-muted-text)] opacity-40'
+                                                            }
+                                                        />
+                                                    </HaluvaButton>
+                                                </IconTooltip>
+                                            )}
+                                        </div>
+                                    </div>
+                                }
+                            >
+                                {groupItems.length === 0 ? (
+                                    <div className="px-4 py-6 text-center text-sm text-[var(--haluva-muted-text)]">
+                                        {searchQuery || statusFilter !== 'all' || scopeFilter !== 'all'
+                                            ? 'Tidak ada aturan pencocokan yang cocok dengan filter pada kolom ini.'
+                                            : 'Belum ada istilah dari berkas yang dipetakan ke kolom ini.'}
+                                    </div>
+                                ) : (
+                                    <HaluvaDataGrid
+                                        label={`Aturan pencocokan untuk ${cat.display_label}`}
+                                        className="rounded-none border-0"
+                                    >
+                                        <thead>
+                                            <tr>
+                                                <th scope="col">Istilah dari Berkas</th>
+                                                <th scope="col">Kolom Standar</th>
+                                                <th scope="col">Cakupan Aturan</th>
+                                                <th scope="col">Status</th>
+                                                <th scope="col" className="haluva-data-grid__actions">
+                                                    Aksi
+                                                </th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {groupItems.map((item) => {
+                                                const terms = getEffectiveRawTerms(item);
+                                                const statusMeta = getStatusMeta(item.status);
+                                                const itemScope = getSuggestionScope(item);
+                                                const conflictingHits =
+                                                    conflictAnalysis.suggestionConflicts.get(item.id) ?? [];
+
+                                                return (
+                                                    <tr
+                                                        key={item.id}
+                                                        className={
+                                                            conflictingHits.length > 0
+                                                                ? 'bg-[var(--haluva-caution-surface)]/60'
+                                                                : undefined
+                                                        }
+                                                    >
+                                                        <td>
+                                                            <div className="flex flex-wrap gap-1.5">
+                                                                {terms.map((term) => (
+                                                                    <HaluvaBadge
+                                                                        key={term}
+                                                                        variant={
+                                                                            conflictingHits.includes(term)
+                                                                                ? 'caution'
+                                                                                : 'neutral'
+                                                                        }
+                                                                        appearance={
+                                                                            conflictingHits.includes(term)
+                                                                                ? 'soft'
+                                                                                : 'outline'
+                                                                        }
+                                                                        className="font-mono"
+                                                                    >
+                                                                        {term}
+                                                                    </HaluvaBadge>
+                                                                ))}
+                                                            </div>
+                                                        </td>
+                                                        <td className="text-xs font-medium">
+                                                            {itemScope === 'value' ? (
+                                                                <HaluvaBadge
+                                                                    variant="info"
+                                                                    appearance="soft"
+                                                                    className="font-mono"
+                                                                >
+                                                                    {item.source_term}
+                                                                </HaluvaBadge>
+                                                            ) : (
+                                                                <span className="font-mono text-[var(--haluva-muted-text)]">
+                                                                    {item.target_column_key}
+                                                                </span>
+                                                            )}
+                                                        </td>
+                                                        <td className="whitespace-nowrap">
+                                                            <HaluvaBadge
+                                                                variant={itemScope === 'value' ? 'info' : 'neutral'}
+                                                            >
+                                                                {itemScope === 'value' ? 'Nilai Data' : 'Nama Kolom'}
+                                                            </HaluvaBadge>
+                                                        </td>
+                                                        <td>
+                                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                                <HaluvaBadge variant={statusMeta.variant}>
+                                                                    {statusMeta.label}
+                                                                </HaluvaBadge>
+                                                                {conflictingHits.length > 0 && (
+                                                                    <HaluvaBadge variant="caution">
+                                                                        Konflik Aturan
+                                                                    </HaluvaBadge>
+                                                                )}
+                                                            </div>
+                                                        </td>
+                                                        <td className="haluva-data-grid__actions">
+                                                            <div className="inline-flex justify-end gap-1">
+                                                                {item.status !== 'approved' && (
+                                                                    <IconTooltip label="Setujui aturan saran">
+                                                                        <HaluvaButton
+                                                                            variant="ghost"
+                                                                            size="sm"
+                                                                            onClick={() =>
+                                                                                updateSuggestionStatus(item, 'approved')
+                                                                            }
+                                                                            aria-label={`Setujui ${terms[0] ?? item.source_term}`}
+                                                                        >
+                                                                            <Check className="size-3.5 text-emerald-700" />
+                                                                        </HaluvaButton>
+                                                                    </IconTooltip>
+                                                                )}
+                                                                <IconTooltip label="Edit aturan saran">
+                                                                    <HaluvaButton
+                                                                        variant="ghost"
+                                                                        size="sm"
+                                                                        onClick={() => openEditSuggestion(item)}
+                                                                        aria-label={`Edit ${terms[0] ?? item.source_term}`}
+                                                                    >
+                                                                        <Pencil className="size-3.5" />
+                                                                    </HaluvaButton>
+                                                                </IconTooltip>
+                                                                <IconTooltip label="Hapus aturan saran">
+                                                                    <HaluvaButton
+                                                                        variant="ghost"
+                                                                        size="sm"
+                                                                        onClick={() =>
+                                                                            router.delete(
+                                                                                `/dictionary/suggestions/${item.id}`,
+                                                                                { preserveScroll: true },
+                                                                            )
+                                                                        }
+                                                                        aria-label={`Hapus ${terms[0] ?? item.source_term}`}
+                                                                    >
+                                                                        <Trash2 className="size-3.5 text-[var(--haluva-danger-text)]" />
+                                                                    </HaluvaButton>
+                                                                </IconTooltip>
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </HaluvaDataGrid>
+                                )}
+                            </HaluvaCard>
                         );
                     })}
                 </div>

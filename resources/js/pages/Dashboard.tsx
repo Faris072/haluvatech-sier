@@ -122,6 +122,13 @@ export default function Dashboard({
 
     const submissionsHref = can?.viewSubmissionFlow ? '/submissions/status' : '/division-uploads';
     const recapHref = activePeriod ? `/recap?period_month=${encodeURIComponent(activePeriod)}` : '/recap';
+    const reconciliationPeriodQuery = activePeriod ? `period_month=${encodeURIComponent(activePeriod)}` : '';
+    const reconciliationBaseHref = reconciliationPeriodQuery
+        ? `/reconciliation?${reconciliationPeriodQuery}`
+        : '/reconciliation';
+    const reconciliationActionHref = reconciliationPeriodQuery
+        ? `/reconciliation?status=action_needed&${reconciliationPeriodQuery}`
+        : '/reconciliation?status=action_needed';
 
     const handlePeriodChange = (nextPeriod: string) => {
         router.get(
@@ -142,8 +149,7 @@ export default function Dashboard({
             title: string;
             meta: string;
             badgeLabel: string;
-            badgeVariant: 'neutral' | 'info' | 'warning' | 'success' | 'danger';
-            badgeClassName?: string;
+            badgeVariant: 'neutral' | 'info' | 'warning' | 'caution' | 'success' | 'danger';
             href: string;
             actionLabel: string;
         }[] = [];
@@ -154,10 +160,11 @@ export default function Dashboard({
                 title: `${formatNumber(conflictOnly)} baris mengalami konflik data`,
                 meta: 'Membutuhkan keputusan pada antrean rekonsiliasi',
                 badgeLabel: 'Konflik',
-                badgeVariant: 'warning',
-                badgeClassName: 'haluva-badge--orange',
-                href: '/reconciliation?status=conflict',
-                actionLabel: can?.reconcileData ? 'Tinjau Konflik' : 'Lihat',
+                badgeVariant: 'caution',
+                href: reconciliationPeriodQuery
+                    ? `/reconciliation?status=conflict&${reconciliationPeriodQuery}`
+                    : '/reconciliation?status=conflict',
+                actionLabel: can?.reconcileData ? 'Tinjau Konflik' : 'Lihat Konflik',
             });
         }
 
@@ -168,22 +175,33 @@ export default function Dashboard({
                 meta: 'Klarifikasi atau lampiran bukti dari PIC Divisi',
                 badgeLabel: 'Menunggu Bukti',
                 badgeVariant: 'warning',
-                href: '/reconciliation?status=needs_evidence',
-                actionLabel: 'Periksa',
+                href: reconciliationPeriodQuery
+                    ? `/reconciliation?status=needs_evidence&${reconciliationPeriodQuery}`
+                    : '/reconciliation?status=needs_evidence',
+                actionLabel: 'Lihat Antrean',
             });
         }
 
         for (const div of sortedDivisions) {
             if (items.length >= 6) break;
-            if (div.submitted_batches === 0 && div.total_rows > 0) {
+            const hasDraft = div.submitted_batches === 0 && ((div.draft_batches ?? 0) > 0 || div.total_rows > 0);
+            if (hasDraft) {
+                const flagged = div.validation_flagged_rows ?? 0;
+                const draftHref =
+                    div.draft_batch_id && can?.viewSubmissionFlow
+                        ? `/submissions/${div.draft_batch_id}`
+                        : submissionsHref;
                 items.push({
                     key: `draft-${div.divisi_id}`,
                     title: `${div.divisi_code} — ${div.divisi_name}`,
-                    meta: 'Memiliki draf yang belum dikirim ke pemeriksaan',
+                    meta:
+                        flagged > 0
+                            ? `${formatNumber(flagged)} baris perlu diperbaiki pada draf belum dikirim`
+                            : 'Memiliki draf yang belum dikirim ke pemeriksaan',
                     badgeLabel: 'Draf',
                     badgeVariant: 'neutral',
-                    href: submissionsHref,
-                    actionLabel: can?.submitData ? 'Lanjutkan' : 'Lihat',
+                    href: draftHref,
+                    actionLabel: div.draft_batch_id && can?.viewSubmissionFlow ? 'Lihat Draf' : 'Lihat Pengajuan',
                 });
             } else if (div.submitted_batches === 0) {
                 items.push({
@@ -193,13 +211,22 @@ export default function Dashboard({
                     badgeLabel: 'Belum Mengirim',
                     badgeVariant: 'neutral',
                     href: recapHref,
-                    actionLabel: 'Rekapitulasi',
+                    actionLabel: can?.reconcileData ? 'Kirim Pengingat' : 'Lihat Rekapitulasi',
                 });
             }
         }
 
         return items;
-    }, [conflictOnly, needsEvidenceOnly, sortedDivisions, can, submissionsHref, recapHref, formattedPeriod]);
+    }, [
+        conflictOnly,
+        needsEvidenceOnly,
+        sortedDivisions,
+        can,
+        submissionsHref,
+        recapHref,
+        reconciliationPeriodQuery,
+        formattedPeriod,
+    ]);
 
     if (isAdminOrTI) {
         return (
@@ -293,7 +320,7 @@ export default function Dashboard({
                         </Link>
 
                         <Link
-                            href="/reconciliation?status=conflict"
+                            href={reconciliationActionHref}
                             className="group block min-w-0 border-[var(--haluva-border)] p-4 transition-colors hover:bg-[var(--haluva-hover-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--haluva-focus)] sm:border-t lg:border-t-0"
                         >
                             <div className="flex items-center justify-between gap-2">
@@ -341,7 +368,7 @@ export default function Dashboard({
                 </HaluvaCard>
 
                 {/* Progres Setiap Divisi & Perlu Ditindaklanjuti */}
-                <div className="grid gap-4 lg:grid-cols-3">
+                <div className="grid items-start gap-4 lg:grid-cols-3">
                     <HaluvaCard
                         className="min-w-0 lg:col-span-2"
                         header={
@@ -400,24 +427,20 @@ export default function Dashboard({
                                             ? {
                                                   label: hasDraft ? 'Draf' : 'Belum Mengirim',
                                                   variant: 'neutral' as const,
-                                                  extraClass: undefined,
                                               }
                                             : conflictRows > 0
                                               ? {
                                                     label: 'Konflik',
-                                                    variant: 'warning' as const,
-                                                    extraClass: 'haluva-badge--orange',
+                                                    variant: 'caution' as const,
                                                 }
                                               : div.is_complete
                                                 ? {
                                                       label: 'Selesai',
                                                       variant: 'success' as const,
-                                                      extraClass: undefined,
                                                   }
                                                 : {
                                                       label: 'Dalam Proses',
                                                       variant: 'info' as const,
-                                                      extraClass: undefined,
                                                   };
 
                                         return (
@@ -425,9 +448,9 @@ export default function Dashboard({
                                                 key={div.divisi_id}
                                                 className="min-w-0 space-y-1.5 py-3 first:pt-0 last:pb-0"
                                             >
-                                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                                <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
                                                     <div className="flex min-w-0 items-center gap-2">
-                                                        <span className="font-mono font-semibold text-[var(--haluva-text-color)]">
+                                                        <span className="shrink-0 font-semibold text-[var(--haluva-text-color)]">
                                                             {div.divisi_code}
                                                         </span>
                                                         <span className="truncate text-[var(--haluva-muted-text)]">
@@ -435,7 +458,7 @@ export default function Dashboard({
                                                         </span>
                                                     </div>
                                                     <div className="flex shrink-0 items-center gap-2">
-                                                        <span className="text-[var(--haluva-muted-text)]">
+                                                        <span className="text-xs text-[var(--haluva-muted-text)]">
                                                             {hasSubmitted
                                                                 ? `${formatNumber(publishedRows)}/${formatNumber(rowTotal)} baris terbit`
                                                                 : hasDraft
@@ -444,7 +467,7 @@ export default function Dashboard({
                                                         </span>
                                                         <HaluvaBadge
                                                             variant={divStatus.variant}
-                                                            className={divStatus.extraClass}
+                                                            className="whitespace-nowrap"
                                                         >
                                                             {divStatus.label}
                                                         </HaluvaBadge>
@@ -535,10 +558,7 @@ export default function Dashboard({
                                     >
                                         <div className="min-w-0 space-y-1">
                                             <div className="flex flex-wrap items-center gap-1.5">
-                                                <HaluvaBadge
-                                                    variant={item.badgeVariant}
-                                                    className={item.badgeClassName}
-                                                >
+                                                <HaluvaBadge variant={item.badgeVariant} className="whitespace-nowrap">
                                                     {item.badgeLabel}
                                                 </HaluvaBadge>
                                             </div>
@@ -583,7 +603,7 @@ export default function Dashboard({
                                 <Link
                                     key={type}
                                     href={`/master-data?entity_type=${type}`}
-                                    className="block p-4 transition-colors hover:bg-[var(--haluva-hover-surface)]"
+                                    className="block min-w-0 px-3.5 py-3.5 transition-colors hover:bg-[var(--haluva-hover-surface)]"
                                 >
                                     <HaluvaText as="p" variant="caption" muted className="truncate">
                                         {ENTITY_TYPE_LABELS[type]}
@@ -604,7 +624,7 @@ export default function Dashboard({
                                     Antrean Rekonsiliasi
                                 </HaluvaText>
                                 <Link
-                                    href="/reconciliation"
+                                    href={reconciliationBaseHref}
                                     className="shrink-0 text-xs font-medium text-[var(--haluva-action)] hover:underline"
                                 >
                                     Buka Rekonsiliasi
@@ -612,7 +632,7 @@ export default function Dashboard({
                             </div>
                         }
                     >
-                        <div className="grid grid-cols-2 divide-x divide-y divide-[var(--haluva-border)] sm:grid-cols-4 sm:divide-y-0">
+                        <div className="grid grid-cols-2 divide-x divide-y divide-[var(--haluva-border)] 2xl:grid-cols-4 2xl:divide-y-0">
                             {RECONCILIATION_KEYS.map((key) => {
                                 const count = reconciliationCounts?.[key] ?? 0;
                                 const label =
@@ -623,20 +643,24 @@ export default function Dashboard({
                                           : key === 'needs_evidence'
                                             ? 'Menunggu Bukti'
                                             : 'Disetujui';
-                                const badgeVariant: 'neutral' | 'success' | 'warning' =
+                                const badgeVariant: 'neutral' | 'success' | 'warning' | 'caution' =
                                     count === 0
                                         ? 'neutral'
-                                        : key === 'conflict' || key === 'needs_evidence'
-                                          ? 'warning'
-                                          : 'success';
-                                const extraClass = count > 0 && key === 'conflict' ? 'haluva-badge--orange' : undefined;
+                                        : key === 'conflict'
+                                          ? 'caution'
+                                          : key === 'needs_evidence'
+                                            ? 'warning'
+                                            : 'success';
+                                const statusHref = reconciliationPeriodQuery
+                                    ? `/reconciliation?status=${key}&${reconciliationPeriodQuery}`
+                                    : `/reconciliation?status=${key}`;
                                 return (
                                     <Link
                                         key={key}
-                                        href={`/reconciliation?status=${key}`}
-                                        className="block p-4 transition-colors hover:bg-[var(--haluva-hover-surface)]"
+                                        href={statusHref}
+                                        className="block min-w-0 px-3 py-3.5 transition-colors hover:bg-[var(--haluva-hover-surface)]"
                                     >
-                                        <HaluvaBadge variant={badgeVariant} className={extraClass}>
+                                        <HaluvaBadge variant={badgeVariant} className="whitespace-nowrap">
                                             {label}
                                         </HaluvaBadge>
                                         <HaluvaText as="p" variant="title" className="mt-2 font-semibold">
@@ -650,16 +674,19 @@ export default function Dashboard({
                 </div>
 
                 {/* Pengingat & Aktivitas Terbaru */}
-                <div className="grid gap-4 lg:grid-cols-2">
+                <div className="grid items-start gap-4 lg:grid-cols-2">
                     <HaluvaCard
                         className="min-w-0"
                         header={
                             <div className="flex items-center justify-between gap-2">
                                 <HaluvaText as="h3" variant="label" className="flex items-center gap-2 font-semibold">
                                     <Bell className="size-4 shrink-0 text-[var(--haluva-action)]" />
-                                    Pengingat Periode Belum Dibaca
+                                    Pengingat
                                 </HaluvaText>
-                                <HaluvaBadge variant={reminders.length > 0 ? 'warning' : 'neutral'}>
+                                <HaluvaBadge
+                                    variant={reminders.length > 0 ? 'warning' : 'neutral'}
+                                    className="whitespace-nowrap"
+                                >
                                     {formatNumber(reminders.length)} Belum dibaca
                                 </HaluvaBadge>
                             </div>

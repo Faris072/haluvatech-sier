@@ -4,6 +4,7 @@ import {
     Card as HaluvaCard,
     DataGrid as HaluvaDataGrid,
     EmptyState as HaluvaEmptyState,
+    Input as HaluvaInput,
     Text as HaluvaText,
 } from '@haluvatech/design-system/react';
 import { Head, router } from '@inertiajs/react';
@@ -39,9 +40,9 @@ const STATUS_OPTIONS = [
 
 function mapBatchBadgeVariant(status: string): {
     variant: 'neutral' | 'info' | 'success' | 'danger';
-    className?: string;
+    appearance?: 'soft' | 'solid' | 'outline';
 } {
-    if (status === 'published') return { variant: 'success', className: 'haluva-badge--published' };
+    if (status === 'published') return { variant: 'success', appearance: 'solid' };
     if (status === 'submitted' || status === 'partially_published') return { variant: 'info' };
     if (status === 'rejected') return { variant: 'danger' };
     return { variant: 'neutral' };
@@ -138,15 +139,14 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
                 />
 
                 <form onSubmit={handleSearch} className="flex items-center gap-2">
-                    <div className="relative">
-                        <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-[var(--haluva-muted-text)]" />
-                        <input
-                            value={search}
-                            onChange={(e) => setSearch(e.target.value)}
-                            placeholder="Cari berkas atau periode..."
-                            className="haluva-control w-48 pl-8"
-                        />
-                    </div>
+                    <HaluvaInput
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Cari berkas atau periode..."
+                        aria-label="Cari berkas atau periode"
+                        leading={<Search />}
+                        fieldClassName="w-52"
+                    />
                     <HaluvaButton type="submit" variant="secondary" size="md">
                         Cari
                     </HaluvaButton>
@@ -239,7 +239,8 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
                                     </td>
                                     <td className="text-xs">
                                         <div>
-                                            <span className="font-medium">{formatNumber(batch.total_rows)}</span> total ·{' '}
+                                            <span className="font-medium">{formatNumber(batch.total_rows)}</span> total
+                                            ·{' '}
                                             <span className="text-emerald-800">
                                                 {formatNumber(batch.published_rows)} terbit
                                             </span>
@@ -255,7 +256,7 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
                                         </div>
                                     </td>
                                     <td className="whitespace-nowrap">
-                                        <HaluvaBadge variant={badgeStyle.variant} className={badgeStyle.className}>
+                                        <HaluvaBadge variant={badgeStyle.variant} appearance={badgeStyle.appearance}>
                                             {meta.label}
                                         </HaluvaBadge>
                                     </td>

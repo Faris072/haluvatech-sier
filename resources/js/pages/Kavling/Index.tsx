@@ -116,15 +116,14 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
             />
 
             <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
-                <div className="relative w-full sm:w-64">
-                    <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-[var(--haluva-muted-text)]" />
-                    <input
-                        value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                        placeholder="Cari kode atau nama kavling..."
-                        className="haluva-control pl-8"
-                    />
-                </div>
+                <HaluvaInput
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Cari kode atau nama kavling..."
+                    aria-label="Cari kode atau nama kavling"
+                    leading={<Search />}
+                    fieldClassName="w-full sm:w-64"
+                />
                 <HaluvaButton type="submit" variant="secondary" size="md">
                     Cari
                 </HaluvaButton>
@@ -179,7 +178,7 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
                             <th scope="col">Kode Kavling</th>
                             <th scope="col">Nama / Lokasi</th>
                             <th scope="col">Status</th>
-                            <th scope="col" className="w-28 text-right">
+                            <th scope="col" className="haluva-data-grid__actions w-28">
                                 Aksi
                             </th>
                         </tr>
@@ -187,14 +186,14 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
                     <tbody>
                         {kavlings.data.map((item) => (
                             <tr key={item.id}>
-                                <td className="font-mono text-xs">{item.code}</td>
+                                <td className="font-semibold text-[var(--haluva-text-color)]">{item.code}</td>
                                 <td className="font-medium">{item.name || '—'}</td>
                                 <td>
                                     <HaluvaBadge variant={item.is_active ? 'success' : 'neutral'}>
                                         {item.is_active ? 'Aktif' : 'Nonaktif'}
                                     </HaluvaBadge>
                                 </td>
-                                <td className="text-right whitespace-nowrap">
+                                <td className="haluva-data-grid__actions">
                                     <div className="inline-flex items-center gap-1">
                                         <IconTooltip label="Edit kavling">
                                             <HaluvaButton

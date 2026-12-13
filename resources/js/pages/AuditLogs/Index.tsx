@@ -4,6 +4,7 @@ import {
     Card as HaluvaCard,
     DataGrid as HaluvaDataGrid,
     EmptyState as HaluvaEmptyState,
+    Input as HaluvaInput,
     Text as HaluvaText,
 } from '@haluvatech/design-system/react';
 import { Head, router } from '@inertiajs/react';
@@ -82,15 +83,14 @@ export default function Index({ audit_logs, filters }: AuditLogsIndexProps) {
                 />
 
                 <form onSubmit={handleSearch} className="flex items-center gap-2">
-                    <div className="relative">
-                        <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-[var(--haluva-muted-text)]" />
-                        <input
-                            value={search}
-                            onChange={(e) => setSearch(e.target.value)}
-                            placeholder="Cari aktivitas atau alasan..."
-                            className="haluva-control w-56 pl-8"
-                        />
-                    </div>
+                    <HaluvaInput
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Cari aktivitas atau alasan..."
+                        aria-label="Cari aktivitas atau alasan"
+                        leading={<Search />}
+                        fieldClassName="w-60"
+                    />
                     <HaluvaButton type="submit" variant="secondary" size="md">
                         Cari
                     </HaluvaButton>
@@ -142,7 +142,7 @@ export default function Index({ audit_logs, filters }: AuditLogsIndexProps) {
                             <th scope="col">Aktivitas</th>
                             <th scope="col">Objek Terkait</th>
                             <th scope="col">Catatan</th>
-                            <th scope="col" className="text-right">
+                            <th scope="col" className="haluva-data-grid__actions">
                                 Detail
                             </th>
                         </tr>
@@ -166,7 +166,7 @@ export default function Index({ audit_logs, filters }: AuditLogsIndexProps) {
                                 <td className="max-w-[140px] truncate text-xs text-[var(--haluva-muted-text)]">
                                     {log.reason ?? '—'}
                                 </td>
-                                <td className="text-right whitespace-nowrap">
+                                <td className="haluva-data-grid__actions">
                                     <IconTooltip label="Lihat detail & kode teknis">
                                         <HaluvaButton
                                             variant="ghost"
@@ -215,17 +215,13 @@ export default function Index({ audit_logs, filters }: AuditLogsIndexProps) {
 
                     <div className="grid gap-4 sm:grid-cols-2">
                         <div className="space-y-1.5">
-                            <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                                Nilai Sebelumnya
-                            </p>
+                            <p className="text-xs font-semibold text-muted-foreground">Nilai Sebelumnya</p>
                             <pre className="max-h-64 overflow-auto rounded-md border bg-muted/30 p-3 text-xs">
                                 {selected?.old_values ? JSON.stringify(selected.old_values, null, 2) : '—'}
                             </pre>
                         </div>
                         <div className="space-y-1.5">
-                            <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                                Nilai Baru
-                            </p>
+                            <p className="text-xs font-semibold text-muted-foreground">Nilai Baru</p>
                             <pre className="max-h-64 overflow-auto rounded-md border bg-muted/30 p-3 text-xs">
                                 {selected?.new_values ? JSON.stringify(selected.new_values, null, 2) : '—'}
                             </pre>

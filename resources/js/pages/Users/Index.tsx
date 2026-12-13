@@ -259,15 +259,14 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                 />
 
                 <form onSubmit={handleSearch} className="flex items-center gap-2">
-                    <div className="relative">
-                        <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-[var(--haluva-muted-text)]" />
-                        <input
-                            value={search}
-                            onChange={(e) => setSearch(e.target.value)}
-                            placeholder="Cari nama atau email..."
-                            className="haluva-control w-48 pl-8"
-                        />
-                    </div>
+                    <HaluvaInput
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Cari nama atau email..."
+                        aria-label="Cari nama atau email pengguna"
+                        leading={<Search />}
+                        fieldClassName="w-52"
+                    />
                     <HaluvaButton type="submit" variant="secondary" size="md">
                         Cari
                     </HaluvaButton>
@@ -321,7 +320,7 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                             <th scope="col">Kawasan &amp; Divisi</th>
                             <th scope="col">Data Sensitif</th>
                             <th scope="col">Status</th>
-                            <th scope="col" className="text-right">
+                            <th scope="col" className="haluva-data-grid__actions">
                                 Aksi
                             </th>
                         </tr>
@@ -357,8 +356,8 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                                             {item.is_active ? 'Aktif' : 'Nonaktif'}
                                         </HaluvaBadge>
                                     </td>
-                                    <td className="text-right whitespace-nowrap">
-                                        <div className="flex justify-end gap-1">
+                                    <td className="haluva-data-grid__actions">
+                                        <div className="inline-flex justify-end gap-1">
                                             <IconTooltip
                                                 label={canModify ? 'Edit pengguna' : 'Tidak dapat mengubah akun TI'}
                                             >

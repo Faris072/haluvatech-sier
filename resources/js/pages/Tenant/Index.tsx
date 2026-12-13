@@ -116,15 +116,14 @@ export default function Index({ tenants, filters }: TenantIndexProps) {
             />
 
             <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
-                <div className="relative w-full sm:w-64">
-                    <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-[var(--haluva-muted-text)]" />
-                    <input
-                        value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                        placeholder="Cari kode atau nama tenant..."
-                        className="haluva-control pl-8"
-                    />
-                </div>
+                <HaluvaInput
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Cari kode atau nama tenant..."
+                    aria-label="Cari kode atau nama tenant"
+                    leading={<Search />}
+                    fieldClassName="w-full sm:w-64"
+                />
                 <HaluvaButton type="submit" variant="secondary" size="md">
                     Cari
                 </HaluvaButton>
@@ -179,7 +178,7 @@ export default function Index({ tenants, filters }: TenantIndexProps) {
                             <th scope="col">Kode</th>
                             <th scope="col">Nama Tenant</th>
                             <th scope="col">Status</th>
-                            <th scope="col" className="w-28 text-right">
+                            <th scope="col" className="haluva-data-grid__actions w-28">
                                 Aksi
                             </th>
                         </tr>
@@ -187,14 +186,14 @@ export default function Index({ tenants, filters }: TenantIndexProps) {
                     <tbody>
                         {tenants.data.map((item) => (
                             <tr key={item.id}>
-                                <td className="font-mono text-xs">{item.code || '—'}</td>
+                                <td className="font-medium text-[var(--haluva-muted-text)]">{item.code || '—'}</td>
                                 <td className="font-medium">{item.name}</td>
                                 <td>
                                     <HaluvaBadge variant={item.is_active ? 'success' : 'neutral'}>
                                         {item.is_active ? 'Aktif' : 'Nonaktif'}
                                     </HaluvaBadge>
                                 </td>
-                                <td className="text-right whitespace-nowrap">
+                                <td className="haluva-data-grid__actions">
                                     <div className="inline-flex items-center gap-1">
                                         <IconTooltip label="Edit tenant">
                                             <HaluvaButton

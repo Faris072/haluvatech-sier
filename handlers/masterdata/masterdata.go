@@ -68,13 +68,49 @@ func Index(r *web.Request) *web.Response {
 		}
 	}
 
+	user := models.CurrentUser(r)
+
+	countQuery := model.Query[models.MasterRecord]()
+	if user != nil && !user.IsAdminOrTI() && user.InstansiID != nil {
+		countQuery = countQuery.WhereEq("instansi_id", *user.InstansiID)
+	} else if filters.InstansiID != nil && *filters.InstansiID > 0 {
+		countQuery = countQuery.WhereEq("instansi_id", *filters.InstansiID)
+	}
+	allScopedRecords, err := countQuery.Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	entityCounts := make(map[string]int, len(entityTypes))
+	for _, et := range entityTypes {
+		entityCounts[et] = 0
+	}
+	totalPublishedCount := 0
+	for _, rec := range allScopedRecords {
+		entityCounts[rec.EntityType]++
+		totalPublishedCount++
+	}
+
 	if activeTemplate == nil && filters.EntityType == "" && len(activeTemplates) > 0 {
-		copyTpl := activeTemplates[0]
+		selectedIdx := 0
+		for idx, tpl := range activeTemplates {
+			if entityCounts[tpl.EntityType] > 0 {
+				selectedIdx = idx
+				break
+			}
+		}
+		copyTpl := activeTemplates[selectedIdx]
 		activeTemplate = &copyTpl
 		filters.EntityType = copyTpl.EntityType
 	} else if filters.EntityType == "" || (!slices.Contains(entityTypes, filters.EntityType) && activeTemplate == nil) {
 		if len(activeTemplates) > 0 {
-			copyTpl := activeTemplates[0]
+			selectedIdx := 0
+			for idx, tpl := range activeTemplates {
+				if entityCounts[tpl.EntityType] > 0 {
+					selectedIdx = idx
+					break
+				}
+			}
+			copyTpl := activeTemplates[selectedIdx]
 			activeTemplate = &copyTpl
 			filters.EntityType = copyTpl.EntityType
 		} else if len(entityTypes) > 0 {
@@ -83,8 +119,6 @@ func Index(r *web.Request) *web.Response {
 			filters.EntityType = models.EntityTenant
 		}
 	}
-
-	user := models.CurrentUser(r)
 
 	query := model.Query[models.MasterRecord]().
 		With("instansi", "owner_divisi", "parent_master").
@@ -114,10 +148,12 @@ func Index(r *web.Request) *web.Response {
 	})
 
 	return inertia.Render("MasterData/Index", inertia.Props{
-		"records":        masked,
-		"entityTypes":    entityTypes,
-		"templates":      activeTemplates,
-		"activeTemplate": activeTemplate,
-		"filters":        filters,
+		"records":             masked,
+		"entityTypes":         entityTypes,
+		"entityCounts":        entityCounts,
+		"totalPublishedCount": totalPublishedCount,
+		"templates":           activeTemplates,
+		"activeTemplate":      activeTemplate,
+		"filters":             filters,
 	})
 }

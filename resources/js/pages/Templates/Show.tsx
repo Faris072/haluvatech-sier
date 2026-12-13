@@ -5,6 +5,7 @@ import {
     Checkbox as HaluvaCheckbox,
     DataGrid as HaluvaDataGrid,
     EmptyState as HaluvaEmptyState,
+    Input as HaluvaInput,
     Text as HaluvaText,
 } from '@haluvatech/design-system/react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
@@ -56,7 +57,13 @@ function formatFormatLabel(code: string): string {
     return code.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-export default function Show({ template, otherVersions, instansis, divisis, entityTypes }: TemplatesShowProps) {
+export default function Show({
+    template,
+    otherVersions,
+    instansis: _instansis,
+    divisis,
+    entityTypes,
+}: TemplatesShowProps) {
     const columns = useMemo(
         () =>
             [...(template.columns ?? [])].sort((a, b) =>
@@ -440,8 +447,8 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
                                                 {col.is_required && <span className="ml-0.5 text-red-600">*</span>}
                                             </span>
                                             {col.is_unique_key && (
-                                                <HaluvaBadge variant="info" className="text-[10px]">
-                                                    KUNCI
+                                                <HaluvaBadge variant="info" className="text-[11px]">
+                                                    Kunci
                                                 </HaluvaBadge>
                                             )}
                                         </div>
@@ -480,15 +487,14 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
 
                     {columns.length > 0 && (
                         <div className="flex flex-wrap items-center gap-2">
-                            <div className="relative w-full sm:w-64">
-                                <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-[var(--haluva-muted-text)]" />
-                                <input
-                                    value={colSearch}
-                                    onChange={(e) => setColSearch(e.target.value)}
-                                    placeholder="Cari kode atau nama kolom..."
-                                    className="haluva-control pl-8"
-                                />
-                            </div>
+                            <HaluvaInput
+                                value={colSearch}
+                                onChange={(e) => setColSearch(e.target.value)}
+                                placeholder="Cari kode atau nama kolom..."
+                                aria-label="Cari kode atau nama kolom"
+                                leading={<Search />}
+                                fieldClassName="w-full sm:w-64"
+                            />
                             <SearchableSelect
                                 value={colTypeFilter}
                                 onValueChange={setColTypeFilter}
@@ -564,7 +570,7 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
                                     <th scope="col">Tipe &amp; Validasi</th>
                                     <th scope="col">Aturan</th>
                                     <th scope="col">Divisi &amp; Relasi</th>
-                                    <th scope="col" className="text-right">
+                                    <th scope="col" className="haluva-data-grid__actions">
                                         Aksi
                                     </th>
                                 </tr>
@@ -653,8 +659,8 @@ export default function Show({ template, otherVersions, instansis, divisis, enti
                                                 )}
                                             </div>
                                         </td>
-                                        <td className="text-right whitespace-nowrap">
-                                            <div className="flex justify-end gap-1">
+                                        <td className="haluva-data-grid__actions">
+                                            <div className="inline-flex justify-end gap-1">
                                                 <IconTooltip label="Edit kolom">
                                                     <HaluvaButton
                                                         variant="ghost"

@@ -4,6 +4,7 @@ import {
     Card as HaluvaCard,
     DataGrid as HaluvaDataGrid,
     EmptyState as HaluvaEmptyState,
+    Input as HaluvaInput,
     Text as HaluvaText,
 } from '@haluvatech/design-system/react';
 import { Head, router, usePage } from '@inertiajs/react';
@@ -121,14 +122,14 @@ export default function Index({ summary, instansis, filters }: RecapIndexProps) 
                 {/* Toolbar Filter */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-2">
-                        <input
+                        <HaluvaInput
                             type="month"
                             value={periodMonth}
                             onChange={(e) => {
                                 setPeriodMonth(e.target.value);
                                 applyFilter(e.target.value, instansiId);
                             }}
-                            className="haluva-control w-44"
+                            fieldClassName="w-44"
                             aria-label="Pilih periode bulan"
                         />
 
@@ -226,24 +227,29 @@ export default function Index({ summary, instansis, filters }: RecapIndexProps) 
                                         ? {
                                               label: div.total_rows > 0 ? 'Draf' : 'Belum Mengirim',
                                               variant: 'neutral' as const,
-                                              cls: undefined,
                                           }
                                         : div.conflict_rows > 0
                                           ? {
                                                 label: 'Konflik',
-                                                variant: 'warning' as const,
-                                                cls: 'haluva-badge--orange',
+                                                variant: 'caution' as const,
                                             }
-                                          : div.is_complete
-                                            ? { label: 'Selesai', variant: 'success' as const, cls: undefined }
-                                            : { label: 'Dalam Proses', variant: 'info' as const, cls: undefined };
+                                          : (div.needs_evidence_rows ?? 0) > 0
+                                            ? {
+                                                  label: 'Menunggu Bukti',
+                                                  variant: 'warning' as const,
+                                              }
+                                            : div.is_complete
+                                              ? { label: 'Selesai', variant: 'success' as const }
+                                              : { label: 'Dalam Proses', variant: 'info' as const };
                                     return (
                                         <tr key={div.divisi_id}>
                                             <td className="font-medium">
-                                                <span className="font-mono text-xs text-[var(--haluva-muted-text)]">
+                                                <span className="font-semibold text-[var(--haluva-text-color)]">
                                                     {div.divisi_code}
                                                 </span>{' '}
-                                                — {div.divisi_name}
+                                                <span className="text-[var(--haluva-muted-text)]">
+                                                    — {div.divisi_name}
+                                                </span>
                                             </td>
                                             <td className="haluva-data-grid__number">
                                                 {formatNumber(div.submitted_batches)}
@@ -256,7 +262,7 @@ export default function Index({ summary, instansis, filters }: RecapIndexProps) 
                                                 {formatNumber(div.conflict_rows)}
                                             </td>
                                             <td>
-                                                <HaluvaBadge variant={statusBadge.variant} className={statusBadge.cls}>
+                                                <HaluvaBadge variant={statusBadge.variant}>
                                                     {statusBadge.label}
                                                 </HaluvaBadge>
                                             </td>

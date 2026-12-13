@@ -28,6 +28,7 @@ type ReconciliationFilters struct {
 	ReconciliationStatus string `json:"reconciliation_status"`
 	EntityType           string `json:"entity_type"`
 	BatchID              string `json:"batch_id"`
+	PeriodMonth          string `json:"period_month"`
 }
 
 type ReviewerNoteForm struct {
@@ -109,7 +110,7 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	targetBatchIDs := filterBatchIDs(batches, filters.EntityType, filters.BatchID)
+	targetBatchIDs := filterBatchIDs(batches, filters.EntityType, filters.BatchID, filters.PeriodMonth)
 
 	rowQuery := model.Query[models.SubmissionRow]().
 		With("batch", "conflict_master", "conflict_row")
@@ -119,7 +120,23 @@ func Index(r *web.Request) *web.Response {
 		rowQuery = rowQuery.WhereIn("batch_id", targetBatchIDs)
 	}
 
-	if filters.Status != "" {
+	if filters.Status == "action_needed" {
+		rowQuery = rowQuery.WhereIn("reconciliation_status", []any{
+			models.ReconcileConflict,
+			models.ReconcileNeedsEvidence,
+		})
+	} else if strings.Contains(filters.Status, ",") {
+		parts := strings.Split(filters.Status, ",")
+		statuses := make([]any, 0, len(parts))
+		for _, p := range parts {
+			if trimmed := strings.TrimSpace(p); trimmed != "" {
+				statuses = append(statuses, trimmed)
+			}
+		}
+		if len(statuses) > 0 {
+			rowQuery = rowQuery.WhereIn("reconciliation_status", statuses)
+		}
+	} else if filters.Status != "" {
 		rowQuery = rowQuery.WhereEq("reconciliation_status", filters.Status)
 	} else {
 		rowQuery = rowQuery.Where("reconciliation_status", "!=", models.ReconcilePending)
@@ -468,7 +485,7 @@ func accessibleBatches(r *web.Request, user *models.User) ([]models.ImportBatch,
 	return query.OrderByDesc("id").Get(r)
 }
 
-func filterBatchIDs(batches []models.ImportBatch, entityType, batchIDParam string) []int64 {
+func filterBatchIDs(batches []models.ImportBatch, entityType, batchIDParam, periodMonth string) []int64 {
 	var parsedBatchID int64
 	if batchIDParam != "" && batchIDParam != "all" {
 		id, err := strconv.ParseInt(batchIDParam, 10, 64)
@@ -481,6 +498,9 @@ func filterBatchIDs(batches []models.ImportBatch, entityType, batchIDParam strin
 	ids := make([]int64, 0, len(batches))
 	for _, b := range batches {
 		if entityType != "" && b.EntityType != entityType {
+			continue
+		}
+		if periodMonth != "" && b.PeriodMonth != periodMonth {
 			continue
 		}
 		if parsedBatchID > 0 && b.ID != parsedBatchID {

@@ -1,10 +1,12 @@
 import '@haluvatech/design-system/styles.css';
-import '../../css/haluva-pilot.css';
+import '../../css/haluva-admin.css';
 
+import { Avatar as HaluvaAvatar } from '@haluvatech/design-system/affect/avatar';
 import {
     AppShell,
     Badge as HaluvaBadge,
     Button as HaluvaButton,
+    NavGroup,
     NavItem,
     Separator,
     Text,
@@ -25,15 +27,16 @@ import {
     type LucideIcon,
     MapPin,
     Menu,
+    PanelLeftClose,
+    PanelLeftOpen,
     ShieldCheck,
     TableProperties,
     User as UserIcon,
     Users,
     X,
 } from 'lucide-react';
-import { type MouseEvent, type ReactNode, useState } from 'react';
+import { type MouseEvent, type ReactNode, useEffect, useState } from 'react';
 
-import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -45,7 +48,7 @@ import {
 import { IconTooltip } from '@/components/ui/icon-tooltip';
 import { ROLE_LABELS, type SharedProps } from '@/types';
 
-interface HaluvaDashboardShellProps {
+interface HaluvaAdminShellProps {
     title: string;
     children: ReactNode;
 }
@@ -57,16 +60,6 @@ interface NavEntry {
     visible: boolean;
 }
 
-function getInitials(name?: string | null): string {
-    if (!name) return 'U';
-    return name
-        .split(' ')
-        .filter(Boolean)
-        .slice(0, 2)
-        .map((part) => part[0]?.toUpperCase() ?? '')
-        .join('');
-}
-
 function getShortOrgName(fullName?: string | null): string {
     if (!fullName) return 'PT SIER';
     const lower = fullName.toLowerCase();
@@ -76,9 +69,21 @@ function getShortOrgName(fullName?: string | null): string {
     return fullName.length > 22 ? `${fullName.slice(0, 20).trim()}…` : fullName;
 }
 
-export default function HaluvaDashboardShell({ title, children }: HaluvaDashboardShellProps) {
+export default function HaluvaAdminShell({ title, children }: HaluvaAdminShellProps) {
     const { url, props, flash } = usePage<SharedProps>();
     const [mobileOpen, setMobileOpen] = useState(false);
+    const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+
+    // Apply data-haluva-theme="sier" on <html> so Radix portals (Dialog, Dropdown, Popover)
+    // inherit Inter typography and SIER theme tokens while staying isolated to Admin/TI.
+    useEffect(() => {
+        if (typeof document === 'undefined') return undefined;
+        const root = document.documentElement;
+        root.dataset.haluvaTheme = 'sier';
+        return () => {
+            delete root.dataset.haluvaTheme;
+        };
+    }, []);
 
     const user = props.auth?.user;
     const can = props.auth?.can;
@@ -130,7 +135,7 @@ export default function HaluvaDashboardShell({ title, children }: HaluvaDashboar
             ],
         },
         {
-            title: 'Standarisasi Data',
+            title: 'Standardisasi Data',
             items: [
                 {
                     label: 'Templat Dokumen',
@@ -217,11 +222,11 @@ export default function HaluvaDashboardShell({ title, children }: HaluvaDashboar
     const shortOrgName = getShortOrgName(fullOrgName);
 
     const brandNode = (
-        <Link href="/dashboard" className="flex items-center gap-2.5 no-underline">
+        <Link href="/dashboard" className="flex min-w-0 items-center gap-2.5 no-underline">
             <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--haluva-action)] text-white">
                 <ShieldCheck className="size-4" />
             </div>
-            <div className="min-w-0 leading-tight">
+            <div className="haluva-shell__brand-text min-w-0 leading-tight">
                 <Text as="div" variant="label" className="truncate font-semibold">
                     SIER Data Hub
                 </Text>
@@ -232,45 +237,51 @@ export default function HaluvaDashboardShell({ title, children }: HaluvaDashboar
         </Link>
     );
 
-    const renderNavList = () => (
+    const drawerHeaderNode = (
+        <>
+            {brandNode}
+            <HaluvaButton
+                variant="ghost"
+                size="sm"
+                onClick={() => setMobileOpen(false)}
+                aria-label="Tutup menu navigasi"
+            >
+                <X className="size-4" />
+            </HaluvaButton>
+        </>
+    );
+
+    const renderNavList = (isDrawer = false) => (
         <div className="flex h-full flex-col justify-between gap-4">
-            <div className="space-y-3.5">
+            <div>
                 {navGroups.map((group) => {
                     const visibleItems = group.items.filter((i) => i.visible);
                     if (visibleItems.length === 0) return null;
                     return (
-                        <div key={group.title} className="space-y-1">
-                            <Text
-                                as="div"
-                                variant="caption"
-                                muted
-                                className="px-2 pb-0.5 text-[11px] font-semibold tracking-wider uppercase"
-                            >
-                                {group.title}
-                            </Text>
-                            <div className="space-y-0.5">
-                                {visibleItems.map((item) => {
-                                    const Icon = item.icon;
-                                    return (
-                                        <NavItem
-                                            key={item.href}
-                                            href={item.href}
-                                            active={isActive(item.href)}
-                                            icon={<Icon className="size-4" />}
-                                            onClick={handleNavClick(item.href)}
-                                        >
-                                            {item.label}
-                                        </NavItem>
-                                    );
-                                })}
-                            </div>
-                        </div>
+                        <NavGroup key={group.title} label={group.title}>
+                            {visibleItems.map((item) => {
+                                const Icon = item.icon;
+                                const navEl = (
+                                    <NavItem
+                                        key={item.href}
+                                        href={item.href}
+                                        active={isActive(item.href)}
+                                        icon={<Icon className="size-4" />}
+                                        onClick={handleNavClick(item.href)}
+                                        title={!isDrawer && sidebarCollapsed ? item.label : undefined}
+                                    >
+                                        {item.label}
+                                    </NavItem>
+                                );
+                                return navEl;
+                            })}
+                        </NavGroup>
                     );
                 })}
             </div>
 
             {user && (
-                <div className="pt-2">
+                <div className="haluva-shell__sidebar-footer-expanded pt-2">
                     <Separator className="mb-3" />
                     <IconTooltip label={fullOrgName}>
                         <div className="w-full rounded-lg border border-[var(--haluva-border)] bg-[var(--haluva-surface)] px-3 py-2">
@@ -288,16 +299,34 @@ export default function HaluvaDashboardShell({ title, children }: HaluvaDashboar
     );
 
     const headingNode = (
-        <div className="flex min-w-0 items-center gap-2.5">
-            <HaluvaButton
-                variant="ghost"
-                size="sm"
-                className="lg:hidden"
-                onClick={() => setMobileOpen(true)}
-                aria-label="Buka menu navigasi"
-            >
-                <Menu className="size-4" />
-            </HaluvaButton>
+        <div className="flex min-w-0 items-center gap-2">
+            <span className="inline-flex lg:hidden">
+                <HaluvaButton
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setMobileOpen(true)}
+                    aria-label="Buka menu navigasi"
+                >
+                    <Menu className="size-4" />
+                </HaluvaButton>
+            </span>
+            <span className="hidden lg:inline-flex">
+                <IconTooltip label={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}>
+                    <HaluvaButton
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setSidebarCollapsed((prev) => !prev)}
+                        aria-label={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
+                        aria-expanded={!sidebarCollapsed}
+                    >
+                        {sidebarCollapsed ? (
+                            <PanelLeftOpen className="size-4" />
+                        ) : (
+                            <PanelLeftClose className="size-4" />
+                        )}
+                    </HaluvaButton>
+                </IconTooltip>
+            </span>
             <Text as="h1" variant="title" className="truncate font-semibold">
                 {title}
             </Text>
@@ -316,12 +345,8 @@ export default function HaluvaDashboardShell({ title, children }: HaluvaDashboar
                         type="button"
                         className="flex items-center gap-2 rounded-lg border border-[var(--haluva-border)] bg-[var(--haluva-surface)] px-2 py-1 text-sm transition-colors hover:bg-[var(--haluva-hover-surface)]"
                     >
-                        <Avatar className="size-6">
-                            <AvatarFallback className="bg-[var(--haluva-nav-active-surface)] text-[11px] font-semibold text-[var(--haluva-action)]">
-                                {getInitials(user.name)}
-                            </AvatarFallback>
-                        </Avatar>
-                        <span className="hidden max-w-32 truncate text-xs font-medium md:inline">{user.name}</span>
+                        <HaluvaAvatar name={user.name} size={24} seed={String(user.id)} />
+                        <span className="hidden max-w-36 truncate text-[13px] font-medium md:inline">{user.name}</span>
                         <ChevronDown className="size-3.5 text-[var(--haluva-muted-text)]" />
                     </button>
                 </DropdownMenuTrigger>
@@ -350,31 +375,16 @@ export default function HaluvaDashboardShell({ title, children }: HaluvaDashboar
     ) : null;
 
     return (
-        <div className="haluva-theme haluva-sier-theme min-h-screen">
-            {mobileOpen && (
-                <div className="fixed inset-0 z-50 flex lg:hidden">
-                    <div className="fixed inset-0 bg-black/40" onClick={() => setMobileOpen(false)} />
-                    <aside className="relative z-10 flex w-72 max-w-[85vw] flex-col border-r border-[var(--haluva-border)] bg-[var(--haluva-shell-surface)] p-4">
-                        <div className="mb-4 flex items-center justify-between">
-                            {brandNode}
-                            <HaluvaButton
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setMobileOpen(false)}
-                                aria-label="Tutup menu"
-                            >
-                                <X className="size-4" />
-                            </HaluvaButton>
-                        </div>
-                        <div className="flex-1 overflow-y-auto pb-6">{renderNavList()}</div>
-                    </aside>
-                </div>
-            )}
-
+        <div data-haluva-theme="sier" className="haluva-theme min-h-screen">
             <AppShell
-                variant="inset"
+                variant="flat"
                 brand={brandNode}
-                navigation={renderNavList()}
+                navigation={renderNavList(false)}
+                mobileNavigation={renderNavList(true)}
+                drawerHeader={drawerHeaderNode}
+                sidebarCollapsed={sidebarCollapsed}
+                mobileOpen={mobileOpen}
+                onMobileOpenChange={setMobileOpen}
                 heading={headingNode}
                 actions={actionsNode}
             >

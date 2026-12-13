@@ -230,7 +230,7 @@ export default function Roles({ roles }: RolesPageProps) {
                         <tr>
                             <th scope="col">Fitur / Kewenangan</th>
                             {ROLE_ORDER.map((r) => (
-                                <th key={r} scope="col" className="text-center">
+                                <th key={r} scope="col" className="haluva-data-grid__center">
                                     {ROLE_LABELS[r]}
                                 </th>
                             ))}
@@ -246,7 +246,7 @@ export default function Roles({ roles }: RolesPageProps) {
                                     </div>
                                 </td>
                                 {ROLE_ORDER.map((r) => (
-                                    <td key={r} className="text-center">
+                                    <td key={r} className="haluva-data-grid__center">
                                         {row.roles[r] ? (
                                             <Check className="mx-auto size-4 text-emerald-700" aria-label="Diizinkan" />
                                         ) : (
