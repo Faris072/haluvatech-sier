@@ -91,6 +91,25 @@
     color: #475467;
 }
 
+/* Unify form control height (32px), radius, border, and typography across HaluvaInput, SearchableSelect, and PasswordInput */
+[data-haluva-theme='sier'] input.haluva-control,
+[data-haluva-theme='sier'] select.haluva-control {
+    height: 32px;
+}
+
+[data-haluva-theme='sier'] button[role='combobox'],
+[data-haluva-theme='sier'] input[data-slot='input']:not(.h-7) {
+    height: 32px;
+    min-height: 32px;
+    padding-block: 0;
+    padding-inline: 10px;
+    border-radius: var(--haluva-radius, 8px);
+    border: 1px solid var(--haluva-field-border, color-mix(in srgb, var(--haluva-border) 60%, var(--haluva-field-surface)));
+    background-color: var(--haluva-field-surface, #ffffff);
+    font-size: var(--haluva-font-size-body, 0.875rem);
+    box-shadow: var(--haluva-field-shadow, 0 1px 1px rgb(0 0 0 / 0.035));
+}
+
 @media (max-width: 1023px) {
     [data-haluva-theme='sier'] .haluva-shell__main {
         padding: 16px;
