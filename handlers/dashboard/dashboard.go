@@ -40,14 +40,26 @@ func Show(r *web.Request) *web.Response {
 	}
 
 	var recentAuditLogs []models.AuditLog
+	pendingSuggestionsCount := 0
 	user := models.CurrentUser(r)
 	if user != nil && user.IsAdminOrTI() {
 		recentAuditLogs, err = model.Query[models.AuditLog]().
 			With("actor").
+			WhereNotIn("action", []any{"auth.login", "auth.logout"}).
 			Latest("created_at").
 			Latest("id").
 			Limit(5).
 			Get(r)
+		if err != nil {
+			return web.Fail(err)
+		}
+		pendingSuggestionsCount, err = model.Query[models.SuggestionDictionary]().
+			WhereIn("status", []any{
+				models.SuggestionPending,
+				models.SuggestionAISuggested,
+				models.SuggestionAmbiguous,
+			}).
+			Count(r)
 		if err != nil {
 			return web.Fail(err)
 		}
@@ -125,8 +137,9 @@ func Show(r *web.Request) *web.Response {
 			"draft_batches":           submissionStats["draft_batches"],
 			"total_published_masters": totalPublishedMasters,
 		},
-		"recent_audit_logs":     recentAuditLogs,
-		"master_counts":         masterCounts,
+		"recent_audit_logs":         recentAuditLogs,
+		"pending_suggestions_count": pendingSuggestionsCount,
+		"master_counts":             masterCounts,
 		"reconciliation_counts": reconciliationCounts,
 		"period_status":         periodStatus,
 		"selected_period":       selectedPeriod,

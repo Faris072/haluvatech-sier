@@ -111,7 +111,7 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	sugQuery := model.Query[models.SuggestionDictionary]().With("instansi")
+	sugQuery := model.Query[models.SuggestionDictionary]().With("instansi", "approver")
 	if filters.EntityType != "" {
 		sugQuery = sugQuery.WhereEq("entity_type", filters.EntityType)
 	}
@@ -196,7 +196,7 @@ func StoreSuggestion(r *web.Request) *web.Response {
 
 	_ = actions.RecordAudit(r, actor, "suggestion.created", "suggestion_dictionary", &sug.ID, nil, suggestionSnapshot(&sug), nil)
 
-	inertia.Flash(r, "toast", "Kamus saran berhasil ditambahkan.")
+	inertia.Flash(r, "toast", "Aturan kamus berhasil ditambahkan.")
 
 	return web.Back()
 }
@@ -263,7 +263,7 @@ func UpdateSuggestion(r *web.Request) *web.Response {
 
 	_ = actions.RecordAudit(r, actor, "suggestion.updated", "suggestion_dictionary", &sug.ID, oldValues, suggestionSnapshot(&sug), nil)
 
-	inertia.Flash(r, "toast", "Kamus saran berhasil diperbarui.")
+	inertia.Flash(r, "toast", "Aturan kamus berhasil diperbarui.")
 
 	return web.Back()
 }
@@ -301,15 +301,22 @@ func ApproveSuggestion(r *web.Request) *web.Response {
 	}
 
 	auditAction := "suggestion.status_updated"
-	toastMsg := "Status kamus saran berhasil diperbarui."
-	if nextStatus == models.SuggestionApproved {
+	toastMsg := "Status aturan kamus berhasil diperbarui."
+	switch nextStatus {
+	case models.SuggestionApproved:
 		auditAction = "suggestion.approved"
-		toastMsg = "Saran pemetaan berhasil disetujui."
+		toastMsg = "Aturan kamus berhasil disetujui."
+	case models.SuggestionRejected:
+		auditAction = "suggestion.rejected"
+		toastMsg = "Usulan aturan kamus ditolak."
+	case models.SuggestionDisabled:
+		auditAction = "suggestion.disabled"
+		toastMsg = "Aturan kamus berhasil dinonaktifkan."
 	}
 
 	_ = actions.RecordAudit(r, actor, auditAction, "suggestion_dictionary", &sug.ID,
-		map[string]any{"status": oldStatus},
-		map[string]any{"status": sug.Status},
+		map[string]any{"status": oldStatus, "source_term": sug.SourceTerm, "target_column_key": sug.TargetColumnKey},
+		map[string]any{"status": sug.Status, "source_term": sug.SourceTerm, "target_column_key": sug.TargetColumnKey},
 		nil,
 	)
 
@@ -335,7 +342,7 @@ func DestroySuggestion(r *web.Request) *web.Response {
 
 	_ = actions.RecordAudit(r, models.CurrentUser(r), "suggestion.deleted", "suggestion_dictionary", &sug.ID, oldValues, nil, nil)
 
-	inertia.Flash(r, "toast", "Saran pemetaan berhasil dihapus.")
+	inertia.Flash(r, "toast", "Aturan kamus berhasil dihapus.")
 
 	return web.Back()
 }

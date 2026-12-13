@@ -133,7 +133,7 @@ export default function HaluvaAdminShell({ title, children }: HaluvaAdminShellPr
                     visible: Boolean(can?.manageTemplates ?? can?.manageDictionary),
                 },
                 {
-                    label: 'Kamus Data & Saran',
+                    label: 'Kamus Data',
                     href: '/dictionary',
                     icon: BookOpen,
                     visible: Boolean(can?.manageDictionary),

@@ -43,6 +43,12 @@ func AccessBatch(batch models.ImportBatch) auth.Ability[models.User] {
 		if user.IsTI() {
 			return nil
 		}
+		if user.HasRole(models.RoleAdmin) {
+			if user.InstansiID == nil || *user.InstansiID == batch.InstansiID {
+				return nil
+			}
+			return auth.Allow(false)
+		}
 		if user.HasRole(models.RolePicDivisi) && user.DivisiID != nil && *user.DivisiID == batch.DivisiID {
 			return nil
 		}
@@ -79,7 +85,7 @@ func ViewSubmissionFlow() auth.Ability[models.User] {
 		if user == nil || !user.IsActive {
 			return auth.Allow(false)
 		}
-		if user.IsTI() {
+		if user.IsAdminOrTI() {
 			return nil
 		}
 		if user.HasRole(models.RolePicDivisi) && user.DivisiID != nil && user.InstansiID != nil {
@@ -89,6 +95,12 @@ func ViewSubmissionFlow() auth.Ability[models.User] {
 			return nil
 		}
 		return auth.Allow(false)
+	}
+}
+
+func SendReminders() auth.Ability[models.User] {
+	return func(_ context.Context, user *models.User) error {
+		return auth.Allow(user != nil && user.IsActive && (user.IsAdminOrTI() || user.HasRole(models.RolePicMaster)))
 	}
 }
 
