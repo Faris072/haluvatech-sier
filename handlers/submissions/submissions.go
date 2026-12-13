@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -718,11 +719,36 @@ func UpdateMapping(r *web.Request) *web.Response {
 		return web.Invalid("column_mapping", "Hanya batch berstatus draf yang dapat diubah pemetaannya.")
 	}
 
+	cols, err := loadTemplateColumns(r, batch.TemplateID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	cleaned := make(map[string]string, len(form.ColumnMapping))
+	targetToSources := make(map[string][]string)
 	for src, target := range form.ColumnMapping {
 		t := strings.TrimSpace(target)
 		if t != "" {
 			cleaned[src] = t
+			targetToSources[t] = append(targetToSources[t], src)
+		}
+	}
+
+	colLabelByKey := make(map[string]string, len(cols))
+	for _, col := range cols {
+		colLabelByKey[col.ColumnKey] = col.DisplayLabel
+	}
+	for target, srcs := range targetToSources {
+		if len(srcs) > 1 {
+			slices.Sort(srcs)
+			label := colLabelByKey[target]
+			if label == "" {
+				label = target
+			}
+			return web.Invalid(
+				"column_mapping",
+				fmt.Sprintf("Dua kolom (%s) mengarah ke %s. Pilih salah satu kolom yang akan digunakan.", strings.Join(srcs, ", "), label),
+			)
 		}
 	}
 
@@ -730,11 +756,6 @@ func UpdateMapping(r *web.Request) *web.Response {
 	if err := model.Update(r, &batch, db.Values{
 		"column_mapping": &mappingJSON,
 	}); err != nil {
-		return web.Fail(err)
-	}
-
-	cols, err := loadTemplateColumns(r, batch.TemplateID)
-	if err != nil {
 		return web.Fail(err)
 	}
 

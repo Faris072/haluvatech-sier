@@ -224,11 +224,38 @@ export default function Show({ batch, columns, rows, entityTypes, columnDetectio
         );
     };
 
+    const duplicateTargetMappings = useMemo(() => {
+        const byTarget = new Map<string, string[]>();
+        for (const [src, target] of Object.entries(mapping)) {
+            const t = (target ?? '').trim();
+            if (!t) continue;
+            if (!byTarget.has(t)) byTarget.set(t, []);
+            byTarget.get(t)!.push(src);
+        }
+        const conflicts: { targetKey: string; label: string; sources: string[] }[] = [];
+        for (const [targetKey, sources] of byTarget.entries()) {
+            if (sources.length > 1) {
+                const col = templateColumns.find((c) => c.column_key === targetKey);
+                conflicts.push({
+                    targetKey,
+                    label: col?.display_label ?? targetKey,
+                    sources,
+                });
+            }
+        }
+        return conflicts;
+    }, [mapping, templateColumns]);
+
     const confirmColumnsAndNext = () => {
+        const cleanedMapping: Record<string, string> = {};
+        for (const [src, target] of Object.entries(mapping)) {
+            const trimmed = (target ?? '').trim();
+            if (trimmed) cleanedMapping[src] = trimmed;
+        }
         setSavingMapping(true);
         router.put(
             `/submissions/${batch.id}/mapping`,
-            { column_mapping: mapping, save_suggestions: learnToKamus },
+            { column_mapping: cleanedMapping, save_suggestions: learnToKamus },
             {
                 preserveScroll: true,
                 onSuccess: () => setCurrentStep(3),
@@ -470,7 +497,11 @@ export default function Show({ batch, columns, rows, entityTypes, columnDetectio
                                     <Sparkles className="size-4" />
                                     {suggestingAI ? 'Memproses saran...' : 'Saran Pencocokan'}
                                 </Button>
-                                <Button size="sm" onClick={confirmColumnsAndNext} disabled={savingMapping}>
+                                <Button
+                                    size="sm"
+                                    onClick={confirmColumnsAndNext}
+                                    disabled={savingMapping || duplicateTargetMappings.length > 0}
+                                >
                                     <Save className="size-4" />
                                     {savingMapping ? 'Menyimpan...' : 'Konfirmasi Kolom & Lanjut'}
                                 </Button>
@@ -479,6 +510,21 @@ export default function Show({ batch, columns, rows, entityTypes, columnDetectio
                     </CardHeader>
 
                     <CardContent className="space-y-3">
+                        {duplicateTargetMappings.length > 0 && (
+                            <Alert variant="destructive">
+                                <AlertTriangle className="size-4" />
+                                <AlertDescription>
+                                    <div className="space-y-1">
+                                        {duplicateTargetMappings.map((dup) => (
+                                            <p key={dup.targetKey}>
+                                                Dua kolom ({dup.sources.join(', ')}) mengarah ke{' '}
+                                                <strong>{dup.label}</strong>. Pilih salah satu kolom yang akan digunakan.
+                                            </p>
+                                        ))}
+                                    </div>
+                                </AlertDescription>
+                            </Alert>
+                        )}
                         {headers.length === 0 ? (
                             <p className="py-8 text-center text-sm text-muted-foreground">
                                 Tidak ada header kolom sumber untuk dipetakan.
