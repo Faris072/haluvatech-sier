@@ -1,7 +1,21 @@
+import {
+    Badge as HaluvaBadge,
+    Button as HaluvaButton,
+    DataGrid as HaluvaDataGrid,
+    DataGridEmptyRow,
+    DataGridPagination,
+    DataGridRowActions,
+    DataGridSearch,
+    DataGridTabs,
+    DataGridToolbar,
+    DataGridToolbarSeparator,
+    type DataGridRowActionItem,
+} from '@haluvatech/design-system/react';
 import { Head, router, usePage } from '@inertiajs/react';
 import { AlertTriangle, Check, Eye, FileQuestion, FileText, Lock, Pencil, Rocket, Send, X } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useMemo, useState } from 'react';
 
+import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import { Pagination } from '@/components/Pagination';
 import SubmissionFlowTabs from '@/components/SubmissionFlowTabs';
 import { Badge } from '@/components/ui/badge';
@@ -20,6 +34,7 @@ import { Label } from '@/components/ui/label';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
+import { formatNumber, formatPeriodMonth } from '@/lib/format';
 import { getReconciliationStatusMeta } from '@/lib/status';
 import { cn } from '@/lib/utils';
 import {
@@ -76,11 +91,14 @@ type ActionType = 'request_evidence' | 'submit_evidence' | 'approve' | 'reject' 
 
 export default function Index({ rows, batches = [], entityTypes, filters }: ReconciliationIndexProps) {
     const { props } = usePage<SharedProps>();
+    const user = props.auth?.user;
+    const isAdminOrTI = user?.role === 'admin' || user?.role === 'ti';
     const canReconcile = Boolean(props.auth?.can?.reconcileData);
     const canSubmit = Boolean(props.auth?.can?.submitData);
 
     const [statusFilter, setStatusFilter] = useState(filters?.status ?? 'all');
     const [batchFilter, setBatchFilter] = useState(filters?.batch_id ?? 'all');
+    const [adminSearch, setAdminSearch] = useState('');
     const [confirmPublishBatchId, setConfirmPublishBatchId] = useState<number | null>(null);
     const [diffRow, setDiffRow] = useState<SubmissionRow | null>(null);
     const [actionTarget, setActionTarget] = useState<{ row: SubmissionRow; type: ActionType } | null>(null);
@@ -213,285 +231,596 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
         },
     };
 
+    const adminFilteredRows = useMemo(() => {
+        const q = adminSearch.trim().toLowerCase();
+        if (!q) return rows.data;
+        return rows.data.filter((row) => {
+            const hay =
+                `${getRowCode(row)} ${getRowName(row)} ${row.batch?.divisi?.code ?? ''} ${row.batch?.divisi?.name ?? ''} #${row.batch_id}`.toLowerCase();
+            return hay.includes(q);
+        });
+    }, [rows.data, adminSearch]);
+
+    const mapReconcileBadgeVariant = (
+        status: string,
+    ): 'neutral' | 'info' | 'warning' | 'caution' | 'success' | 'danger' => {
+        if (status === 'published' || status === 'approved' || status === 'clean') return 'success';
+        if (status === 'conflict') return 'caution';
+        if (status === 'needs_evidence') return 'warning';
+        if (status === 'rejected') return 'danger';
+        return 'info';
+    };
+
+    const buildAdminRowActions = (row: SubmissionRow): DataGridRowActionItem[] => {
+        const items: DataGridRowActionItem[] = [
+            {
+                key: 'detail',
+                label: 'Lihat rincian & perbandingan',
+                icon: <Eye className="size-3.5" />,
+                onSelect: () => setDiffRow(row),
+            },
+        ];
+
+        if (canReconcile && row.reconciliation_status !== 'published') {
+            if (row.reconciliation_status !== 'needs_evidence') {
+                items.push({
+                    key: 'evidence',
+                    label: 'Minta bukti ke PIC Divisi',
+                    icon: <FileQuestion className="size-3.5" />,
+                    onSelect: () => openAction(row, 'request_evidence'),
+                });
+            }
+            items.push({
+                key: 'correct',
+                label: 'Koreksi nilai',
+                icon: <Pencil className="size-3.5" />,
+                onSelect: () => openCorrectModal(row),
+            });
+            if (row.reconciliation_status !== 'approved') {
+                items.push({
+                    key: 'approve',
+                    label: 'Setujui baris',
+                    icon: <Check className="size-3.5 text-emerald-700" />,
+                    onSelect: () => openAction(row, 'approve'),
+                });
+            }
+            if (row.reconciliation_status === 'approved' || row.reconciliation_status === 'clean') {
+                items.push({
+                    key: 'publish',
+                    label: 'Terbitkan ke Data Terbit',
+                    icon: <Rocket className="size-3.5 text-emerald-700" />,
+                    onSelect: () => openAction(row, 'publish'),
+                });
+            }
+            if (row.reconciliation_status !== 'rejected') {
+                items.push({
+                    key: 'reject',
+                    label: 'Tolak baris',
+                    icon: <X className="size-3.5" />,
+                    destructive: true,
+                    separatorBefore: true,
+                    onSelect: () => openAction(row, 'reject'),
+                });
+            }
+        }
+
+        return items;
+    };
+
     return (
-        <AppLayout title="Rekonsiliasi Data">
-            <Head title="Rekonsiliasi Data" />
+        <AppLayout title={isAdminOrTI ? 'Pengajuan Data' : 'Rekonsiliasi Data'}>
+            <Head title={isAdminOrTI ? 'Rekonsiliasi & Terbit' : 'Rekonsiliasi Data'} />
+
+            {isAdminOrTI && (
+                <HaluvaPageHeader
+                    title="Pengajuan Data"
+                    description={
+                        canReconcile
+                            ? 'Tinjau konflik, anomali referensi, permintaan bukti, dan penerbitan data ke Data Terbit.'
+                            : 'Pantau antrean pemeriksaan, konflik, dan status penerbitan laporan yang telah diajukan divisi.'
+                    }
+                />
+            )}
 
             <SubmissionFlowTabs active="reconciliation" />
 
-            {batches.length > 0 && (
-                <Card>
-                    <CardHeader className="py-4">
-                        <CardTitle className="text-base">Daftar Laporan Diajukan</CardTitle>
-                        <CardDescription>
-                            Pilih laporan untuk meninjau per batch, atau tampilkan semua untuk review lintas batch.
-                        </CardDescription>
-                    </CardHeader>
-                    <CardContent className="pt-0">
-                        <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                            <Button
-                                size="sm"
-                                variant={batchFilter === 'all' ? 'default' : 'outline'}
-                                className="shrink-0"
-                                onClick={() => {
-                                    setBatchFilter('all');
-                                    applyFilters(statusFilter, 'all');
-                                }}
-                            >
-                                Semua Laporan ({batches.length})
-                            </Button>
-                            {batches.slice(0, 6).map((b) => (
-                                <Button
-                                    key={b.id}
-                                    size="sm"
-                                    variant={batchFilter === String(b.id) ? 'default' : 'outline'}
-                                    onClick={() => {
-                                        const next = String(b.id);
-                                        setBatchFilter(next);
-                                        applyFilters(statusFilter, next);
+            {isAdminOrTI ? (
+                <HaluvaDataGrid
+                    label="Antrean Rekonsiliasi & Penerbitan"
+                    toolbar={
+                        <DataGridToolbar
+                            left={
+                                <DataGridTabs
+                                    ariaLabel="Pilih laporan diajukan"
+                                    value={batchFilter}
+                                    tabMaxWidth={180}
+                                    maxWidth="min(100%, 520px)"
+                                    labels={{
+                                        scrollLeft: 'Geser daftar laporan ke kiri',
+                                        scrollRight: 'Geser daftar laporan ke kanan',
                                     }}
-                                    className="h-auto shrink-0 py-1.5 whitespace-nowrap"
-                                >
-                                    <span className="font-mono">#{b.id}</span>
-                                    <span className="mx-1">•</span>
-                                    <span>{formatEntityTypeLabel(b.entity_type, entityTypes)}</span>
-                                    <span className="mx-1 text-xs opacity-75">({b.period_month})</span>
-                                    <Badge variant="secondary" className="ml-1.5 text-[10px]">
-                                        {b.total_rows} baris
-                                    </Badge>
-                                </Button>
-                            ))}
-                        </div>
-                    </CardContent>
-                </Card>
-            )}
-
-            <Card>
-                <CardHeader className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                    <div>
-                        <CardTitle>Antrean Rekonsiliasi</CardTitle>
-                        <CardDescription>
-                            Periksa duplikasi, anomali nilai, dan publikasikan baris yang telah disetujui ke Master
-                            Data.
-                        </CardDescription>
-                    </div>
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
-                        <SearchableSelect
-                            value={statusFilter}
-                            onValueChange={(val) => {
-                                setStatusFilter(val);
-                                applyFilters(val, batchFilter);
-                            }}
-                            pinnedOptions={[{ value: 'all', label: 'Semua Status' }]}
-                            options={STATUS_OPTIONS}
-                            placeholder="Semua Status"
-                            className="w-44"
+                                    onChange={(val) => {
+                                        setBatchFilter(val);
+                                        applyFilters(statusFilter, val);
+                                    }}
+                                    tabs={[
+                                        { value: 'all', label: 'Semua Laporan', count: batches.length },
+                                        ...batches.slice(0, 8).map((b) => ({
+                                            value: String(b.id),
+                                            label: `#${b.id} ${formatEntityTypeLabel(b.entity_type, entityTypes)} (${formatPeriodMonth(b.period_month)})`,
+                                            count: b.total_rows,
+                                        })),
+                                    ]}
+                                />
+                            }
+                            right={
+                                <>
+                                    <SearchableSelect
+                                        value={statusFilter}
+                                        onValueChange={(val) => {
+                                            setStatusFilter(val);
+                                            applyFilters(val, batchFilter);
+                                        }}
+                                        pinnedOptions={[{ value: 'all', label: 'Semua Status' }]}
+                                        options={STATUS_OPTIONS}
+                                        placeholder="Status"
+                                        searchPlaceholder="Cari status..."
+                                        className="w-40"
+                                    />
+                                    <DataGridSearch
+                                        value={adminSearch}
+                                        onChange={setAdminSearch}
+                                        placeholder="Cari kode, nama, atau divisi..."
+                                        tooltip="Cari baris rekonsiliasi"
+                                        clearLabel="Hapus pencarian"
+                                    />
+                                    {canReconcile && batchFilter !== 'all' && (
+                                        <>
+                                            <DataGridToolbarSeparator />
+                                            <HaluvaButton
+                                                variant="primary"
+                                                size="md"
+                                                onClick={() => setConfirmPublishBatchId(Number(batchFilter))}
+                                            >
+                                                <Rocket className="size-3.5" />
+                                                Terbitkan Baris Bersih
+                                            </HaluvaButton>
+                                        </>
+                                    )}
+                                </>
+                            }
                         />
-
-                        {batches.length > 0 && (
-                            <SearchableSelect
-                                value={batchFilter}
-                                onValueChange={(val) => {
-                                    setBatchFilter(val);
-                                    applyFilters(statusFilter, val);
-                                }}
-                                pinnedOptions={[{ value: 'all', label: 'Semua Batch' }]}
-                                options={batches.map((b) => ({
-                                    value: String(b.id),
-                                    label: `#${b.id} • ${formatEntityTypeLabel(b.entity_type, entityTypes)} (${b.period_month})`,
-                                }))}
-                                searchEndpoint="/lookups/batches"
-                                placeholder="Semua Batch"
-                                className="w-56"
-                            />
-                        )}
-
-                        {canReconcile && batchFilter !== 'all' && (
-                            <Button size="sm" onClick={() => setConfirmPublishBatchId(Number(batchFilter))}>
-                                <Rocket className="size-4" />
-                                Terbitkan Semua Baris Tanpa Konflik
-                            </Button>
-                        )}
-                    </div>
-                </CardHeader>
-
-                <CardContent>
-                    <Table>
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead className="whitespace-nowrap">Batch / Baris</TableHead>
-                                <TableHead className="whitespace-nowrap">Kategori</TableHead>
-                                <TableHead className="whitespace-nowrap">Kode</TableHead>
-                                <TableHead>Nama</TableHead>
-                                <TableHead>Anomali / Operasi</TableHead>
-                                <TableHead className="whitespace-nowrap">Status</TableHead>
-                                <TableHead>Catatan</TableHead>
-                                <TableHead className="text-right whitespace-nowrap">Aksi</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {rows.data.length === 0 ? (
-                                <TableRow>
-                                    <TableCell colSpan={8} className="py-8 text-center text-muted-foreground">
-                                        Tidak ada baris pada antrean rekonsiliasi.
-                                    </TableCell>
-                                </TableRow>
-                            ) : (
-                                rows.data.map((row) => {
-                                    const badge = getReconciliationStatusMeta(row.reconciliation_status);
-                                    const anomaly = row.anomaly_type ? ANOMALY_BADGE[row.anomaly_type] : undefined;
-                                    const isHighlighted = Boolean(anomaly) || row.reconciliation_status === 'conflict';
-                                    return (
-                                        <TableRow
-                                            key={row.id}
-                                            className={cn(
-                                                isHighlighted &&
-                                                    (anomaly?.variant === 'destructive'
-                                                        ? 'border-l-4 border-l-destructive bg-destructive/10'
-                                                        : 'bg-amber-50/60 dark:bg-amber-950/20'),
-                                            )}
+                    }
+                    footer={
+                        <DataGridPagination
+                            page={rows.current_page}
+                            pageSize={rows.per_page || 15}
+                            totalItems={rows.total}
+                            onPageChange={(nextPage) =>
+                                router.get(
+                                    '/reconciliation',
+                                    {
+                                        status: statusFilter !== 'all' ? statusFilter : undefined,
+                                        batch_id: batchFilter !== 'all' ? batchFilter : undefined,
+                                        page: nextPage > 1 ? nextPage : undefined,
+                                    },
+                                    { preserveState: true, replace: true },
+                                )
+                            }
+                            labels={{
+                                summary: ({ from, to, total }) =>
+                                    total === 0
+                                        ? '0 baris'
+                                        : `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} baris`,
+                                previous: 'Halaman sebelumnya',
+                                next: 'Halaman berikutnya',
+                                navigation: 'Navigasi halaman rekonsiliasi',
+                            }}
+                        />
+                    }
+                >
+                    <thead>
+                        <tr>
+                            <th scope="col" className="w-44">
+                                Laporan
+                            </th>
+                            <th scope="col">Kode &amp; Nama</th>
+                            <th scope="col">Catatan / Anomali</th>
+                            <th scope="col" className="w-36">
+                                Status
+                            </th>
+                            <th scope="col" className="haluva-data-grid__actions w-24">
+                                Aksi
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {adminFilteredRows.length === 0 ? (
+                            <DataGridEmptyRow
+                                colSpan={5}
+                                title={
+                                    rows.data.length === 0
+                                        ? 'Belum ada data dalam antrean rekonsiliasi'
+                                        : 'Baris tidak ditemukan'
+                                }
+                                description={
+                                    rows.data.length === 0
+                                        ? 'Laporan yang sudah dikirim oleh divisi akan masuk ke antrean ini.'
+                                        : 'Coba ubah filter status atau kata kunci pencarian.'
+                                }
+                                action={
+                                    statusFilter !== 'all' || batchFilter !== 'all' || adminSearch ? (
+                                        <HaluvaButton
+                                            variant="secondary"
+                                            size="sm"
+                                            onClick={() => {
+                                                setAdminSearch('');
+                                                setStatusFilter('all');
+                                                setBatchFilter('all');
+                                                applyFilters('all', 'all');
+                                            }}
                                         >
-                                            <TableCell className="text-xs whitespace-nowrap">
-                                                <div className="font-mono font-medium">
-                                                    Batch #{row.batch_id} • #{row.row_number}
-                                                </div>
-                                                <div className="text-muted-foreground">
-                                                    {row.batch?.period_month ?? '—'}
-                                                </div>
-                                            </TableCell>
-                                            <TableCell className="whitespace-nowrap">
-                                                {row.batch ? (
-                                                    <Badge variant="outline">
-                                                        {formatEntityTypeLabel(row.batch.entity_type, entityTypes)}
-                                                    </Badge>
-                                                ) : (
-                                                    '—'
+                                            Hapus filter
+                                        </HaluvaButton>
+                                    ) : undefined
+                                }
+                            />
+                        ) : (
+                            adminFilteredRows.map((row) => {
+                                const statusMeta = getReconciliationStatusMeta(row.reconciliation_status);
+                                const anomaly = row.anomaly_type ? ANOMALY_BADGE[row.anomaly_type] : undefined;
+                                return (
+                                    <tr key={row.id}>
+                                        <td className="whitespace-nowrap">
+                                            <div className="font-mono text-xs font-medium text-[var(--haluva-text-color)]">
+                                                #{row.batch_id} · Baris {row.row_number}
+                                            </div>
+                                            <span className="haluva-data-grid__cell-secondary">
+                                                {row.batch?.divisi
+                                                    ? `${row.batch.divisi.code} — ${row.batch.divisi.name}`
+                                                    : '—'}
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <div className="flex items-center gap-1.5 font-medium text-[var(--haluva-text-color)]">
+                                                <span className="truncate">{getRowName(row)}</span>
+                                                {row.has_sensitive && (
+                                                    <Lock className="size-3 shrink-0 text-amber-600" />
                                                 )}
-                                            </TableCell>
-                                            <TableCell className="font-mono text-xs whitespace-nowrap">
+                                            </div>
+                                            <span className="haluva-data-grid__cell-secondary font-mono">
                                                 {getRowCode(row)}
-                                            </TableCell>
-                                            <TableCell className="max-w-[200px] truncate text-sm font-medium">
-                                                {getRowName(row)}
-                                            </TableCell>
-                                            <TableCell className="text-xs">
-                                                <div className="flex flex-wrap items-center gap-1.5">
-                                                    <Badge variant="secondary">
-                                                        {row.operation_type === 'update' ? 'Pembaruan' : 'Baru'}
-                                                    </Badge>
-                                                    {anomaly && (
-                                                        <Badge variant={anomaly.variant} className="gap-1">
-                                                            <AlertTriangle className="size-3" />
-                                                            {anomaly.label}
-                                                        </Badge>
-                                                    )}
-                                                    {row.similarity_score != null && (
-                                                        <span className="text-muted-foreground">
-                                                            {Math.round(row.similarity_score * 100)}% mirip
-                                                        </span>
-                                                    )}
-                                                </div>
-                                            </TableCell>
-                                            <TableCell className="whitespace-nowrap">
-                                                <Badge variant={badge.variant}>{badge.label}</Badge>
-                                            </TableCell>
-                                            <TableCell className="max-w-xs text-xs text-muted-foreground">
-                                                {row.reviewer_note && <p>Pemeriksa: {row.reviewer_note}</p>}
-                                                {row.evidence_note && <p>Bukti: {row.evidence_note}</p>}
-                                                {!row.reviewer_note && !row.evidence_note && '—'}
-                                            </TableCell>
-                                            <TableCell className="text-right whitespace-nowrap">
-                                                <div className="flex justify-end gap-1">
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        onClick={() => setDiffRow(row)}
-                                                        aria-label="Lihat perbedaan"
-                                                        title="Bandingkan Data"
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                {anomaly ? (
+                                                    <HaluvaBadge
+                                                        variant={
+                                                            anomaly.variant === 'destructive' ? 'danger' : 'warning'
+                                                        }
                                                     >
-                                                        <Eye className="size-4" />
-                                                    </Button>
+                                                        {anomaly.label}
+                                                    </HaluvaBadge>
+                                                ) : (
+                                                    <span className="text-xs text-[var(--haluva-muted-text)]">
+                                                        Tidak ada anomali
+                                                    </span>
+                                                )}
+                                                {row.evidence_note && (
+                                                    <span className="text-xs text-[var(--haluva-muted-text)]">
+                                                        · Ada bukti
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </td>
+                                        <td className="whitespace-nowrap">
+                                            <HaluvaBadge variant={mapReconcileBadgeVariant(row.reconciliation_status)}>
+                                                {statusMeta.label}
+                                            </HaluvaBadge>
+                                        </td>
+                                        <td className="haluva-data-grid__actions">
+                                            <DataGridRowActions
+                                                label="Aksi"
+                                                ariaLabel={`Aksi baris #${row.row_number}`}
+                                                items={buildAdminRowActions(row)}
+                                            />
+                                        </td>
+                                    </tr>
+                                );
+                            })
+                        )}
+                    </tbody>
+                </HaluvaDataGrid>
+            ) : (
+                <>
+                    {batches.length > 0 && (
+                        <Card>
+                            <CardHeader className="py-4">
+                                <CardTitle className="text-base">Daftar Laporan Diajukan</CardTitle>
+                                <CardDescription>
+                                    Pilih laporan untuk meninjau per batch, atau tampilkan semua untuk review lintas
+                                    batch.
+                                </CardDescription>
+                            </CardHeader>
+                            <CardContent className="pt-0">
+                                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                                    <Button
+                                        size="sm"
+                                        variant={batchFilter === 'all' ? 'default' : 'outline'}
+                                        className="shrink-0"
+                                        onClick={() => {
+                                            setBatchFilter('all');
+                                            applyFilters(statusFilter, 'all');
+                                        }}
+                                    >
+                                        Semua Laporan ({batches.length})
+                                    </Button>
+                                    {batches.slice(0, 6).map((b) => (
+                                        <Button
+                                            key={b.id}
+                                            size="sm"
+                                            variant={batchFilter === String(b.id) ? 'default' : 'outline'}
+                                            onClick={() => {
+                                                const next = String(b.id);
+                                                setBatchFilter(next);
+                                                applyFilters(statusFilter, next);
+                                            }}
+                                            className="h-auto shrink-0 py-1.5 whitespace-nowrap"
+                                        >
+                                            <span className="font-mono">#{b.id}</span>
+                                            <span className="mx-1">•</span>
+                                            <span>{formatEntityTypeLabel(b.entity_type, entityTypes)}</span>
+                                            <span className="mx-1 text-xs opacity-75">({b.period_month})</span>
+                                            <Badge variant="secondary" className="ml-1.5 text-[10px]">
+                                                {b.total_rows} baris
+                                            </Badge>
+                                        </Button>
+                                    ))}
+                                </div>
+                            </CardContent>
+                        </Card>
+                    )}
 
-                                                    {canReconcile &&
-                                                        row.reconciliation_status !== 'published' &&
-                                                        row.reconciliation_status !== 'rejected' && (
-                                                            <Button
-                                                                variant="ghost"
-                                                                size="icon"
-                                                                onClick={() => openCorrectModal(row)}
-                                                                aria-label="Koreksi nilai"
-                                                                title="Koreksi Nilai"
-                                                            >
-                                                                <Pencil className="size-4 text-blue-600" />
-                                                            </Button>
-                                                        )}
+                    <Card>
+                        <CardHeader className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                            <div>
+                                <CardTitle>Antrean Rekonsiliasi</CardTitle>
+                                <CardDescription>
+                                    Periksa duplikasi, anomali nilai, dan publikasikan baris yang telah disetujui ke
+                                    Master Data.
+                                </CardDescription>
+                            </div>
+                            <div className="flex shrink-0 flex-wrap items-center gap-2">
+                                <SearchableSelect
+                                    value={statusFilter}
+                                    onValueChange={(val) => {
+                                        setStatusFilter(val);
+                                        applyFilters(val, batchFilter);
+                                    }}
+                                    pinnedOptions={[{ value: 'all', label: 'Semua Status' }]}
+                                    options={STATUS_OPTIONS}
+                                    placeholder="Semua Status"
+                                    className="w-44"
+                                />
 
-                                                    {canSubmit && row.reconciliation_status === 'needs_evidence' && (
-                                                        <Button
-                                                            variant="ghost"
-                                                            size="icon"
-                                                            onClick={() => openAction(row, 'submit_evidence')}
-                                                            aria-label="Kirim bukti"
-                                                        >
-                                                            <Send className="size-4 text-primary" />
-                                                        </Button>
-                                                    )}
+                                {batches.length > 0 && (
+                                    <SearchableSelect
+                                        value={batchFilter}
+                                        onValueChange={(val) => {
+                                            setBatchFilter(val);
+                                            applyFilters(statusFilter, val);
+                                        }}
+                                        pinnedOptions={[{ value: 'all', label: 'Semua Batch' }]}
+                                        options={batches.map((b) => ({
+                                            value: String(b.id),
+                                            label: `#${b.id} • ${formatEntityTypeLabel(b.entity_type, entityTypes)} (${b.period_month})`,
+                                        }))}
+                                        searchEndpoint="/lookups/batches"
+                                        placeholder="Semua Batch"
+                                        className="w-56"
+                                    />
+                                )}
 
-                                                    {canReconcile &&
-                                                        (row.reconciliation_status === 'conflict' ||
-                                                            row.reconciliation_status === 'needs_evidence') && (
-                                                            <>
-                                                                <Button
-                                                                    variant="ghost"
-                                                                    size="icon"
-                                                                    onClick={() => openAction(row, 'request_evidence')}
-                                                                    aria-label="Minta bukti"
-                                                                >
-                                                                    <FileQuestion className="size-4 text-amber-600" />
-                                                                </Button>
-                                                                <Button
-                                                                    variant="ghost"
-                                                                    size="icon"
-                                                                    onClick={() => openAction(row, 'approve')}
-                                                                    aria-label="Setujui"
-                                                                >
-                                                                    <Check className="size-4 text-emerald-600" />
-                                                                </Button>
-                                                                <Button
-                                                                    variant="ghost"
-                                                                    size="icon"
-                                                                    onClick={() => openAction(row, 'reject')}
-                                                                    aria-label="Tolak"
-                                                                >
-                                                                    <X className="size-4 text-destructive" />
-                                                                </Button>
-                                                            </>
-                                                        )}
+                                {canReconcile && batchFilter !== 'all' && (
+                                    <Button size="sm" onClick={() => setConfirmPublishBatchId(Number(batchFilter))}>
+                                        <Rocket className="size-4" />
+                                        Terbitkan Semua Baris Tanpa Konflik
+                                    </Button>
+                                )}
+                            </div>
+                        </CardHeader>
 
-                                                    {canReconcile &&
-                                                        (row.reconciliation_status === 'clean' ||
-                                                            row.reconciliation_status === 'approved') && (
-                                                            <Button
-                                                                variant="ghost"
-                                                                size="icon"
-                                                                onClick={() => openAction(row, 'publish')}
-                                                                aria-label="Publikasikan"
-                                                            >
-                                                                <Rocket className="size-4 text-primary" />
-                                                            </Button>
-                                                        )}
-                                                </div>
+                        <CardContent>
+                            <Table>
+                                <TableHeader>
+                                    <TableRow>
+                                        <TableHead className="whitespace-nowrap">Batch / Baris</TableHead>
+                                        <TableHead className="whitespace-nowrap">Kategori</TableHead>
+                                        <TableHead className="whitespace-nowrap">Kode</TableHead>
+                                        <TableHead>Nama</TableHead>
+                                        <TableHead>Anomali / Operasi</TableHead>
+                                        <TableHead className="whitespace-nowrap">Status</TableHead>
+                                        <TableHead>Catatan</TableHead>
+                                        <TableHead className="text-right whitespace-nowrap">Aksi</TableHead>
+                                    </TableRow>
+                                </TableHeader>
+                                <TableBody>
+                                    {rows.data.length === 0 ? (
+                                        <TableRow>
+                                            <TableCell colSpan={8} className="py-8 text-center text-muted-foreground">
+                                                Tidak ada baris pada antrean rekonsiliasi.
                                             </TableCell>
                                         </TableRow>
-                                    );
-                                })
-                            )}
-                        </TableBody>
-                    </Table>
+                                    ) : (
+                                        rows.data.map((row) => {
+                                            const badge = getReconciliationStatusMeta(row.reconciliation_status);
+                                            const anomaly = row.anomaly_type
+                                                ? ANOMALY_BADGE[row.anomaly_type]
+                                                : undefined;
+                                            const isHighlighted =
+                                                Boolean(anomaly) || row.reconciliation_status === 'conflict';
+                                            return (
+                                                <TableRow
+                                                    key={row.id}
+                                                    className={cn(
+                                                        isHighlighted &&
+                                                            (anomaly?.variant === 'destructive'
+                                                                ? 'border-l-4 border-l-destructive bg-destructive/10'
+                                                                : 'bg-amber-50/60 dark:bg-amber-950/20'),
+                                                    )}
+                                                >
+                                                    <TableCell className="text-xs whitespace-nowrap">
+                                                        <div className="font-mono font-medium">
+                                                            Batch #{row.batch_id} • #{row.row_number}
+                                                        </div>
+                                                        <div className="text-muted-foreground">
+                                                            {row.batch?.period_month ?? '—'}
+                                                        </div>
+                                                    </TableCell>
+                                                    <TableCell className="whitespace-nowrap">
+                                                        {row.batch ? (
+                                                            <Badge variant="outline">
+                                                                {formatEntityTypeLabel(
+                                                                    row.batch.entity_type,
+                                                                    entityTypes,
+                                                                )}
+                                                            </Badge>
+                                                        ) : (
+                                                            '—'
+                                                        )}
+                                                    </TableCell>
+                                                    <TableCell className="font-mono text-xs whitespace-nowrap">
+                                                        {getRowCode(row)}
+                                                    </TableCell>
+                                                    <TableCell className="max-w-[200px] truncate text-sm font-medium">
+                                                        {getRowName(row)}
+                                                    </TableCell>
+                                                    <TableCell className="text-xs">
+                                                        <div className="flex flex-wrap items-center gap-1.5">
+                                                            <Badge variant="secondary">
+                                                                {row.operation_type === 'update' ? 'Pembaruan' : 'Baru'}
+                                                            </Badge>
+                                                            {anomaly && (
+                                                                <Badge variant={anomaly.variant} className="gap-1">
+                                                                    <AlertTriangle className="size-3" />
+                                                                    {anomaly.label}
+                                                                </Badge>
+                                                            )}
+                                                            {row.similarity_score != null && (
+                                                                <span className="text-muted-foreground">
+                                                                    {Math.round(row.similarity_score * 100)}% mirip
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </TableCell>
+                                                    <TableCell className="whitespace-nowrap">
+                                                        <Badge variant={badge.variant}>{badge.label}</Badge>
+                                                    </TableCell>
+                                                    <TableCell className="max-w-xs text-xs text-muted-foreground">
+                                                        {row.reviewer_note && <p>Pemeriksa: {row.reviewer_note}</p>}
+                                                        {row.evidence_note && <p>Bukti: {row.evidence_note}</p>}
+                                                        {!row.reviewer_note && !row.evidence_note && '—'}
+                                                    </TableCell>
+                                                    <TableCell className="text-right whitespace-nowrap">
+                                                        <div className="flex justify-end gap-1">
+                                                            <Button
+                                                                variant="ghost"
+                                                                size="icon"
+                                                                onClick={() => setDiffRow(row)}
+                                                                aria-label="Lihat perbedaan"
+                                                                title="Bandingkan Data"
+                                                            >
+                                                                <Eye className="size-4" />
+                                                            </Button>
 
-                    <Pagination paginator={rows} />
-                </CardContent>
-            </Card>
+                                                            {canReconcile &&
+                                                                row.reconciliation_status !== 'published' &&
+                                                                row.reconciliation_status !== 'rejected' && (
+                                                                    <Button
+                                                                        variant="ghost"
+                                                                        size="icon"
+                                                                        onClick={() => openCorrectModal(row)}
+                                                                        aria-label="Koreksi nilai"
+                                                                        title="Koreksi Nilai"
+                                                                    >
+                                                                        <Pencil className="size-4 text-blue-600" />
+                                                                    </Button>
+                                                                )}
+
+                                                            {canSubmit &&
+                                                                row.reconciliation_status === 'needs_evidence' && (
+                                                                    <Button
+                                                                        variant="ghost"
+                                                                        size="icon"
+                                                                        onClick={() =>
+                                                                            openAction(row, 'submit_evidence')
+                                                                        }
+                                                                        aria-label="Kirim bukti"
+                                                                    >
+                                                                        <Send className="size-4 text-primary" />
+                                                                    </Button>
+                                                                )}
+
+                                                            {canReconcile &&
+                                                                (row.reconciliation_status === 'conflict' ||
+                                                                    row.reconciliation_status === 'needs_evidence') && (
+                                                                    <>
+                                                                        <Button
+                                                                            variant="ghost"
+                                                                            size="icon"
+                                                                            onClick={() =>
+                                                                                openAction(row, 'request_evidence')
+                                                                            }
+                                                                            aria-label="Minta bukti"
+                                                                        >
+                                                                            <FileQuestion className="size-4 text-amber-600" />
+                                                                        </Button>
+                                                                        <Button
+                                                                            variant="ghost"
+                                                                            size="icon"
+                                                                            onClick={() => openAction(row, 'approve')}
+                                                                            aria-label="Setujui"
+                                                                        >
+                                                                            <Check className="size-4 text-emerald-600" />
+                                                                        </Button>
+                                                                        <Button
+                                                                            variant="ghost"
+                                                                            size="icon"
+                                                                            onClick={() => openAction(row, 'reject')}
+                                                                            aria-label="Tolak"
+                                                                        >
+                                                                            <X className="size-4 text-destructive" />
+                                                                        </Button>
+                                                                    </>
+                                                                )}
+
+                                                            {canReconcile &&
+                                                                (row.reconciliation_status === 'clean' ||
+                                                                    row.reconciliation_status === 'approved') && (
+                                                                    <Button
+                                                                        variant="ghost"
+                                                                        size="icon"
+                                                                        onClick={() => openAction(row, 'publish')}
+                                                                        aria-label="Publikasikan"
+                                                                    >
+                                                                        <Rocket className="size-4 text-primary" />
+                                                                    </Button>
+                                                                )}
+                                                        </div>
+                                                    </TableCell>
+                                                </TableRow>
+                                            );
+                                        })
+                                    )}
+                                </TableBody>
+                            </Table>
+
+                            <Pagination paginator={rows} />
+                        </CardContent>
+                    </Card>
+                </>
+            )}
 
             <Dialog open={Boolean(diffRow)} onOpenChange={(open) => !open && setDiffRow(null)}>
                 <DialogContent className="sm:max-w-2xl">
