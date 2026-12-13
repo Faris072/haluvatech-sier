@@ -1,12 +1,19 @@
+import {
+    Badge as HaluvaBadge,
+    Button as HaluvaButton,
+    Card as HaluvaCard,
+    Checkbox as HaluvaCheckbox,
+    DataGrid as HaluvaDataGrid,
+    EmptyState as HaluvaEmptyState,
+    Input as HaluvaInput,
+    Text as HaluvaText,
+} from '@haluvatech/design-system/react';
 import { Head, router, useForm } from '@inertiajs/react';
 import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 
+import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import { Pagination } from '@/components/Pagination';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Checkbox } from '@/components/ui/checkbox';
 import {
     Dialog,
     DialogContent,
@@ -15,10 +22,9 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { IconTooltip } from '@/components/ui/icon-tooltip';
 import AppLayout from '@/layouts/AppLayout';
+import { formatNumber } from '@/lib/format';
 import type { Paginator, Tenant } from '@/types';
 
 interface TenantIndexProps {
@@ -33,6 +39,8 @@ export default function Index({ tenants, filters }: TenantIndexProps) {
     const [dialogOpen, setDialogOpen] = useState(false);
     const [editing, setEditing] = useState<Tenant | null>(null);
     const [deleting, setDeleting] = useState<Tenant | null>(null);
+
+    const hasSearch = Boolean(filters?.search);
 
     const form = useForm({
         code: '',
@@ -51,22 +59,14 @@ export default function Index({ tenants, filters }: TenantIndexProps) {
 
     const openCreate = () => {
         setEditing(null);
-        form.setData({
-            code: '',
-            name: '',
-            is_active: true,
-        });
+        form.setData({ code: '', name: '', is_active: true });
         form.clearErrors();
         setDialogOpen(true);
     };
 
     const openEdit = (item: Tenant) => {
         setEditing(item);
-        form.setData({
-            code: item.code ?? '',
-            name: item.name,
-            is_active: item.is_active,
-        });
+        form.setData({ code: item.code ?? '', name: item.name, is_active: item.is_active });
         form.clearErrors();
         setDialogOpen(true);
     };
@@ -101,97 +101,128 @@ export default function Index({ tenants, filters }: TenantIndexProps) {
     };
 
     return (
-        <AppLayout title="Manajemen Tenant">
-            <Head title="Manajemen Tenant" />
+        <AppLayout title="Tenant">
+            <Head title="Tenant" />
 
-            <Card>
-                <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                        <CardTitle>Daftar Tenant</CardTitle>
-                        <CardDescription>
-                            Kelola data master perusahaan penyewa (tenant) resmi di kawasan SIER sebagai acuan validasi
-                            laporan divisi.
-                        </CardDescription>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                        <form onSubmit={handleSearch} className="flex items-center gap-2">
-                            <div className="relative">
-                                <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
-                                <Input
-                                    value={search}
-                                    onChange={(e) => setSearch(e.target.value)}
-                                    placeholder="Cari kode atau nama..."
-                                    className="w-52 pl-8"
-                                />
-                            </div>
-                            <Button type="submit" variant="outline" size="sm">
-                                Cari
-                            </Button>
-                        </form>
-                        <Button size="sm" onClick={openCreate}>
-                            <Plus className="size-4" />
-                            Tambah Tenant
-                        </Button>
-                    </div>
-                </CardHeader>
+            <HaluvaPageHeader
+                title="Data Referensi Tenant"
+                description="Kelola daftar perusahaan penyewa (tenant) resmi di kawasan SIER sebagai acuan validasi laporan divisi."
+                actions={
+                    <HaluvaButton variant="primary" size="md" onClick={openCreate}>
+                        <Plus className="size-3.5" />
+                        Tambah Tenant
+                    </HaluvaButton>
+                }
+            />
 
-                <CardContent>
-                    <Table>
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead>Kode</TableHead>
-                                <TableHead>Nama Tenant</TableHead>
-                                <TableHead>Status</TableHead>
-                                <TableHead className="w-28 text-right">Aksi</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {tenants.data.length === 0 ? (
-                                <TableRow>
-                                    <TableCell colSpan={4} className="py-8 text-center text-muted-foreground">
-                                        Belum ada data tenant.
-                                    </TableCell>
-                                </TableRow>
-                            ) : (
-                                tenants.data.map((item) => (
-                                    <TableRow key={item.id}>
-                                        <TableCell className="font-mono text-xs">{item.code || '—'}</TableCell>
-                                        <TableCell className="font-medium">{item.name}</TableCell>
-                                        <TableCell>
-                                            <Badge variant={item.is_active ? 'success' : 'secondary'}>
-                                                {item.is_active ? 'Aktif' : 'Nonaktif'}
-                                            </Badge>
-                                        </TableCell>
-                                        <TableCell className="text-right">
-                                            <div className="inline-flex items-center gap-1">
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    onClick={() => openEdit(item)}
-                                                    aria-label={`Ubah ${item.name}`}
-                                                >
-                                                    <Pencil className="size-4" />
-                                                </Button>
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    className="text-destructive hover:text-destructive"
-                                                    onClick={() => setDeleting(item)}
-                                                    aria-label={`Hapus ${item.name}`}
-                                                >
-                                                    <Trash2 className="size-4" />
-                                                </Button>
-                                            </div>
-                                        </TableCell>
-                                    </TableRow>
-                                ))
-                            )}
-                        </TableBody>
-                    </Table>
+            <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
+                <div className="relative w-full sm:w-64">
+                    <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-[var(--haluva-muted-text)]" />
+                    <input
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Cari kode atau nama tenant..."
+                        className="haluva-control pl-8"
+                    />
+                </div>
+                <HaluvaButton type="submit" variant="secondary" size="md">
+                    Cari
+                </HaluvaButton>
+                {hasSearch && (
+                    <HaluvaButton
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                            setSearch('');
+                            applySearch('');
+                        }}
+                    >
+                        Reset
+                    </HaluvaButton>
+                )}
+            </form>
 
-                    <Pagination paginator={tenants} />
-                </CardContent>
-            </Card>
+            {tenants.data.length === 0 ? (
+                <HaluvaCard>
+                    <HaluvaEmptyState
+                        title={hasSearch ? 'Pencarian tidak ditemukan' : 'Belum ada data tenant'}
+                        description={
+                            hasSearch
+                                ? `Tidak ada tenant yang cocok dengan kata kunci "${filters?.search}".`
+                                : 'Daftarkan tenant resmi pertama untuk acuan validasi laporan divisi.'
+                        }
+                        action={
+                            !hasSearch ? (
+                                <HaluvaButton variant="primary" size="md" onClick={openCreate}>
+                                    <Plus className="size-3.5" />
+                                    Tambah Tenant
+                                </HaluvaButton>
+                            ) : undefined
+                        }
+                    />
+                </HaluvaCard>
+            ) : (
+                <HaluvaDataGrid
+                    label="Daftar Tenant"
+                    footer={
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <HaluvaText as="span" variant="caption" muted>
+                                Menampilkan {formatNumber(tenants.data.length)} dari {formatNumber(tenants.total)}{' '}
+                                tenant
+                            </HaluvaText>
+                            <Pagination paginator={tenants} />
+                        </div>
+                    }
+                >
+                    <thead>
+                        <tr>
+                            <th scope="col">Kode</th>
+                            <th scope="col">Nama Tenant</th>
+                            <th scope="col">Status</th>
+                            <th scope="col" className="w-28 text-right">
+                                Aksi
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {tenants.data.map((item) => (
+                            <tr key={item.id}>
+                                <td className="font-mono text-xs">{item.code || '—'}</td>
+                                <td className="font-medium">{item.name}</td>
+                                <td>
+                                    <HaluvaBadge variant={item.is_active ? 'success' : 'neutral'}>
+                                        {item.is_active ? 'Aktif' : 'Nonaktif'}
+                                    </HaluvaBadge>
+                                </td>
+                                <td className="text-right whitespace-nowrap">
+                                    <div className="inline-flex items-center gap-1">
+                                        <IconTooltip label="Edit tenant">
+                                            <HaluvaButton
+                                                variant="ghost"
+                                                size="sm"
+                                                onClick={() => openEdit(item)}
+                                                aria-label={`Ubah ${item.name}`}
+                                            >
+                                                <Pencil className="size-3.5" />
+                                            </HaluvaButton>
+                                        </IconTooltip>
+                                        <IconTooltip label="Hapus tenant">
+                                            <HaluvaButton
+                                                variant="ghost"
+                                                size="sm"
+                                                onClick={() => setDeleting(item)}
+                                                aria-label={`Hapus ${item.name}`}
+                                            >
+                                                <Trash2 className="size-3.5 text-[var(--haluva-danger-text)]" />
+                                            </HaluvaButton>
+                                        </IconTooltip>
+                                    </div>
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </HaluvaDataGrid>
+            )}
 
             <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
                 <DialogContent className="sm:max-w-md">
@@ -200,48 +231,39 @@ export default function Index({ tenants, filters }: TenantIndexProps) {
                         <DialogDescription>
                             {editing
                                 ? 'Perbarui data perusahaan penyewa (tenant).'
-                                : 'Daftarkan tenant baru sebagai referensi master organisasi SIER.'}
+                                : 'Daftarkan tenant baru sebagai referensi data organisasi SIER.'}
                         </DialogDescription>
                     </DialogHeader>
                     <form onSubmit={submitForm} className="space-y-4">
-                        <div className="space-y-2">
-                            <Label htmlFor="tenant-code">Kode Tenant (Opsional)</Label>
-                            <Input
-                                id="tenant-code"
-                                value={form.data.code}
-                                onChange={(e) => form.setData('code', e.target.value)}
-                                placeholder="Contoh: TEN-001"
-                            />
-                            {form.errors.code && <p className="text-xs text-destructive">{form.errors.code}</p>}
-                        </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="tenant-name">Nama Tenant</Label>
-                            <Input
-                                id="tenant-name"
-                                value={form.data.name}
-                                onChange={(e) => form.setData('name', e.target.value)}
-                                placeholder="Contoh: PT Maju Bersama"
-                                required
-                            />
-                            {form.errors.name && <p className="text-xs text-destructive">{form.errors.name}</p>}
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <Checkbox
-                                id="tenant-active"
-                                checked={form.data.is_active}
-                                onCheckedChange={(checked) => form.setData('is_active', Boolean(checked))}
-                            />
-                            <Label htmlFor="tenant-active" className="cursor-pointer font-normal">
-                                Tenant aktif
-                            </Label>
-                        </div>
+                        <HaluvaInput
+                            id="tenant-code"
+                            label="Kode Tenant (Opsional)"
+                            value={form.data.code}
+                            onChange={(e) => form.setData('code', e.target.value)}
+                            placeholder="Contoh: TEN-001"
+                            error={form.errors.code}
+                        />
+                        <HaluvaInput
+                            id="tenant-name"
+                            label="Nama Tenant"
+                            value={form.data.name}
+                            onChange={(e) => form.setData('name', e.target.value)}
+                            placeholder="Contoh: PT Maju Bersama"
+                            error={form.errors.name}
+                            required
+                        />
+                        <HaluvaCheckbox
+                            checked={form.data.is_active}
+                            onChange={(e) => form.setData('is_active', e.target.checked)}
+                            label="Tenant aktif"
+                        />
                         <DialogFooter>
-                            <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
+                            <HaluvaButton variant="secondary" onClick={() => setDialogOpen(false)}>
                                 Batal
-                            </Button>
-                            <Button type="submit" disabled={form.processing}>
+                            </HaluvaButton>
+                            <HaluvaButton type="submit" variant="primary" disabled={form.processing}>
                                 {form.processing ? 'Menyimpan...' : 'Simpan'}
-                            </Button>
+                            </HaluvaButton>
                         </DialogFooter>
                     </form>
                 </DialogContent>
@@ -256,12 +278,12 @@ export default function Index({ tenants, filters }: TenantIndexProps) {
                         </DialogDescription>
                     </DialogHeader>
                     <DialogFooter>
-                        <Button variant="outline" onClick={() => setDeleting(null)}>
+                        <HaluvaButton variant="secondary" onClick={() => setDeleting(null)}>
                             Batal
-                        </Button>
-                        <Button variant="destructive" onClick={confirmDelete}>
+                        </HaluvaButton>
+                        <HaluvaButton variant="destructive" onClick={confirmDelete}>
                             Hapus
-                        </Button>
+                        </HaluvaButton>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

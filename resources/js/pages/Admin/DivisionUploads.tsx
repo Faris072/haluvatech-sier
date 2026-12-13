@@ -1,14 +1,18 @@
+import {
+    Badge as HaluvaBadge,
+    Button as HaluvaButton,
+    Card as HaluvaCard,
+    DataGrid as HaluvaDataGrid,
+    EmptyState as HaluvaEmptyState,
+    Text as HaluvaText,
+} from '@haluvatech/design-system/react';
 import { Head, router } from '@inertiajs/react';
 import { FileSpreadsheet, Search } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 
+import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import { Pagination } from '@/components/Pagination';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
 import { formatNumber, formatPeriodMonth } from '@/lib/format';
 import { getBatchStatusMeta } from '@/lib/status';
@@ -33,11 +37,23 @@ const STATUS_OPTIONS = [
     { value: 'published', label: 'Terbit' },
 ];
 
+function mapBatchBadgeVariant(status: string): {
+    variant: 'neutral' | 'info' | 'success' | 'danger';
+    className?: string;
+} {
+    if (status === 'published') return { variant: 'success', className: 'haluva-badge--published' };
+    if (status === 'submitted' || status === 'partially_published') return { variant: 'info' };
+    if (status === 'rejected') return { variant: 'danger' };
+    return { variant: 'neutral' };
+}
+
 export default function DivisionUploads({ batches, instansis = [], divisis = [], filters }: DivisionUploadsProps) {
     const [instansiId, setInstansiId] = useState(filters?.instansi_id ?? 'all');
     const [divisiId, setDivisiId] = useState(filters?.divisi_id ?? 'all');
     const [status, setStatus] = useState(filters?.status ?? 'all');
     const [search, setSearch] = useState(filters?.search ?? '');
+
+    const hasActiveFilters = Boolean(instansiId !== 'all' || divisiId !== 'all' || status !== 'all' || search);
 
     const applyFilters = (nextInstansi: string, nextDivisi: string, nextStatus: string, nextSearch: string) => {
         router.get(
@@ -60,168 +76,195 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
     const filteredDivisis =
         instansiId !== 'all' ? divisis.filter((d) => String(d.instansi_id) === instansiId) : divisis;
 
-    const hasActiveFilters = Boolean(instansiId !== 'all' || divisiId !== 'all' || status !== 'all' || search);
-
     return (
         <AppLayout title="Riwayat Unggahan Divisi">
             <Head title="Riwayat Unggahan Divisi" />
 
-            <Card>
-                <CardHeader className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-                    <div>
-                        <CardTitle>Riwayat Unggahan Divisi</CardTitle>
-                        <CardDescription>
-                            Pantau seluruh riwayat pengajuan dan unggahan data dari setiap divisi.
-                        </CardDescription>
+            <HaluvaPageHeader
+                title="Riwayat Unggahan Divisi"
+                description="Pantau seluruh riwayat pengajuan dan unggahan berkas dari setiap divisi lintas periode."
+            />
+
+            {/* Filter & Search Toolbar */}
+            <div className="flex flex-wrap items-center gap-2">
+                {instansis.length > 0 && (
+                    <SearchableSelect
+                        value={instansiId}
+                        onValueChange={(val) => {
+                            setInstansiId(val);
+                            setDivisiId('all');
+                            applyFilters(val, 'all', status, search);
+                        }}
+                        pinnedOptions={[{ value: 'all', label: 'Semua Kawasan / Instansi' }]}
+                        options={instansis.map((ins) => ({
+                            value: String(ins.id),
+                            label: `${ins.code} — ${ins.name}`,
+                        }))}
+                        searchEndpoint="/lookups/instansis"
+                        placeholder="Semua Kawasan / Instansi"
+                        className="w-52"
+                    />
+                )}
+
+                {filteredDivisis.length > 0 && (
+                    <SearchableSelect
+                        value={divisiId}
+                        onValueChange={(val) => {
+                            setDivisiId(val);
+                            applyFilters(instansiId, val, status, search);
+                        }}
+                        pinnedOptions={[{ value: 'all', label: 'Semua Divisi' }]}
+                        options={filteredDivisis.map((div) => ({
+                            value: String(div.id),
+                            label: `${div.code} — ${div.name}`,
+                        }))}
+                        searchEndpoint="/lookups/divisis"
+                        searchParams={{ instansi_id: instansiId !== 'all' ? instansiId : undefined }}
+                        placeholder="Semua Divisi"
+                        className="w-48"
+                    />
+                )}
+
+                <SearchableSelect
+                    value={status}
+                    onValueChange={(val) => {
+                        setStatus(val);
+                        applyFilters(instansiId, divisiId, val, search);
+                    }}
+                    pinnedOptions={[{ value: 'all', label: 'Semua Status' }]}
+                    options={STATUS_OPTIONS}
+                    placeholder="Semua Status"
+                    className="w-44"
+                />
+
+                <form onSubmit={handleSearch} className="flex items-center gap-2">
+                    <div className="relative">
+                        <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-[var(--haluva-muted-text)]" />
+                        <input
+                            value={search}
+                            onChange={(e) => setSearch(e.target.value)}
+                            placeholder="Cari berkas atau periode..."
+                            className="haluva-control w-48 pl-8"
+                        />
                     </div>
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
-                        <SearchableSelect
-                            value={instansiId}
-                            onValueChange={(val) => {
-                                setInstansiId(val);
-                                setDivisiId('all');
-                                applyFilters(val, 'all', status, search);
-                            }}
-                            pinnedOptions={[{ value: 'all', label: 'Semua Kawasan / Instansi' }]}
-                            options={instansis.map((ins) => ({
-                                value: String(ins.id),
-                                label: `${ins.code} — ${ins.name}`,
-                            }))}
-                            searchEndpoint="/lookups/instansis"
-                            placeholder="Semua Kawasan / Instansi"
-                            className="w-52"
-                        />
+                    <HaluvaButton type="submit" variant="secondary" size="md">
+                        Cari
+                    </HaluvaButton>
+                </form>
 
-                        <SearchableSelect
-                            value={divisiId}
-                            onValueChange={(val) => {
-                                setDivisiId(val);
-                                applyFilters(instansiId, val, status, search);
-                            }}
-                            pinnedOptions={[{ value: 'all', label: 'Semua Divisi' }]}
-                            options={filteredDivisis.map((div) => ({
-                                value: String(div.id),
-                                label: `${div.code} — ${div.name}`,
-                            }))}
-                            searchEndpoint="/lookups/divisis"
-                            searchParams={{ instansi_id: instansiId !== 'all' ? instansiId : undefined }}
-                            placeholder="Semua Divisi"
-                            className="w-44"
-                        />
+                {hasActiveFilters && (
+                    <HaluvaButton
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                            setInstansiId('all');
+                            setDivisiId('all');
+                            setStatus('all');
+                            setSearch('');
+                            applyFilters('all', 'all', 'all', '');
+                        }}
+                    >
+                        Reset Filter
+                    </HaluvaButton>
+                )}
+            </div>
 
-                        <SearchableSelect
-                            value={status}
-                            onValueChange={(val) => {
-                                setStatus(val);
-                                applyFilters(instansiId, divisiId, val, search);
-                            }}
-                            pinnedOptions={[{ value: 'all', label: 'Semua Status' }]}
-                            options={STATUS_OPTIONS}
-                            placeholder="Semua Status"
-                            className="w-40"
-                        />
-
-                        <form onSubmit={handleSearch} className="flex items-center gap-2">
-                            <div className="relative">
-                                <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
-                                <Input
-                                    value={search}
-                                    onChange={(e) => setSearch(e.target.value)}
-                                    placeholder="Cari berkas atau periode..."
-                                    className="w-48 pl-8"
-                                />
-                            </div>
-                            <Button type="submit" variant="outline" size="sm">
-                                Cari
-                            </Button>
-                        </form>
-                    </div>
-                </CardHeader>
-
-                <CardContent>
-                    <Table>
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead className="whitespace-nowrap">Periode</TableHead>
-                                <TableHead>Kawasan / Instansi &amp; Divisi</TableHead>
-                                <TableHead>Templat</TableHead>
-                                <TableHead>Sumber / Berkas</TableHead>
-                                <TableHead>Pengunggah</TableHead>
-                                <TableHead className="whitespace-nowrap">Ringkasan Baris</TableHead>
-                                <TableHead className="whitespace-nowrap">Status</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {batches.data.length === 0 ? (
-                                <TableRow>
-                                    <TableCell colSpan={7} className="py-8 text-center text-muted-foreground">
-                                        {hasActiveFilters
-                                            ? 'Tidak ada riwayat unggahan yang cocok dengan pencarian atau filter.'
-                                            : 'Belum ada riwayat unggahan divisi.'}
-                                    </TableCell>
-                                </TableRow>
-                            ) : (
-                                batches.data.map((batch) => {
-                                    const badge = getBatchStatusMeta(batch.status);
-                                    return (
-                                        <TableRow key={batch.id}>
-                                            <TableCell className="text-xs whitespace-nowrap">
-                                                {formatPeriodMonth(batch.period_month)}
-                                            </TableCell>
-                                            <TableCell className="text-xs">
-                                                <div className="font-medium">
-                                                    {batch.instansi
-                                                        ? `${batch.instansi.code} — ${batch.instansi.name}`
-                                                        : '—'}
-                                                </div>
-                                                <div className="text-muted-foreground">
-                                                    {batch.divisi ? `${batch.divisi.code} — ${batch.divisi.name}` : '—'}
-                                                </div>
-                                            </TableCell>
-                                            <TableCell className="whitespace-nowrap">
-                                                <Badge variant="outline">
-                                                    {batch.template?.name ?? formatEntityTypeLabel(batch.entity_type)}
-                                                </Badge>
-                                            </TableCell>
-                                            <TableCell className="text-sm">
-                                                <div className="flex items-center gap-1.5 font-medium">
-                                                    <FileSpreadsheet className="size-3.5 shrink-0 text-muted-foreground" />
-                                                    <span className="max-w-xs truncate">
-                                                        {batch.file_name || 'Input Form Standar'}
-                                                    </span>
-                                                </div>
-                                            </TableCell>
-                                            <TableCell className="text-xs text-muted-foreground">
-                                                {batch.uploader?.name ?? '—'}
-                                            </TableCell>
-                                            <TableCell className="text-xs whitespace-nowrap">
-                                                <span className="font-medium">{formatNumber(batch.total_rows)}</span>{' '}
-                                                total ·{' '}
-                                                <span className="text-emerald-700">
-                                                    {formatNumber(batch.valid_rows)} lolos validasi
-                                                </span>{' '}
-                                                ·{' '}
-                                                <span className="text-destructive">
-                                                    {formatNumber(batch.flagged_rows)} perlu diperbaiki
-                                                </span>{' '}
-                                                ·{' '}
-                                                <span className="text-emerald-800">
-                                                    {formatNumber(batch.published_rows)} terbit
-                                                </span>
-                                            </TableCell>
-                                            <TableCell className="whitespace-nowrap">
-                                                <Badge variant={badge.variant}>{badge.label}</Badge>
-                                            </TableCell>
-                                        </TableRow>
-                                    );
-                                })
-                            )}
-                        </TableBody>
-                    </Table>
-
-                    <Pagination paginator={batches} />
-                </CardContent>
-            </Card>
+            {batches.data.length === 0 ? (
+                <HaluvaCard>
+                    <HaluvaEmptyState
+                        title={hasActiveFilters ? 'Pencarian tidak ditemukan' : 'Belum ada riwayat unggahan'}
+                        description={
+                            hasActiveFilters
+                                ? 'Tidak ada riwayat unggahan yang cocok dengan pencarian atau filter yang dipilih.'
+                                : 'Riwayat unggahan dari setiap divisi akan tampil di sini.'
+                        }
+                    />
+                </HaluvaCard>
+            ) : (
+                <HaluvaDataGrid
+                    label="Daftar Riwayat Unggahan Divisi"
+                    footer={
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <HaluvaText as="span" variant="caption" muted>
+                                Menampilkan {formatNumber(batches.data.length)} dari {formatNumber(batches.total)}{' '}
+                                unggahan
+                            </HaluvaText>
+                            <Pagination paginator={batches} />
+                        </div>
+                    }
+                >
+                    <thead>
+                        <tr>
+                            <th scope="col">Periode</th>
+                            <th scope="col">Kawasan &amp; Divisi</th>
+                            <th scope="col">Templat</th>
+                            <th scope="col">Berkas</th>
+                            <th scope="col">Pengunggah</th>
+                            <th scope="col">Ringkasan Baris</th>
+                            <th scope="col">Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {batches.data.map((batch) => {
+                            const meta = getBatchStatusMeta(batch.status);
+                            const badgeStyle = mapBatchBadgeVariant(batch.status);
+                            return (
+                                <tr key={batch.id}>
+                                    <td className="text-xs whitespace-nowrap">
+                                        {formatPeriodMonth(batch.period_month)}
+                                    </td>
+                                    <td className="text-xs">
+                                        <div className="font-medium">
+                                            {batch.instansi ? `${batch.instansi.code} — ${batch.instansi.name}` : '—'}
+                                        </div>
+                                        <div className="text-[var(--haluva-muted-text)]">
+                                            {batch.divisi ? `${batch.divisi.code} — ${batch.divisi.name}` : '—'}
+                                        </div>
+                                    </td>
+                                    <td className="whitespace-nowrap">
+                                        <HaluvaBadge variant="neutral">
+                                            {batch.template?.name ?? formatEntityTypeLabel(batch.entity_type)}
+                                        </HaluvaBadge>
+                                    </td>
+                                    <td>
+                                        <div className="flex items-center gap-1.5 font-medium">
+                                            <FileSpreadsheet className="size-3.5 shrink-0 text-[var(--haluva-muted-text)]" />
+                                            <span className="max-w-xs truncate">
+                                                {batch.file_name || 'Input Form Standar'}
+                                            </span>
+                                        </div>
+                                    </td>
+                                    <td className="text-xs text-[var(--haluva-muted-text)]">
+                                        {batch.uploader?.name ?? '—'}
+                                    </td>
+                                    <td className="text-xs">
+                                        <div>
+                                            <span className="font-medium">{formatNumber(batch.total_rows)}</span> total ·{' '}
+                                            <span className="text-emerald-800">
+                                                {formatNumber(batch.published_rows)} terbit
+                                            </span>
+                                        </div>
+                                        <div className="text-[11px] text-[var(--haluva-muted-text)]">
+                                            <span className="text-emerald-700">
+                                                {formatNumber(batch.valid_rows)} lolos
+                                            </span>{' '}
+                                            ·{' '}
+                                            <span className="text-[var(--haluva-danger-text)]">
+                                                {formatNumber(batch.flagged_rows)} perbaikan
+                                            </span>
+                                        </div>
+                                    </td>
+                                    <td className="whitespace-nowrap">
+                                        <HaluvaBadge variant={badgeStyle.variant} className={badgeStyle.className}>
+                                            {meta.label}
+                                        </HaluvaBadge>
+                                    </td>
+                                </tr>
+                            );
+                        })}
+                    </tbody>
+                </HaluvaDataGrid>
+            )}
         </AppLayout>
     );
 }

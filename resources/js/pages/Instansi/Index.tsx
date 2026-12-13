@@ -1,12 +1,19 @@
+import {
+    Badge as HaluvaBadge,
+    Button as HaluvaButton,
+    Card as HaluvaCard,
+    Checkbox as HaluvaCheckbox,
+    DataGrid as HaluvaDataGrid,
+    EmptyState as HaluvaEmptyState,
+    Input as HaluvaInput,
+    Text as HaluvaText,
+} from '@haluvatech/design-system/react';
 import { Head, router, useForm } from '@inertiajs/react';
 import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 
+import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import { Pagination } from '@/components/Pagination';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Checkbox } from '@/components/ui/checkbox';
 import {
     Dialog,
     DialogContent,
@@ -15,11 +22,11 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
+import { IconTooltip } from '@/components/ui/icon-tooltip';
 import { Label } from '@/components/ui/label';
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/AppLayout';
+import { formatNumber } from '@/lib/format';
 import type { Instansi, Paginator } from '@/types';
 
 const CATEGORY_OPTIONS = ['Kawasan Industri', 'Instansi', 'Unit Pengelola', 'Organisasi', 'Lainnya'] as const;
@@ -36,6 +43,8 @@ export default function Index({ instansis, filters }: InstansiIndexProps) {
     const [dialogOpen, setDialogOpen] = useState(false);
     const [editing, setEditing] = useState<Instansi | null>(null);
     const [deleting, setDeleting] = useState<Instansi | null>(null);
+
+    const hasSearch = Boolean(filters?.search);
 
     const form = useForm({
         code: '',
@@ -92,164 +101,186 @@ export default function Index({ instansis, filters }: InstansiIndexProps) {
     };
 
     return (
-        <AppLayout title="Manajemen Kawasan / Instansi">
-            <Head title="Manajemen Kawasan / Instansi" />
+        <AppLayout title="Kawasan & Instansi">
+            <Head title="Kawasan & Instansi" />
 
-            <Card>
-                <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                        <CardTitle>Daftar Kawasan / Instansi</CardTitle>
-                        <CardDescription>
-                            Kelola daftar kawasan industri, instansi, atau unit pengelola yang terdaftar.
-                        </CardDescription>
-                    </div>
-                    <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center">
-                        <form onSubmit={handleSearch} className="flex items-center gap-2">
-                            <div className="relative">
-                                <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
-                                <Input
-                                    value={search}
-                                    onChange={(e) => setSearch(e.target.value)}
-                                    placeholder="Cari kode atau nama..."
-                                    className="w-56 pl-8"
-                                />
-                            </div>
-                            <Button type="submit" variant="outline" size="sm">
-                                Cari
-                            </Button>
-                        </form>
-                        <Button onClick={openCreate} size="sm">
-                            <Plus className="size-4" />
-                            Tambah Kawasan / Instansi
-                        </Button>
-                    </div>
-                </CardHeader>
+            <HaluvaPageHeader
+                title="Daftar Kawasan & Instansi"
+                description="Kelola daftar kawasan industri, instansi, atau unit pengelola yang terdaftar."
+                actions={
+                    <HaluvaButton variant="primary" size="md" onClick={openCreate}>
+                        <Plus className="size-3.5" />
+                        Tambah Kawasan / Instansi
+                    </HaluvaButton>
+                }
+            />
 
-                <CardContent>
-                    <Table>
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead>Kode</TableHead>
-                                <TableHead>Nama Kawasan / Instansi</TableHead>
-                                <TableHead>Tipe / Kategori</TableHead>
-                                <TableHead>Jumlah Divisi</TableHead>
-                                <TableHead>Status</TableHead>
-                                <TableHead className="text-right">Aksi</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {instansis.data.length === 0 ? (
-                                <TableRow>
-                                    <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
-                                        Tidak ada data kawasan / instansi.
-                                    </TableCell>
-                                </TableRow>
-                            ) : (
-                                instansis.data.map((item) => (
-                                    <TableRow key={item.id}>
-                                        <TableCell className="font-mono font-medium">{item.code}</TableCell>
-                                        <TableCell>{item.name}</TableCell>
-                                        <TableCell>
-                                            <Badge variant="outline">{item.category || 'Kawasan Industri'}</Badge>
-                                        </TableCell>
-                                        <TableCell>{item.divisis_count ?? 0}</TableCell>
-                                        <TableCell>
-                                            <Badge variant={item.is_active ? 'success' : 'secondary'}>
-                                                {item.is_active ? 'Aktif' : 'Nonaktif'}
-                                            </Badge>
-                                        </TableCell>
-                                        <TableCell className="text-right">
-                                            <div className="flex justify-end gap-1">
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    onClick={() => openEdit(item)}
-                                                    aria-label={`Edit ${item.name}`}
-                                                >
-                                                    <Pencil className="size-4" />
-                                                </Button>
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    onClick={() => setDeleting(item)}
-                                                    aria-label={`Hapus ${item.name}`}
-                                                >
-                                                    <Trash2 className="size-4 text-destructive" />
-                                                </Button>
-                                            </div>
-                                        </TableCell>
-                                    </TableRow>
-                                ))
-                            )}
-                        </TableBody>
-                    </Table>
+            <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
+                <div className="relative w-full sm:w-64">
+                    <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-[var(--haluva-muted-text)]" />
+                    <input
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Cari kode atau nama..."
+                        className="haluva-control pl-8"
+                    />
+                </div>
+                <HaluvaButton type="submit" variant="secondary" size="md">
+                    Cari
+                </HaluvaButton>
+                {hasSearch && (
+                    <HaluvaButton
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                            setSearch('');
+                            router.get('/instansis', {}, { preserveState: true, replace: true });
+                        }}
+                    >
+                        Reset
+                    </HaluvaButton>
+                )}
+            </form>
 
-                    <Pagination paginator={instansis} />
-                </CardContent>
-            </Card>
+            {instansis.data.length === 0 ? (
+                <HaluvaCard>
+                    <HaluvaEmptyState
+                        title={hasSearch ? 'Pencarian tidak ditemukan' : 'Belum ada kawasan atau instansi'}
+                        description={
+                            hasSearch
+                                ? `Tidak ada kawasan atau instansi yang cocok dengan kata kunci "${filters?.search}".`
+                                : 'Tambahkan kawasan atau instansi pertama untuk mengelola unit organisasi.'
+                        }
+                        action={
+                            !hasSearch ? (
+                                <HaluvaButton variant="primary" size="md" onClick={openCreate}>
+                                    <Plus className="size-3.5" />
+                                    Tambah Kawasan / Instansi
+                                </HaluvaButton>
+                            ) : undefined
+                        }
+                    />
+                </HaluvaCard>
+            ) : (
+                <HaluvaDataGrid
+                    label="Daftar Kawasan dan Instansi"
+                    footer={
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <HaluvaText as="span" variant="caption" muted>
+                                Menampilkan {formatNumber(instansis.data.length)} dari {formatNumber(instansis.total)}{' '}
+                                kawasan / instansi
+                            </HaluvaText>
+                            <Pagination paginator={instansis} />
+                        </div>
+                    }
+                >
+                    <thead>
+                        <tr>
+                            <th scope="col">Kode</th>
+                            <th scope="col">Nama Kawasan / Instansi</th>
+                            <th scope="col">Kategori</th>
+                            <th scope="col" className="haluva-data-grid__number">
+                                Jumlah Divisi
+                            </th>
+                            <th scope="col">Status</th>
+                            <th scope="col" className="text-right">
+                                Aksi
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {instansis.data.map((item) => (
+                            <tr key={item.id}>
+                                <td className="font-mono font-medium">{item.code}</td>
+                                <td>{item.name}</td>
+                                <td>
+                                    <HaluvaBadge variant="neutral">{item.category || 'Kawasan Industri'}</HaluvaBadge>
+                                </td>
+                                <td className="haluva-data-grid__number">{formatNumber(item.divisis_count ?? 0)}</td>
+                                <td>
+                                    <HaluvaBadge variant={item.is_active ? 'success' : 'neutral'}>
+                                        {item.is_active ? 'Aktif' : 'Nonaktif'}
+                                    </HaluvaBadge>
+                                </td>
+                                <td className="text-right whitespace-nowrap">
+                                    <div className="flex justify-end gap-1">
+                                        <IconTooltip label="Edit kawasan / instansi">
+                                            <HaluvaButton
+                                                variant="ghost"
+                                                size="sm"
+                                                onClick={() => openEdit(item)}
+                                                aria-label={`Edit ${item.name}`}
+                                            >
+                                                <Pencil className="size-3.5" />
+                                            </HaluvaButton>
+                                        </IconTooltip>
+                                        <IconTooltip label="Hapus kawasan / instansi">
+                                            <HaluvaButton
+                                                variant="ghost"
+                                                size="sm"
+                                                onClick={() => setDeleting(item)}
+                                                aria-label={`Hapus ${item.name}`}
+                                            >
+                                                <Trash2 className="size-3.5 text-[var(--haluva-danger-text)]" />
+                                            </HaluvaButton>
+                                        </IconTooltip>
+                                    </div>
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </HaluvaDataGrid>
+            )}
 
             <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
                 <DialogContent>
                     <DialogHeader>
                         <DialogTitle>{editing ? 'Edit Kawasan / Instansi' : 'Tambah Kawasan / Instansi'}</DialogTitle>
-                        <DialogDescription>Lengkapi kode unik, nama, dan tipe kawasan / instansi.</DialogDescription>
+                        <DialogDescription>
+                            Lengkapi kode unik, nama, dan kategori kawasan atau instansi.
+                        </DialogDescription>
                     </DialogHeader>
                     <form onSubmit={submitForm} className="space-y-4">
-                        <div className="space-y-2">
-                            <Label htmlFor="instansi-code">Kode</Label>
-                            <Input
-                                id="instansi-code"
-                                value={form.data.code}
-                                onChange={(e) => form.setData('code', e.target.value.toUpperCase())}
-                                placeholder="SIER"
-                                required
-                                aria-invalid={Boolean(form.errors.code)}
-                            />
-                            {form.errors.code && <p className="text-xs text-destructive">{form.errors.code}</p>}
-                        </div>
-
-                        <div className="space-y-2">
-                            <Label htmlFor="instansi-name">Nama Kawasan / Instansi</Label>
-                            <Input
-                                id="instansi-name"
-                                value={form.data.name}
-                                onChange={(e) => form.setData('name', e.target.value)}
-                                placeholder="PT Surabaya Industrial Estate Rungkut"
-                                required
-                                aria-invalid={Boolean(form.errors.name)}
-                            />
-                            {form.errors.name && <p className="text-xs text-destructive">{form.errors.name}</p>}
-                        </div>
-
-                        <div className="space-y-2">
-                            <Label>Tipe / Kategori</Label>
+                        <HaluvaInput
+                            id="instansi-code"
+                            label="Kode"
+                            value={form.data.code}
+                            onChange={(e) => form.setData('code', e.target.value.toUpperCase())}
+                            placeholder="SIER"
+                            error={form.errors.code}
+                            required
+                        />
+                        <HaluvaInput
+                            id="instansi-name"
+                            label="Nama Kawasan / Instansi"
+                            value={form.data.name}
+                            onChange={(e) => form.setData('name', e.target.value)}
+                            placeholder="PT Surabaya Industrial Estate Rungkut"
+                            error={form.errors.name}
+                            required
+                        />
+                        <div className="space-y-1.5">
+                            <Label>Kategori</Label>
                             <SearchableSelect
                                 value={form.data.category}
                                 onValueChange={(v) => form.setData('category', v)}
                                 options={CATEGORY_OPTIONS.map((opt) => ({ value: opt, label: opt }))}
-                                placeholder="Pilih tipe / kategori"
+                                placeholder="Pilih kategori"
                             />
                             {form.errors.category && <p className="text-xs text-destructive">{form.errors.category}</p>}
                         </div>
-
-                        <div className="flex items-center gap-2">
-                            <Checkbox
-                                id="instansi-active"
-                                checked={form.data.is_active}
-                                onCheckedChange={(checked) => form.setData('is_active', checked === true)}
-                            />
-                            <Label htmlFor="instansi-active" className="cursor-pointer font-normal">
-                                Kawasan / Instansi aktif
-                            </Label>
-                        </div>
-
+                        <HaluvaCheckbox
+                            checked={form.data.is_active}
+                            onChange={(e) => form.setData('is_active', e.target.checked)}
+                            label="Kawasan / instansi aktif"
+                        />
                         <DialogFooter>
-                            <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
+                            <HaluvaButton variant="secondary" onClick={() => setDialogOpen(false)}>
                                 Batal
-                            </Button>
-                            <Button type="submit" disabled={form.processing}>
+                            </HaluvaButton>
+                            <HaluvaButton type="submit" variant="primary" disabled={form.processing}>
                                 {form.processing ? 'Menyimpan...' : 'Simpan'}
-                            </Button>
+                            </HaluvaButton>
                         </DialogFooter>
                     </form>
                 </DialogContent>
@@ -265,12 +296,12 @@ export default function Index({ instansis, filters }: InstansiIndexProps) {
                         </DialogDescription>
                     </DialogHeader>
                     <DialogFooter>
-                        <Button variant="outline" onClick={() => setDeleting(null)}>
+                        <HaluvaButton variant="secondary" onClick={() => setDeleting(null)}>
                             Batal
-                        </Button>
-                        <Button variant="destructive" onClick={confirmDelete}>
+                        </HaluvaButton>
+                        <HaluvaButton variant="destructive" onClick={confirmDelete}>
                             Hapus
-                        </Button>
+                        </HaluvaButton>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

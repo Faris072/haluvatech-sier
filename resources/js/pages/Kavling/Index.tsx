@@ -1,12 +1,19 @@
+import {
+    Badge as HaluvaBadge,
+    Button as HaluvaButton,
+    Card as HaluvaCard,
+    Checkbox as HaluvaCheckbox,
+    DataGrid as HaluvaDataGrid,
+    EmptyState as HaluvaEmptyState,
+    Input as HaluvaInput,
+    Text as HaluvaText,
+} from '@haluvatech/design-system/react';
 import { Head, router, useForm } from '@inertiajs/react';
 import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 
+import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import { Pagination } from '@/components/Pagination';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Checkbox } from '@/components/ui/checkbox';
 import {
     Dialog,
     DialogContent,
@@ -15,10 +22,9 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { IconTooltip } from '@/components/ui/icon-tooltip';
 import AppLayout from '@/layouts/AppLayout';
+import { formatNumber } from '@/lib/format';
 import type { Kavling, Paginator } from '@/types';
 
 interface KavlingIndexProps {
@@ -33,6 +39,8 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
     const [dialogOpen, setDialogOpen] = useState(false);
     const [editing, setEditing] = useState<Kavling | null>(null);
     const [deleting, setDeleting] = useState<Kavling | null>(null);
+
+    const hasSearch = Boolean(filters?.search);
 
     const form = useForm({
         code: '',
@@ -51,22 +59,14 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
 
     const openCreate = () => {
         setEditing(null);
-        form.setData({
-            code: '',
-            name: '',
-            is_active: true,
-        });
+        form.setData({ code: '', name: '', is_active: true });
         form.clearErrors();
         setDialogOpen(true);
     };
 
     const openEdit = (item: Kavling) => {
         setEditing(item);
-        form.setData({
-            code: item.code,
-            name: item.name ?? '',
-            is_active: item.is_active,
-        });
+        form.setData({ code: item.code, name: item.name ?? '', is_active: item.is_active });
         form.clearErrors();
         setDialogOpen(true);
     };
@@ -101,97 +101,128 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
     };
 
     return (
-        <AppLayout title="Manajemen Kavling">
-            <Head title="Manajemen Kavling" />
+        <AppLayout title="Kavling">
+            <Head title="Kavling" />
 
-            <Card>
-                <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                        <CardTitle>Daftar Kavling</CardTitle>
-                        <CardDescription>
-                            Kelola data master kavling dan lokasi di kawasan SIER sebagai referensi validasi laporan
-                            divisi.
-                        </CardDescription>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                        <form onSubmit={handleSearch} className="flex items-center gap-2">
-                            <div className="relative">
-                                <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
-                                <Input
-                                    value={search}
-                                    onChange={(e) => setSearch(e.target.value)}
-                                    placeholder="Cari kode atau nama..."
-                                    className="w-52 pl-8"
-                                />
-                            </div>
-                            <Button type="submit" variant="outline" size="sm">
-                                Cari
-                            </Button>
-                        </form>
-                        <Button size="sm" onClick={openCreate}>
-                            <Plus className="size-4" />
-                            Tambah Kavling
-                        </Button>
-                    </div>
-                </CardHeader>
+            <HaluvaPageHeader
+                title="Data Referensi Kavling"
+                description="Kelola daftar kavling dan lokasi di kawasan SIER sebagai acuan validasi laporan divisi."
+                actions={
+                    <HaluvaButton variant="primary" size="md" onClick={openCreate}>
+                        <Plus className="size-3.5" />
+                        Tambah Kavling
+                    </HaluvaButton>
+                }
+            />
 
-                <CardContent>
-                    <Table>
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead>Kode Kavling</TableHead>
-                                <TableHead>Nama / Lokasi</TableHead>
-                                <TableHead>Status</TableHead>
-                                <TableHead className="w-28 text-right">Aksi</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {kavlings.data.length === 0 ? (
-                                <TableRow>
-                                    <TableCell colSpan={4} className="py-8 text-center text-muted-foreground">
-                                        Belum ada data kavling.
-                                    </TableCell>
-                                </TableRow>
-                            ) : (
-                                kavlings.data.map((item) => (
-                                    <TableRow key={item.id}>
-                                        <TableCell className="font-mono text-xs">{item.code}</TableCell>
-                                        <TableCell className="font-medium">{item.name || '—'}</TableCell>
-                                        <TableCell>
-                                            <Badge variant={item.is_active ? 'success' : 'secondary'}>
-                                                {item.is_active ? 'Aktif' : 'Nonaktif'}
-                                            </Badge>
-                                        </TableCell>
-                                        <TableCell className="text-right">
-                                            <div className="inline-flex items-center gap-1">
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    onClick={() => openEdit(item)}
-                                                    aria-label={`Ubah ${item.code}`}
-                                                >
-                                                    <Pencil className="size-4" />
-                                                </Button>
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    className="text-destructive hover:text-destructive"
-                                                    onClick={() => setDeleting(item)}
-                                                    aria-label={`Hapus ${item.code}`}
-                                                >
-                                                    <Trash2 className="size-4" />
-                                                </Button>
-                                            </div>
-                                        </TableCell>
-                                    </TableRow>
-                                ))
-                            )}
-                        </TableBody>
-                    </Table>
+            <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
+                <div className="relative w-full sm:w-64">
+                    <Search className="pointer-events-none absolute top-2 left-2.5 size-4 text-[var(--haluva-muted-text)]" />
+                    <input
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Cari kode atau nama kavling..."
+                        className="haluva-control pl-8"
+                    />
+                </div>
+                <HaluvaButton type="submit" variant="secondary" size="md">
+                    Cari
+                </HaluvaButton>
+                {hasSearch && (
+                    <HaluvaButton
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                            setSearch('');
+                            applySearch('');
+                        }}
+                    >
+                        Reset
+                    </HaluvaButton>
+                )}
+            </form>
 
-                    <Pagination paginator={kavlings} />
-                </CardContent>
-            </Card>
+            {kavlings.data.length === 0 ? (
+                <HaluvaCard>
+                    <HaluvaEmptyState
+                        title={hasSearch ? 'Pencarian tidak ditemukan' : 'Belum ada data kavling'}
+                        description={
+                            hasSearch
+                                ? `Tidak ada kavling yang cocok dengan kata kunci "${filters?.search}".`
+                                : 'Daftarkan kavling pertama untuk acuan validasi laporan divisi.'
+                        }
+                        action={
+                            !hasSearch ? (
+                                <HaluvaButton variant="primary" size="md" onClick={openCreate}>
+                                    <Plus className="size-3.5" />
+                                    Tambah Kavling
+                                </HaluvaButton>
+                            ) : undefined
+                        }
+                    />
+                </HaluvaCard>
+            ) : (
+                <HaluvaDataGrid
+                    label="Daftar Kavling"
+                    footer={
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <HaluvaText as="span" variant="caption" muted>
+                                Menampilkan {formatNumber(kavlings.data.length)} dari {formatNumber(kavlings.total)}{' '}
+                                kavling
+                            </HaluvaText>
+                            <Pagination paginator={kavlings} />
+                        </div>
+                    }
+                >
+                    <thead>
+                        <tr>
+                            <th scope="col">Kode Kavling</th>
+                            <th scope="col">Nama / Lokasi</th>
+                            <th scope="col">Status</th>
+                            <th scope="col" className="w-28 text-right">
+                                Aksi
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {kavlings.data.map((item) => (
+                            <tr key={item.id}>
+                                <td className="font-mono text-xs">{item.code}</td>
+                                <td className="font-medium">{item.name || '—'}</td>
+                                <td>
+                                    <HaluvaBadge variant={item.is_active ? 'success' : 'neutral'}>
+                                        {item.is_active ? 'Aktif' : 'Nonaktif'}
+                                    </HaluvaBadge>
+                                </td>
+                                <td className="text-right whitespace-nowrap">
+                                    <div className="inline-flex items-center gap-1">
+                                        <IconTooltip label="Edit kavling">
+                                            <HaluvaButton
+                                                variant="ghost"
+                                                size="sm"
+                                                onClick={() => openEdit(item)}
+                                                aria-label={`Ubah ${item.code}`}
+                                            >
+                                                <Pencil className="size-3.5" />
+                                            </HaluvaButton>
+                                        </IconTooltip>
+                                        <IconTooltip label="Hapus kavling">
+                                            <HaluvaButton
+                                                variant="ghost"
+                                                size="sm"
+                                                onClick={() => setDeleting(item)}
+                                                aria-label={`Hapus ${item.code}`}
+                                            >
+                                                <Trash2 className="size-3.5 text-[var(--haluva-danger-text)]" />
+                                            </HaluvaButton>
+                                        </IconTooltip>
+                                    </div>
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </HaluvaDataGrid>
+            )}
 
             <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
                 <DialogContent className="sm:max-w-md">
@@ -204,44 +235,35 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
                         </DialogDescription>
                     </DialogHeader>
                     <form onSubmit={submitForm} className="space-y-4">
-                        <div className="space-y-2">
-                            <Label htmlFor="kavling-code">Kode Kavling</Label>
-                            <Input
-                                id="kavling-code"
-                                value={form.data.code}
-                                onChange={(e) => form.setData('code', e.target.value)}
-                                placeholder="Contoh: K-08"
-                                required
-                            />
-                            {form.errors.code && <p className="text-xs text-destructive">{form.errors.code}</p>}
-                        </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="kavling-name">Nama / Lokasi Kavling (Opsional)</Label>
-                            <Input
-                                id="kavling-name"
-                                value={form.data.name}
-                                onChange={(e) => form.setData('name', e.target.value)}
-                                placeholder="Contoh: Kavling Industri K-08"
-                            />
-                            {form.errors.name && <p className="text-xs text-destructive">{form.errors.name}</p>}
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <Checkbox
-                                id="kavling-active"
-                                checked={form.data.is_active}
-                                onCheckedChange={(checked) => form.setData('is_active', Boolean(checked))}
-                            />
-                            <Label htmlFor="kavling-active" className="cursor-pointer font-normal">
-                                Kavling aktif
-                            </Label>
-                        </div>
+                        <HaluvaInput
+                            id="kavling-code"
+                            label="Kode Kavling"
+                            value={form.data.code}
+                            onChange={(e) => form.setData('code', e.target.value)}
+                            placeholder="Contoh: K-08"
+                            error={form.errors.code}
+                            required
+                        />
+                        <HaluvaInput
+                            id="kavling-name"
+                            label="Nama / Lokasi Kavling (Opsional)"
+                            value={form.data.name}
+                            onChange={(e) => form.setData('name', e.target.value)}
+                            placeholder="Contoh: Kavling Industri K-08"
+                            error={form.errors.name}
+                        />
+                        <HaluvaCheckbox
+                            checked={form.data.is_active}
+                            onChange={(e) => form.setData('is_active', e.target.checked)}
+                            label="Kavling aktif"
+                        />
                         <DialogFooter>
-                            <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
+                            <HaluvaButton variant="secondary" onClick={() => setDialogOpen(false)}>
                                 Batal
-                            </Button>
-                            <Button type="submit" disabled={form.processing}>
+                            </HaluvaButton>
+                            <HaluvaButton type="submit" variant="primary" disabled={form.processing}>
                                 {form.processing ? 'Menyimpan...' : 'Simpan'}
-                            </Button>
+                            </HaluvaButton>
                         </DialogFooter>
                     </form>
                 </DialogContent>
@@ -256,12 +278,12 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
                         </DialogDescription>
                     </DialogHeader>
                     <DialogFooter>
-                        <Button variant="outline" onClick={() => setDeleting(null)}>
+                        <HaluvaButton variant="secondary" onClick={() => setDeleting(null)}>
                             Batal
-                        </Button>
-                        <Button variant="destructive" onClick={confirmDelete}>
+                        </HaluvaButton>
+                        <HaluvaButton variant="destructive" onClick={confirmDelete}>
                             Hapus
-                        </Button>
+                        </HaluvaButton>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
