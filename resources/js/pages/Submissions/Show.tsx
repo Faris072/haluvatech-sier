@@ -209,7 +209,7 @@ export default function Show({ batch, columns, rows, entityTypes, columnDetectio
         if (exactMatch) {
             return { label: 'Cocok', variant: 'success' as const, isMapped: true };
         }
-        return { label: 'Saran AI', variant: 'secondary' as const, isMapped: true };
+        return { label: 'Saran pencocokan', variant: 'secondary' as const, isMapped: true };
     };
 
     const requestAISuggestions = () => {
@@ -431,13 +431,13 @@ export default function Show({ batch, columns, rows, entityTypes, columnDetectio
                     <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                         <div>
                             <div className="flex flex-wrap items-center gap-2">
-                                <CardTitle className="text-base">Step 2: Review Kolom (GitHub Diff)</CardTitle>
+                                <CardTitle className="text-base">Tahap 2: Tinjau Pencocokan Kolom</CardTitle>
                                 <Badge variant={mappedCount === headers.length ? 'success' : 'secondary'}>
                                     {mappedCount}/{headers.length} Terpetakan
                                 </Badge>
                             </div>
                             <CardDescription>
-                                Bandingkan header asli dari sumber data (kiri) dengan kolom format standar / saran AI
+                                Bandingkan header asli dari sumber data (kiri) dengan kolom standar / saran pencocokan
                                 (kanan). Sistem otomatis mendeteksi typo dan singkatan nama kolom.
                             </CardDescription>
                             {isEditable && (
@@ -468,7 +468,7 @@ export default function Show({ batch, columns, rows, entityTypes, columnDetectio
                                     disabled={suggestingAI}
                                 >
                                     <Sparkles className="size-4" />
-                                    {suggestingAI ? 'Memproses AI...' : 'Saran Mapping AI'}
+                                    {suggestingAI ? 'Memproses saran...' : 'Saran Pencocokan'}
                                 </Button>
                                 <Button size="sm" onClick={confirmColumnsAndNext} disabled={savingMapping}>
                                     <Save className="size-4" />
@@ -488,7 +488,7 @@ export default function Show({ batch, columns, rows, entityTypes, columnDetectio
                                 <div className="grid grid-cols-12 border-b bg-muted/40 px-3 py-2 text-xs font-semibold text-muted-foreground">
                                     <div className="col-span-5">- Header Asli File</div>
                                     <div className="col-span-2 text-center">Status</div>
-                                    <div className="col-span-5">+ Kolom Standar / Saran AI</div>
+                                    <div className="col-span-5">+ Kolom Standar / Saran Pencocokan</div>
                                 </div>
                                 <div className="divide-y">
                                     {headers.map((header) => {
@@ -656,9 +656,9 @@ export default function Show({ batch, columns, rows, entityTypes, columnDetectio
                     <Card>
                         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                             <div>
-                                <CardTitle className="text-base">Step 3: Review Value (GitHub Diff)</CardTitle>
+                                <CardTitle className="text-base">Tahap 3: Tinjau Nilai Data</CardTitle>
                                 <CardDescription>
-                                    Bandingkan nilai asli (kiri) dengan saran standar sistem / AI (kanan). Anda dapat
+                                    Bandingkan nilai asli (kiri) dengan saran standar kamus (kanan). Anda dapat
                                     menerima saran otomatis atau mengubah nilai langsung.
                                 </CardDescription>
                             </div>
@@ -736,7 +736,7 @@ export default function Show({ batch, columns, rows, entityTypes, columnDetectio
                                                     )}
                                                     {row.ai_confidence != null && (
                                                         <Badge variant="secondary" className="text-[10px]">
-                                                            AI {Math.round(row.ai_confidence * 100)}%
+                                                            Kemiripan {Math.round(row.ai_confidence * 100)}%
                                                         </Badge>
                                                     )}
                                                 </div>
