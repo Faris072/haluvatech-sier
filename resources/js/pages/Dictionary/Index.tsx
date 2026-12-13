@@ -1,5 +1,5 @@
 import { Head, router, useForm } from '@inertiajs/react';
-import { BookOpen, Check, FolderPlus, Layers, Lock, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { BookOpen, Check, FolderPlus, Layers, Lock, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -159,40 +159,18 @@ export default function Index({
                 });
             }
         }
-        return Array.from(byKey.values()).sort((a, b) => a.column_key.localeCompare(b.column_key));
+        return Array.from(byKey.values()).sort((a, b) => {
+            if (Boolean(a.in_active_template) !== Boolean(b.in_active_template)) {
+                return a.in_active_template ? -1 : 1;
+            }
+            return a.column_key.localeCompare(b.column_key);
+        });
     }, [categories, templates, suggestions, activeKeySet]);
 
-    const activeTemplateCategories = useMemo<DictionaryCategory[]>(() => {
-        const activeTemplates = templates.filter((t) => t.is_active);
-        if (activeTemplates.length === 0) {
-            return mergedCategories;
-        }
-        const byKey = new Map<string, DictionaryCategory>();
-        const catIdByKey = new Map<string, number>();
-        for (const cat of categories ?? []) {
-            if (cat.id) catIdByKey.set(cat.column_key, cat.id);
-        }
-        for (const tpl of activeTemplates) {
-            const cols = [...(tpl.columns ?? [])].sort((a, b) =>
-                a.sort_order !== b.sort_order ? a.sort_order - b.sort_order : a.id - b.id,
-            );
-            for (const col of cols) {
-                if (!byKey.has(col.column_key)) {
-                    byKey.set(col.column_key, {
-                        id: catIdByKey.get(col.column_key),
-                        column_key: col.column_key,
-                        display_label: col.display_label,
-                        in_active_template: true,
-                    });
-                }
-            }
-        }
-        return Array.from(byKey.values());
-    }, [templates, categories, mergedCategories]);
-
-    const [columnFilter, setColumnFilter] = useState<string>(filters?.column_key ?? 'all');
-    const [statusFilter, setStatusFilter] = useState<string>(filters?.status ?? 'all');
-    const [scopeFilter, setScopeFilter] = useState<string>(filters?.scope ?? 'all');
+    const [columnFilter, setColumnFilter] = useState<string>(filters?.column_key || 'all');
+    const [statusFilter, setStatusFilter] = useState<string>(filters?.status || 'all');
+    const [scopeFilter, setScopeFilter] = useState<string>(filters?.scope || 'all');
+    const [searchQuery, setSearchQuery] = useState('');
 
     const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
     const [suggestionDialogOpen, setSuggestionDialogOpen] = useState(false);
@@ -207,33 +185,48 @@ export default function Index({
     const suggestionForm = useForm({
         raw_terms: [] as string[],
         canonical_target: '',
-        target_column_key: activeTemplateCategories[0]?.column_key ?? '',
+        target_column_key: mergedCategories[0]?.column_key ?? '',
         scope: 'column' as 'column' | 'value',
         status: 'approved' as 'approved' | 'ai_suggested' | 'ambiguous' | 'disabled',
     });
 
     const categoryOptions = useMemo<SearchableSelectOption[]>(
         () =>
-            activeTemplateCategories.map((cat) => ({
+            mergedCategories.map((cat) => ({
                 value: cat.column_key,
-                label: `${cat.display_label} (${cat.column_key})`,
+                label: `${cat.display_label} (${cat.column_key})${cat.in_active_template ? ' • Aktif' : ''}`,
             })),
-        [activeTemplateCategories],
+        [mergedCategories],
     );
 
-    const filteredSuggestions = suggestions.filter((s) => {
-        if (columnFilter !== 'all' && s.target_column_key !== columnFilter) return false;
-        if (statusFilter !== 'all' && s.status !== statusFilter) return false;
-        if (scopeFilter !== 'all' && getSuggestionScope(s) !== scopeFilter) return false;
-        return true;
-    });
+    const filteredSuggestions = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        return suggestions.filter((s) => {
+            if (columnFilter !== 'all' && s.target_column_key !== columnFilter) return false;
+            if (statusFilter !== 'all' && s.status !== statusFilter) return false;
+            if (scopeFilter !== 'all' && getSuggestionScope(s) !== scopeFilter) return false;
+            if (q) {
+                const terms = getEffectiveRawTerms(s).join(' ').toLowerCase();
+                const hay = `${s.target_column_key} ${s.source_term} ${terms}`.toLowerCase();
+                if (!hay.includes(q)) return false;
+            }
+            return true;
+        });
+    }, [suggestions, columnFilter, statusFilter, scopeFilter, searchQuery]);
 
     const groupedCategories = useMemo(() => {
-        if (columnFilter !== 'all') {
-            return activeTemplateCategories.filter((c) => c.column_key === columnFilter);
-        }
-        return activeTemplateCategories;
-    }, [activeTemplateCategories, columnFilter]);
+        const q = searchQuery.trim().toLowerCase();
+        return mergedCategories.filter((c) => {
+            if (columnFilter !== 'all' && c.column_key !== columnFilter) return false;
+            if (q) {
+                const matchesCat =
+                    c.column_key.toLowerCase().includes(q) || c.display_label.toLowerCase().includes(q);
+                const hasMatchingSug = filteredSuggestions.some((s) => s.target_column_key === c.column_key);
+                return matchesCat || hasMatchingSug;
+            }
+            return true;
+        });
+    }, [mergedCategories, columnFilter, searchQuery, filteredSuggestions]);
 
     const applyFilters = (nextColumn: string, nextStatus: string, nextScope: string = scopeFilter) => {
         setColumnFilter(nextColumn);
@@ -282,7 +275,7 @@ export default function Index({
             canonical_target: '',
             target_column_key:
                 defaultColumnKey ??
-                (columnFilter !== 'all' ? columnFilter : (activeTemplateCategories[0]?.column_key ?? '')),
+                (columnFilter !== 'all' ? columnFilter : (mergedCategories[0]?.column_key ?? '')),
             scope: scopeFilter === 'value' ? 'value' : 'column',
             status: 'approved',
         });
@@ -401,11 +394,22 @@ export default function Index({
                 </CardHeader>
                 <CardContent>
                     <div className="flex flex-wrap items-center gap-2">
+                        <div className="relative w-full sm:w-64">
+                            <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground" />
+                            <Input
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                placeholder="Cari kolom atau istilah..."
+                                className="pl-9"
+                            />
+                        </div>
+
                         <SearchableSelect
                             value={columnFilter}
                             onValueChange={(val) => applyFilters(val, statusFilter, scopeFilter)}
                             pinnedOptions={[{ value: 'all', label: 'Semua Kolom Template' }]}
                             options={categoryOptions}
+                            limit={100}
                             placeholder="Semua Kolom Template"
                             searchPlaceholder="Cari kolom..."
                             className="w-60"
@@ -683,6 +687,7 @@ export default function Index({
                                     value={suggestionForm.data.target_column_key}
                                     onValueChange={(v) => suggestionForm.setData('target_column_key', v)}
                                     options={categoryOptions}
+                                    limit={100}
                                     placeholder="Pilih kolom target..."
                                     searchPlaceholder="Cari kolom..."
                                     aria-invalid={Boolean(suggestionForm.errors.target_column_key)}
