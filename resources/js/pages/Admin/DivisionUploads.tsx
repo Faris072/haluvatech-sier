@@ -192,10 +192,7 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
                 toolbar={
                     <DataGridToolbar
                         left={
-                            <DataGridTitle
-                                title="Daftar unggahan"
-                                count={`${formatNumber(batches.total)} unggahan`}
-                            />
+                            <DataGridTitle title="Daftar unggahan" count={`${formatNumber(batches.total)} unggahan`} />
                         }
                         right={
                             <>
@@ -217,8 +214,7 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
                                                 : typeof next.divisi_id === 'string' && next.divisi_id
                                                   ? next.divisi_id
                                                   : 'all';
-                                        const ns =
-                                            typeof next.status === 'string' && next.status ? next.status : 'all';
+                                        const ns = typeof next.status === 'string' && next.status ? next.status : 'all';
                                         setInstansiId(ni);
                                         setDivisiId(nd);
                                         setStatus(ns);
@@ -307,7 +303,9 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
                         onPageChange={(p) => applyFilters(instansiId, divisiId, status, search, p)}
                         labels={{
                             summary: ({ from, to, total }) =>
-                                `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} unggahan`,
+                                total === 0
+                                    ? '0 unggahan'
+                                    : `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} unggahan`,
                             previous: 'Halaman sebelumnya',
                             next: 'Halaman berikutnya',
                             navigation: 'Navigasi halaman unggahan',

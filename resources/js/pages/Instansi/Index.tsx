@@ -213,7 +213,9 @@ export default function Index({ instansis, filters }: InstansiIndexProps) {
                         onPageChange={(p) => applySearch(search, p)}
                         labels={{
                             summary: ({ from, to, total }) =>
-                                `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} kawasan / instansi`,
+                                total === 0
+                                    ? '0 kawasan / instansi'
+                                    : `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} kawasan / instansi`,
                             previous: 'Halaman sebelumnya',
                             next: 'Halaman berikutnya',
                             navigation: 'Navigasi halaman kawasan',
@@ -292,11 +294,15 @@ export default function Index({ instansis, filters }: InstansiIndexProps) {
                                 {visibleSet.has('name') && <td>{item.name}</td>}
                                 {visibleSet.has('category') && (
                                     <td>
-                                        <HaluvaBadge variant="neutral">{item.category || 'Kawasan Industri'}</HaluvaBadge>
+                                        <HaluvaBadge variant="neutral">
+                                            {item.category || 'Kawasan Industri'}
+                                        </HaluvaBadge>
                                     </td>
                                 )}
                                 {visibleSet.has('divisis_count') && (
-                                    <td className="haluva-data-grid__number">{formatNumber(item.divisis_count ?? 0)}</td>
+                                    <td className="haluva-data-grid__number">
+                                        {formatNumber(item.divisis_count ?? 0)}
+                                    </td>
                                 )}
                                 {visibleSet.has('status') && (
                                     <td>

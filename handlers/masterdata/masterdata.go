@@ -3,6 +3,7 @@ package masterdata
 import (
 	"cmp"
 	"slices"
+	"time"
 
 	"go.laravel.com/auth"
 	"go.laravel.com/inertia"
@@ -13,6 +14,23 @@ import (
 	"app/models"
 	"app/policies"
 )
+
+type RecordLineage struct {
+	BatchID         *int64     `json:"batch_id"`
+	PeriodMonth     string     `json:"period_month,omitempty"`
+	SourceType      string     `json:"source_type,omitempty"`
+	FileName        *string    `json:"file_name,omitempty"`
+	DivisiCode      string     `json:"divisi_code,omitempty"`
+	DivisiName      string     `json:"divisi_name,omitempty"`
+	InstansiName    string     `json:"instansi_name,omitempty"`
+	TemplateName    string     `json:"template_name,omitempty"`
+	TemplateVersion *int       `json:"template_version,omitempty"`
+	UploaderName    string     `json:"uploader_name,omitempty"`
+	PublisherName   string     `json:"publisher_name,omitempty"`
+	SubmittedAt     *time.Time `json:"submitted_at,omitempty"`
+	PublishedAt     *time.Time `json:"published_at,omitempty"`
+	RowNumber       *int       `json:"row_number,omitempty"`
+}
 
 type MasterDataFilters struct {
 	EntityType string `json:"entity_type"`
@@ -121,7 +139,7 @@ func Index(r *web.Request) *web.Response {
 	}
 
 	query := model.Query[models.MasterRecord]().
-		With("instansi", "owner_divisi", "parent_master").
+		With("instansi", "owner_divisi", "parent_master", "publisher").
 		WhereEq("entity_type", filters.EntityType)
 
 	if user != nil && !user.IsAdminOrTI() && user.InstansiID != nil {
@@ -142,13 +160,18 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	pageRecords := make([]models.MasterRecord, 0, 15)
 	masked := records.Map(func(m models.MasterRecord) models.MasterRecord {
 		actions.MaskMasterForUser(&m, user)
+		pageRecords = append(pageRecords, m)
 		return m
 	})
 
+	lineages := buildLineages(r, pageRecords)
+
 	return inertia.Render("MasterData/Index", inertia.Props{
 		"records":             masked,
+		"lineages":            lineages,
 		"entityTypes":         entityTypes,
 		"entityCounts":        entityCounts,
 		"totalPublishedCount": totalPublishedCount,
@@ -156,4 +179,112 @@ func Index(r *web.Request) *web.Response {
 		"activeTemplate":      activeTemplate,
 		"filters":             filters,
 	})
+}
+
+func buildLineages(r *web.Request, records []models.MasterRecord) map[int64]RecordLineage {
+	out := make(map[int64]RecordLineage, len(records))
+	if len(records) == 0 {
+		return out
+	}
+
+	subIDs := make([]int64, 0, len(records))
+	masterIDs := make([]int64, 0, len(records))
+	for _, rec := range records {
+		masterIDs = append(masterIDs, rec.ID)
+		if rec.SourceSubmissionID != nil && *rec.SourceSubmissionID > 0 {
+			subIDs = append(subIDs, *rec.SourceSubmissionID)
+		}
+	}
+
+	rowBySubID := make(map[int64]models.SubmissionRow)
+	rowByMasterID := make(map[int64]models.SubmissionRow)
+
+	if len(subIDs) > 0 {
+		if rows, err := model.Query[models.SubmissionRow]().
+			With("batch", "batch.divisi", "batch.instansi", "batch.template", "batch.uploader").
+			WhereIn("id", subIDs).
+			Get(r); err == nil {
+			for _, row := range rows {
+				rowBySubID[row.ID] = row
+			}
+		}
+	}
+	if len(masterIDs) > 0 {
+		if rows, err := model.Query[models.SubmissionRow]().
+			With("batch", "batch.divisi", "batch.instansi", "batch.template", "batch.uploader").
+			WhereIn("published_master_id", masterIDs).
+			OrderByDesc("published_at").
+			OrderByDesc("id").
+			Get(r); err == nil {
+			for _, row := range rows {
+				if row.PublishedMasterID != nil {
+					if _, exists := rowByMasterID[*row.PublishedMasterID]; !exists {
+						rowByMasterID[*row.PublishedMasterID] = row
+					}
+				}
+			}
+		}
+	}
+
+	for _, rec := range records {
+		lin := RecordLineage{
+			PublishedAt: rec.PublishedAt,
+		}
+		if rec.Instansi != nil {
+			lin.InstansiName = rec.Instansi.Name
+		}
+		if rec.OwnerDivisi != nil {
+			lin.DivisiCode = rec.OwnerDivisi.Code
+			lin.DivisiName = rec.OwnerDivisi.Name
+		}
+		if rec.Publisher != nil {
+			lin.PublisherName = rec.Publisher.Name
+		}
+
+		var srcRow *models.SubmissionRow
+		if rec.SourceSubmissionID != nil {
+			if row, ok := rowBySubID[*rec.SourceSubmissionID]; ok {
+				copyRow := row
+				srcRow = &copyRow
+			}
+		}
+		if srcRow == nil {
+			if row, ok := rowByMasterID[rec.ID]; ok {
+				copyRow := row
+				srcRow = &copyRow
+			}
+		}
+
+		if srcRow != nil {
+			rn := srcRow.RowNumber
+			lin.RowNumber = &rn
+			if srcRow.Batch != nil {
+				bid := srcRow.Batch.ID
+				lin.BatchID = &bid
+				lin.PeriodMonth = srcRow.Batch.PeriodMonth
+				lin.SourceType = srcRow.Batch.SourceType
+				lin.FileName = srcRow.Batch.FileName
+				lin.SubmittedAt = srcRow.Batch.SubmittedAt
+				if srcRow.Batch.Divisi != nil {
+					lin.DivisiCode = srcRow.Batch.Divisi.Code
+					lin.DivisiName = srcRow.Batch.Divisi.Name
+				}
+				if srcRow.Batch.Instansi != nil {
+					lin.InstansiName = srcRow.Batch.Instansi.Name
+				}
+				if srcRow.Batch.Template != nil {
+					lin.TemplateName = srcRow.Batch.Template.Name
+					v := srcRow.Batch.Template.Version
+					lin.TemplateVersion = &v
+				}
+				if srcRow.Batch.Uploader != nil {
+					lin.UploaderName = srcRow.Batch.Uploader.Name
+				}
+			}
+		}
+
+		out[rec.ID] = lin
+	}
+
+	return out
 }

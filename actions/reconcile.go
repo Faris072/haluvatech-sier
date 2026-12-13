@@ -65,16 +65,18 @@ func normalizeForDistance(s string) string {
 	return strings.ToLower(strings.Join(strings.Fields(s), " "))
 }
 
-// SuggestRowValues matches cell values in a batch against suggestion_dictionary
+// SuggestRowValues matches cell values in a batch against approved suggestion_dictionary
 // entries with scope='value' and populates row.SuggestedData.
+// Global rules are applied first, then instansi-specific rules override deterministically.
 func SuggestRowValues(ctx context.Context, batch *models.ImportBatch) error {
 	sugs, err := model.Query[models.SuggestionDictionary]().
 		WhereEq("entity_type", batch.EntityType).
 		WhereEq("scope", models.SuggestionScopeValue).
-		WhereIn("status", []string{models.SuggestionApproved, models.SuggestionAISuggested}).
+		WhereEq("status", models.SuggestionApproved).
 		WhereGroup(func(b *model.Builder[models.SuggestionDictionary]) *model.Builder[models.SuggestionDictionary] {
 			return b.WhereNull("instansi_id").OrWhereEq("instansi_id", batch.InstansiID)
 		}).
+		OrderBy("id").
 		Get(ctx)
 	if err != nil {
 		return err
@@ -83,22 +85,40 @@ func SuggestRowValues(ctx context.Context, batch *models.ImportBatch) error {
 		return nil
 	}
 
-	// valueMap[target_column_key][lowercase_raw_term] = canonical SourceTerm
+	// valueMap[target_column_key][normalized_raw_term] = canonical SourceTerm
 	valueMap := make(map[string]map[string]string)
-	for _, s := range sugs {
+	indexRule := func(s models.SuggestionDictionary) {
 		colKey := strings.ToLower(strings.TrimSpace(s.TargetColumnKey))
+		if colKey == "" {
+			return
+		}
 		if valueMap[colKey] == nil {
 			valueMap[colKey] = make(map[string]string)
 		}
 		canonical := strings.TrimSpace(s.SourceTerm)
 		if canonical == "" {
-			continue
+			return
 		}
 		for _, term := range s.EffectiveRawTerms() {
 			tKey := strings.ToLower(strings.TrimSpace(term))
 			if tKey != "" {
 				valueMap[colKey][tKey] = canonical
 			}
+			if normKey := NormalizeTerm(term); normKey != "" {
+				valueMap[colKey][normKey] = canonical
+			}
+		}
+	}
+
+	// Global rules first so instansi-specific rules deterministically override them.
+	for _, s := range sugs {
+		if s.InstansiID == nil {
+			indexRule(s)
+		}
+	}
+	for _, s := range sugs {
+		if s.InstansiID != nil {
+			indexRule(s)
 		}
 	}
 
@@ -128,7 +148,11 @@ func SuggestRowValues(ctx context.Context, batch *models.ImportBatch) error {
 			lKey := strings.ToLower(k)
 			lVal := strings.ToLower(strVal)
 			if colRules, ok := valueMap[lKey]; ok {
-				if canonical, found := colRules[lVal]; found && canonical != strVal {
+				canonical, found := colRules[lVal]
+				if !found {
+					canonical, found = colRules[NormalizeTerm(strVal)]
+				}
+				if found && canonical != strVal {
 					suggested[k] = canonical
 				}
 			}

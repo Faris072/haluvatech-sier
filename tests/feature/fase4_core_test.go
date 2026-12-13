@@ -64,13 +64,13 @@ func TestFase4StrictRBACAndRoleLoginRedirects(t *testing.T) {
 		t.Fatalf("create row: %v", err)
 	}
 
-	// Admin cannot submit data, submit evidence, or reconcile/publish.
+	// Admin has read-only monitoring on reconciliation, but cannot submit data, submit evidence, or publish.
 	client.ActingAs(&admin).Get("/submissions").AssertForbidden()
 	client.ActingAs(&admin).Post("/submissions/form", url.Values{
 		"entity_type":  {models.EntityTenant},
 		"period_month": {"2026-12"},
 	}).AssertForbidden()
-	client.ActingAs(&admin).Get("/reconciliation").AssertForbidden()
+	client.ActingAs(&admin).Get("/reconciliation").AssertOK()
 	client.ActingAs(&admin).Post(fmt.Sprintf("/reconciliation/rows/%d/publish", row.ID), nil).AssertForbidden()
 	client.ActingAs(&admin).Post(fmt.Sprintf("/reconciliation/rows/%d/evidence", row.ID), url.Values{
 		"evidence_note": {"note"},

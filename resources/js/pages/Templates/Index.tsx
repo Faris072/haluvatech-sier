@@ -1,7 +1,6 @@
 import {
     Badge as HaluvaBadge,
     Button as HaluvaButton,
-    Card as HaluvaCard,
     Checkbox as HaluvaCheckbox,
     DataGrid as HaluvaDataGrid,
     DataGridActiveFilters,
@@ -17,7 +16,6 @@ import {
     DataGridToolbar,
     DataGridToolbarSeparator,
     Input as HaluvaInput,
-    Text as HaluvaText,
     type DataGridActiveFilterChip,
     type DataGridColumnOption,
     type DataGridFilterGroup,
@@ -27,18 +25,8 @@ import {
     useDataGridColumnVisibility,
 } from '@haluvatech/design-system/react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import {
-    CheckCircle2,
-    Columns3,
-    Eye,
-    FileSpreadsheet,
-    Pencil,
-    Plus,
-    Power,
-    SlidersHorizontal,
-    Trash2,
-} from 'lucide-react';
-import { type FormEvent, useMemo, useState } from 'react';
+import { Eye, Pencil, Plus, Power, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { type FormEvent, useEffect, useMemo, useState } from 'react';
 
 import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -77,17 +65,44 @@ const SORT_OPTIONS: DataGridSortOption[] = [
     { key: 'updated_at', label: 'Terakhir diperbarui', ascLabel: 'Terlama', descLabel: 'Terbaru' },
 ];
 
+function formatTemplateVersionTitle(name: string, version: number): string {
+    const cleaned = name.replace(/\s+v\d+$/i, '').trim();
+    return `${cleaned || name} (v${version})`;
+}
+
 export default function Index({ templates }: TemplatesIndexProps) {
-    const [statusTab, setStatusTab] = useState<'all' | 'active' | 'archived'>('all');
-    const [searchQuery, setSearchQuery] = useState('');
+    const initialParams = useMemo(() => {
+        if (typeof window === 'undefined') return { tab: 'all' as const, q: '', page: 1 };
+        const params = new URLSearchParams(window.location.search);
+        const rawTab = params.get('tab');
+        const tab: 'all' | 'active' | 'archived' = rawTab === 'active' || rawTab === 'archived' ? rawTab : 'all';
+        const q = params.get('q') ?? '';
+        const parsedPage = Number(params.get('page') ?? '1');
+        return { tab, q, page: Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1 };
+    }, []);
+
+    const [statusTab, setStatusTab] = useState<'all' | 'active' | 'archived'>(initialParams.tab);
+    const [searchQuery, setSearchQuery] = useState(initialParams.q);
     const [filters, setFilters] = useState<Record<string, string | string[]>>({ columnState: '' });
     const [sort, setSort] = useState<DataGridSortState | null>({ key: 'version', direction: 'desc' });
     const [visibleColumns, setVisibleColumns] = useDataGridColumnVisibility(
         'sier:templates:visible-columns',
         DEFAULT_COLUMN_IDS,
     );
-    const [page, setPage] = useState(1);
+    const [page, setPage] = useState(initialParams.page);
     const [pageSize, setPageSize] = useState(10);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const params = new URLSearchParams();
+        if (statusTab !== 'all') params.set('tab', statusTab);
+        if (searchQuery.trim()) params.set('q', searchQuery.trim());
+        if (page > 1) params.set('page', String(page));
+        const nextUrl = params.toString()
+            ? `${window.location.pathname}?${params.toString()}`
+            : window.location.pathname;
+        window.history.replaceState(null, '', nextUrl);
+    }, [statusTab, searchQuery, page]);
 
     const [templateDialogOpen, setTemplateDialogOpen] = useState(false);
     const [editingTemplate, setEditingTemplate] = useState<DataDictionaryTemplate | null>(null);
@@ -203,8 +218,7 @@ export default function Index({ templates }: TemplatesIndexProps) {
         return filteredAndSorted.slice(start, start + pageSize);
     }, [filteredAndSorted, safePage, pageSize]);
 
-    const hasActiveCriteria =
-        statusTab !== 'all' || Boolean(searchQuery.trim()) || activeFilterChips.length > 0;
+    const hasActiveCriteria = statusTab !== 'all' || Boolean(searchQuery.trim()) || activeFilterChips.length > 0;
 
     const resetAllCriteria = () => {
         setStatusTab('all');
@@ -351,48 +365,9 @@ export default function Index({ templates }: TemplatesIndexProps) {
             <Head title="Templat Dokumen" />
 
             <HaluvaPageHeader
-                title="Versi Templat Dokumen"
-                description="Kelola struktur dan versi templat yang digunakan untuk pengajuan data."
+                title="Templat Dokumen"
+                description="Kelola struktur kolom standar dan versi templat yang digunakan untuk pengajuan data."
             />
-
-            {/* Compact KPI summary strip */}
-            <HaluvaCard className="overflow-hidden [&_.haluva-card__body]:p-0">
-                <div className="grid divide-y divide-[var(--haluva-border)] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-                    <div className="flex items-center gap-3 px-4 py-3">
-                        <FileSpreadsheet className="size-4 shrink-0 text-[var(--haluva-action)]" />
-                        <div className="min-w-0">
-                            <HaluvaText as="p" variant="caption" muted>
-                                Total versi templat
-                            </HaluvaText>
-                            <HaluvaText as="p" variant="body" className="text-lg font-semibold tabular-nums">
-                                {formatNumber(stats.total)}
-                            </HaluvaText>
-                        </div>
-                    </div>
-                    <div className="flex items-center gap-3 px-4 py-3">
-                        <CheckCircle2 className="size-4 shrink-0 text-emerald-700" />
-                        <div className="min-w-0">
-                            <HaluvaText as="p" variant="caption" muted>
-                                Versi aktif
-                            </HaluvaText>
-                            <HaluvaText as="p" variant="body" className="text-lg font-semibold tabular-nums">
-                                {formatNumber(stats.active)}
-                            </HaluvaText>
-                        </div>
-                    </div>
-                    <div className="flex items-center gap-3 px-4 py-3">
-                        <Columns3 className="size-4 shrink-0 text-[var(--haluva-muted-text)]" />
-                        <div className="min-w-0">
-                            <HaluvaText as="p" variant="caption" muted>
-                                Versi arsip
-                            </HaluvaText>
-                            <HaluvaText as="p" variant="body" className="text-lg font-semibold tabular-nums">
-                                {formatNumber(stats.archived)}
-                            </HaluvaText>
-                        </div>
-                    </div>
-                </div>
-            </HaluvaCard>
 
             <HaluvaDataGrid
                 label="Daftar Versi Templat Dokumen"
@@ -510,7 +485,9 @@ export default function Index({ templates }: TemplatesIndexProps) {
                         }}
                         labels={{
                             summary: ({ from, to, total }) =>
-                                `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} data`,
+                                total === 0
+                                    ? '0 data'
+                                    : `Menampilkan ${formatNumber(from)}–${formatNumber(to)} dari ${formatNumber(total)} data`,
                             rowsPerPage: 'Baris per halaman',
                             previous: 'Halaman sebelumnya',
                             next: 'Halaman berikutnya',
@@ -762,29 +739,34 @@ export default function Index({ templates }: TemplatesIndexProps) {
                         <DialogTitle>Konfirmasi Aktivasi Versi Templat</DialogTitle>
                         <DialogDescription>
                             Anda akan mengaktifkan{' '}
-                            <span className="font-semibold text-foreground">{activatingTemplate?.name}</span> (v
-                            {activatingTemplate?.version}). Versi templat aktif saat ini akan otomatis diarsipkan,
-                            sedangkan data pengajuan dan data terbit terdahulu tetap tersimpan dan dapat diakses.
+                            <span className="font-semibold text-foreground">
+                                {activatingTemplate
+                                    ? formatTemplateVersionTitle(activatingTemplate.name, activatingTemplate.version)
+                                    : ''}
+                            </span>
+                            . Versi templat aktif saat ini akan otomatis diarsipkan, sedangkan data pengajuan dan data
+                            terbit terdahulu tetap tersimpan dan dapat diakses.
                         </DialogDescription>
                     </DialogHeader>
-                    {(activatingTemplate?.columns?.length ?? 0) === 0 && (
+                    {(activatingTemplate?.columns?.length ?? 0) === 0 ? (
                         <Alert variant="destructive">
                             <AlertDescription>
                                 <p className="leading-relaxed">
-                                    <strong>Peringatan:</strong> Templat ini belum memiliki kolom. Mengaktifkan templat
-                                    kosong akan membuat divisi tidak memiliki struktur kolom standar saat mengunggah
-                                    laporan.
+                                    <strong>Tidak dapat diaktifkan:</strong> Templat ini belum memiliki kolom. Tambahkan
+                                    minimal satu kolom terlebih dahulu melalui halaman detail templat sebelum
+                                    mengaktifkannya.
                                 </p>
                             </AlertDescription>
                         </Alert>
+                    ) : (
+                        <HaluvaCheckbox
+                            variant="card"
+                            checked={activateConfirmed}
+                            onChange={(e) => setActivateConfirmed(e.target.checked)}
+                            label="Konfirmasi pergantian versi aktif"
+                            description="Saya memahami bahwa versi templat aktif sebelumnya akan diarsipkan dan versi ini digunakan sebagai standar aktif untuk pengajuan berikutnya."
+                        />
                     )}
-                    <HaluvaCheckbox
-                        variant="card"
-                        checked={activateConfirmed}
-                        onChange={(e) => setActivateConfirmed(e.target.checked)}
-                        label="Konfirmasi pergantian versi aktif"
-                        description="Saya memahami bahwa versi templat aktif sebelumnya akan diarsipkan dan versi ini digunakan sebagai standar aktif untuk pengajuan berikutnya."
-                    />
                     <DialogFooter>
                         <HaluvaButton
                             variant="secondary"
@@ -795,9 +777,22 @@ export default function Index({ templates }: TemplatesIndexProps) {
                         >
                             Batal
                         </HaluvaButton>
-                        <HaluvaButton variant="primary" disabled={!activateConfirmed} onClick={confirmActivateTemplate}>
-                            Ya, Aktifkan Versi Ini
-                        </HaluvaButton>
+                        {(activatingTemplate?.columns?.length ?? 0) === 0 && activatingTemplate ? (
+                            <HaluvaButton
+                                variant="primary"
+                                onClick={() => router.visit(`/templates/${activatingTemplate.id}`)}
+                            >
+                                Atur Kolom Templat
+                            </HaluvaButton>
+                        ) : (
+                            <HaluvaButton
+                                variant="primary"
+                                disabled={!activateConfirmed}
+                                onClick={confirmActivateTemplate}
+                            >
+                                Ya, Aktifkan Versi Ini
+                            </HaluvaButton>
+                        )}
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

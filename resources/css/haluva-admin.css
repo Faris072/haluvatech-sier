@@ -104,7 +104,8 @@
     padding-block: 0;
     padding-inline: 10px;
     border-radius: var(--haluva-radius, 8px);
-    border: 1px solid var(--haluva-field-border, color-mix(in srgb, var(--haluva-border) 60%, var(--haluva-field-surface)));
+    border: 1px solid
+        var(--haluva-field-border, color-mix(in srgb, var(--haluva-border) 60%, var(--haluva-field-surface)));
     background-color: var(--haluva-field-surface, #ffffff);
     font-size: var(--haluva-font-size-body, 0.875rem);
     box-shadow: var(--haluva-field-shadow, 0 1px 1px rgb(0 0 0 / 0.035));
