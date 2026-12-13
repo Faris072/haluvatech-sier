@@ -63,7 +63,7 @@ const CAPABILITY_MATRIX: CapabilityRow[] = [
     },
     {
         key: 'manageTemplates',
-        label: 'Kelola Template Master Data',
+        label: 'Kelola Template Dokumen',
         scope: '/templates',
         roles: { ti: true, admin: true, pic_master: false, pic_divisi: false },
     },
