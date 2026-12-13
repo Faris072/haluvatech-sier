@@ -255,7 +255,7 @@ export default function Index({ summary, instansis, filters, reminder_history = 
 
                 <HaluvaPageHeader
                     title={`Rekapitulasi ${formattedPeriod}`}
-                    description="Ringkasan data terbit dan kelengkapan pengajuan setiap divisi."
+                    description="Pantau kelengkapan laporan setiap divisi berdasarkan periode pengajuan."
                     actions={
                         <>
                             <a href={exportHref} className="no-underline">

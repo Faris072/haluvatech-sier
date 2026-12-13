@@ -421,6 +421,28 @@ func PublishRow(r *web.Request) *web.Response {
 	return web.Back()
 }
 
+func ReverifyReferences(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, policies.ReconcileData()); err != nil {
+		return web.Fail(err)
+	}
+
+	row, batch, err := loadRowAndBatch(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.Authorize(r, policies.AccessBatch(batch)); err != nil {
+		return web.Fail(err)
+	}
+
+	_, msg, err := actions.ReverifyRowReferences(r, models.CurrentUser(r), row.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", msg)
+	return web.Back()
+}
+
 func PublishCleanBatch(r *web.Request) *web.Response {
 	if err := auth.Authorize(r, policies.ReconcileData()); err != nil {
 		return web.Fail(err)

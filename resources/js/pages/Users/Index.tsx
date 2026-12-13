@@ -270,7 +270,7 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
 
             <HaluvaPageHeader
                 title="Manajemen Pengguna"
-                description="Kelola akun pengguna, peran dan hak akses, izin data sensitif, serta unit organisasi."
+                description="Kelola akun pengguna, peran, dan hak akses sesuai tanggung jawab masing-masing."
             />
 
             <HaluvaDataGrid

@@ -1001,29 +1001,44 @@ func UpdateMapping(r *web.Request) *web.Response {
 		return web.Invalid("column_mapping", "Hanya batch berstatus draf yang dapat diubah pemetaannya.")
 	}
 
+	cols, err := loadTemplateColumns(r, batch.TemplateID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	cleaned := make(map[string]string, len(form.ColumnMapping))
-	usedTargets := make(map[string]string, len(form.ColumnMapping))
+	targetToSources := make(map[string][]string)
 	for src, target := range form.ColumnMapping {
 		t := strings.TrimSpace(target)
 		if t == "" || t == "__ignore__" {
 			continue
 		}
-		if prevSrc, exists := usedTargets[t]; exists {
-			return web.Invalid("mapping", fmt.Sprintf("Kolom target '%s' tidak boleh dipetakan lebih dari satu kali (duplikat pada '%s' dan '%s').", t, prevSrc, src))
-		}
-		usedTargets[t] = src
 		cleaned[src] = t
+		targetToSources[t] = append(targetToSources[t], src)
+	}
+
+	colLabelByKey := make(map[string]string, len(cols))
+	for _, col := range cols {
+		colLabelByKey[col.ColumnKey] = col.DisplayLabel
+	}
+	for target, srcs := range targetToSources {
+		if len(srcs) > 1 {
+			slices.Sort(srcs)
+			label := colLabelByKey[target]
+			if label == "" {
+				label = target
+			}
+			return web.Invalid(
+				"column_mapping",
+				fmt.Sprintf("Dua kolom (%s) mengarah ke %s. Pilih salah satu kolom yang akan digunakan.", strings.Join(srcs, ", "), label),
+			)
+		}
 	}
 
 	mappingJSON := db.NewJSON(cleaned)
 	if err := model.Update(r, &batch, db.Values{
 		"column_mapping": &mappingJSON,
 	}); err != nil {
-		return web.Fail(err)
-	}
-
-	cols, err := loadTemplateColumns(r, batch.TemplateID)
-	if err != nil {
 		return web.Fail(err)
 	}
 
@@ -1541,19 +1556,34 @@ func proposeKamusEntries(ctx context.Context, batch models.ImportBatch, mapping 
 				continue
 			}
 
-			exists, err := model.Query[models.SuggestionDictionary]().
+			existingRules, err := model.Query[models.SuggestionDictionary]().
 				WhereEq("entity_type", batch.EntityType).
-				WhereEq("source_term", term).
 				WhereEq("target_column_key", target).
 				WhereEq("scope", models.SuggestionScopeColumn).
 				WhereGroup(func(b *model.Builder[models.SuggestionDictionary]) *model.Builder[models.SuggestionDictionary] {
 					return b.WhereEq("instansi_id", batch.InstansiID).OrWhereRaw("instansi_id IS NULL")
 				}).
-				Exists(ctx)
+				Get(ctx)
 			if err != nil {
 				return err
 			}
-			if exists {
+			alreadyCovered := false
+			for _, ex := range existingRules {
+				if actions.NormalizeTerm(ex.SourceTerm) == term {
+					alreadyCovered = true
+					break
+				}
+				for _, rt := range ex.EffectiveRawTerms() {
+					if actions.NormalizeTerm(rt) == term {
+						alreadyCovered = true
+						break
+					}
+				}
+				if alreadyCovered {
+					break
+				}
+			}
+			if alreadyCovered {
 				continue
 			}
 

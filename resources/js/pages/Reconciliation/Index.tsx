@@ -63,7 +63,7 @@ const ANOMALY_BADGE: Record<string, { label: string; variant: 'warning' | 'destr
     master_conflict: { label: 'Konflik Master', variant: 'warning' },
     master_fuzzy: { label: 'Kemiripan Master', variant: 'warning' },
     value_anomaly: { label: 'Anomali Nilai', variant: 'destructive' },
-    unregistered_ref: { label: 'Tidak Terdaftar di Master Data (Divisi/Kavling/Tenant)', variant: 'destructive' },
+    unregistered_ref: { label: 'Ketidaksesuaian Data Referensi', variant: 'destructive' },
 };
 
 function getRowCode(row: SubmissionRow): string {
@@ -383,7 +383,7 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                                                 onClick={() => setConfirmPublishBatchId(Number(batchFilter))}
                                             >
                                                 <Rocket className="size-3.5" />
-                                                Terbitkan Baris Bersih
+                                                Terbitkan Data Tanpa Konflik
                                             </HaluvaButton>
                                         </>
                                     )}
@@ -843,9 +843,29 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                     </DialogHeader>
 
                     {diffRow?.anomaly_type === 'unregistered_ref' && (
-                        <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                            Nilai pada kolom referensi Master Data (Divisi / Kavling / Tenant) tidak ditemukan di
-                            pilihan Master Data. Silakan review dan validasi sesuai SOP PIC Master.
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                            <span>
+                                {diffRow.reviewer_note ||
+                                    'Nilai pada kolom referensi belum terdaftar atau tidak sesuai dengan Data Referensi. Periksa kembali atau minta klarifikasi divisi pengirim.'}
+                            </span>
+                            {canReconcile && (
+                                <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() =>
+                                        router.post(
+                                            `/reconciliation/rows/${diffRow.id}/reverify-references`,
+                                            {},
+                                            {
+                                                preserveScroll: true,
+                                                onSuccess: () => setDiffRow(null),
+                                            },
+                                        )
+                                    }
+                                >
+                                    Periksa Ulang Referensi
+                                </Button>
+                            )}
                         </div>
                     )}
 

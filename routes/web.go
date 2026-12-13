@@ -95,6 +95,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/dictionary/categories", dictionary.StoreCategory)
 		route.Delete("/dictionary/categories/{category}", dictionary.DestroyCategory)
 		route.Post("/dictionary/suggestions", dictionary.StoreSuggestion)
+		route.Post("/dictionary/suggestions/merge", dictionary.MergeSuggestions)
 		route.Put("/dictionary/suggestions/{suggestion}", dictionary.UpdateSuggestion)
 		route.Post("/dictionary/suggestions/{suggestion}/approve", dictionary.ApproveSuggestion)
 		route.Delete("/dictionary/suggestions/{suggestion}", dictionary.DestroySuggestion)
@@ -124,6 +125,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/reconciliation/rows/{row}/approve", reconciliation.Approve)
 		route.Post("/reconciliation/rows/{row}/reject", reconciliation.Reject)
 		route.Post("/reconciliation/rows/{row}/correct", reconciliation.CorrectRow)
+		route.Post("/reconciliation/rows/{row}/reverify-references", reconciliation.ReverifyReferences)
 		route.Post("/reconciliation/rows/{row}/publish", reconciliation.PublishRow)
 		route.Post("/reconciliation/batches/{batch}/publish-clean", reconciliation.PublishCleanBatch)
 

@@ -366,7 +366,7 @@ export default function Index({ templates }: TemplatesIndexProps) {
 
             <HaluvaPageHeader
                 title="Templat Dokumen"
-                description="Kelola struktur kolom standar dan versi templat yang digunakan untuk pengajuan data."
+                description="Tentukan struktur dan aturan data yang digunakan sebagai standar pengajuan seluruh divisi."
             />
 
             <HaluvaDataGrid

@@ -149,6 +149,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
     'suggestion.approved': 'Menyetujui aturan kamus data',
     'suggestion.rejected': 'Menolak aturan kamus data',
     'suggestion.disabled': 'Menonaktifkan aturan kamus data',
+    'suggestion.merged': 'Menggabungkan aturan kamus data',
     'suggestion.status_updated': 'Mengubah status aturan kamus data',
     'suggestion.deleted': 'Menghapus aturan kamus data',
     'recap.send_reminders': 'Mengirim pengingat pengajuan data',
@@ -160,6 +161,13 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
     'reconciliation.rejected': 'Menolak baris data pada rekonsiliasi',
     'reconciliation.corrected': 'Memperbarui nilai data pada rekonsiliasi',
     'reconciliation.published': 'Menerbitkan data ke data bersama',
+    'submission_row.request_evidence': 'Meminta bukti klarifikasi kepada PIC Divisi',
+    'submission_row.evidence_submitted': 'Mengunggah bukti klarifikasi',
+    'submission_row.approved': 'Menyetujui baris data untuk diterbitkan',
+    'submission_row.rejected': 'Menolak baris data pada rekonsiliasi',
+    'submission_row.corrected': 'Memperbarui nilai baris pada rekonsiliasi',
+    'submission_row.published': 'Menerbitkan baris data ke data bersama',
+    'submission_row.references_reverified': 'Memeriksa ulang kesesuaian Data Referensi',
 };
 
 const TARGET_TYPE_LABELS: Record<string, string> = {

@@ -217,14 +217,21 @@ func extractEnumValues(rules *db.JSON[map[string]any]) []string {
 
 func buildUniqueKey(normData, sensData map[string]any, cols []models.DataDictionaryColumn) string {
 	var parts []string
+	uniqueKeyCount := 0
 	for _, col := range cols {
 		if !col.IsUniqueKey {
 			continue
 		}
+		uniqueKeyCount++
 		val := lookupRowValue(normData, sensData, col.ColumnKey)
 		if val != "" {
 			parts = append(parts, val)
 		}
+	}
+	// Composite unique keys must have all required key components populated;
+	// an incomplete composite key must never collide with another object.
+	if uniqueKeyCount > 1 && len(parts) < uniqueKeyCount {
+		return ""
 	}
 	return strings.Join(parts, "-")
 }

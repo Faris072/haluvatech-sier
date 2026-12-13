@@ -142,7 +142,7 @@ export default function Index({ tenants, filters }: TenantIndexProps) {
 
             <HaluvaPageHeader
                 title="Data Referensi Tenant"
-                description="Kelola daftar perusahaan penyewa (tenant) resmi di kawasan SIER sebagai acuan validasi laporan divisi."
+                description="Kelola daftar perusahaan penyewa sebagai acuan pemeriksaan data."
             />
 
             <HaluvaDataGrid

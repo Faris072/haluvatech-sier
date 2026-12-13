@@ -193,7 +193,7 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
 
             <HaluvaPageHeader
                 title="Data Referensi Divisi"
-                description="Kelola daftar divisi resmi di bawah kawasan atau instansi sebagai acuan pengajuan dan hak akses."
+                description="Kelola daftar divisi yang bertanggung jawab atas pengajuan data."
             />
 
             <HaluvaDataGrid
