@@ -305,12 +305,9 @@ export default function Index({
                                     <DataGridTabs
                                         ariaLabel="Pilih kategori templat data terbit"
                                         value={entityType}
-                                        maxVisibleTabs={3}
                                         tabMaxWidth={140}
                                         maxWidth="min(100%, 520px)"
                                         labels={{
-                                            more: (n) => `Tampilkan ${n} templat lainnya`,
-                                            collapse: 'Ringkas daftar templat',
                                             scrollLeft: 'Geser tab ke kiri',
                                             scrollRight: 'Geser tab ke kanan',
                                         }}
