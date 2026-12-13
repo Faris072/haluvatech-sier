@@ -661,7 +661,7 @@ export default function Dashboard({
                         header={
                             <div className="flex items-center justify-between gap-2">
                                 <HaluvaText as="h3" variant="label" className="font-semibold">
-                                    Ringkasan Data Terbit
+                                    Ringkasan Sistem
                                 </HaluvaText>
                                 <Link
                                     href="/master-data"
