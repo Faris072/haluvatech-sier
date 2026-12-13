@@ -311,6 +311,8 @@ export default function Index({
                                         labels={{
                                             more: (n) => `Tampilkan ${n} templat lainnya`,
                                             collapse: 'Ringkas daftar templat',
+                                            scrollLeft: 'Geser tab ke kiri',
+                                            scrollRight: 'Geser tab ke kanan',
                                         }}
                                         onChange={(val) => {
                                             setEntityType(val);
