@@ -265,7 +265,7 @@ func SendReminders(r *web.Request) *web.Response {
 		for _, reqDivID := range targetDivisiIDs {
 			divInst, ok := divInstansi[reqDivID]
 			if !ok || divInst != *instansiID {
-				return web.Fail(auth.ErrForbidden)
+				return web.Fail(auth.Deny("Anda tidak memiliki akses untuk mengirim pengingat ke divisi di luar instansi Anda."))
 			}
 		}
 	}

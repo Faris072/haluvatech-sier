@@ -467,14 +467,14 @@ export default function Index({
     );
 
     const hasActiveCriteria =
-        activeTab !== 'all' ||
+        activeTab !== 'active' ||
         Boolean(searchQuery.trim()) ||
         columnFilter !== 'all' ||
         statusFilter !== 'all' ||
         matchTypeFilter !== 'all';
 
     const resetCriteria = () => {
-        setActiveTab('all');
+        setActiveTab('active');
         setSearchQuery('');
         setColumnFilter('all');
         setStatusFilter('all');
