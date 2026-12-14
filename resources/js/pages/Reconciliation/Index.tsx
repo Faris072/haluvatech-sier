@@ -12,7 +12,19 @@ import {
     type DataGridRowActionItem,
 } from '@haluvatech/design-system/react';
 import { Head, router, usePage } from '@inertiajs/react';
-import { AlertTriangle, Check, Eye, FileQuestion, FileText, Lock, Pencil, Rocket, Send, X } from 'lucide-react';
+import {
+    AlertTriangle,
+    Check,
+    ChevronDown,
+    Eye,
+    FileQuestion,
+    FileText,
+    Lock,
+    Pencil,
+    Rocket,
+    Send,
+    X,
+} from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 
 import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
@@ -29,6 +41,13 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SearchableSelect } from '@/components/ui/searchable-select';
@@ -66,16 +85,87 @@ const ANOMALY_BADGE: Record<string, { label: string; variant: 'warning' | 'destr
     unregistered_ref: { label: 'Tidak Terdaftar di Master Data (Divisi/Kavling/Tenant)', variant: 'destructive' },
 };
 
-function getRowCode(row: SubmissionRow): string {
-    const data = row.normalized_data ?? row.raw_data ?? {};
-    const val = row.master_code ?? data.kode ?? data.master_code ?? data.code ?? data.id_kode;
-    return val != null && String(val).trim() !== '' ? String(val) : '—';
+function stringifyCellValue(val: unknown, fallback = ''): string {
+    if (val === null || val === undefined) return fallback;
+    if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean' || typeof val === 'bigint') {
+        return String(val);
+    }
+    return JSON.stringify(val);
 }
 
-function getRowName(row: SubmissionRow): string {
+function hasComparisonTarget(row: SubmissionRow): boolean {
+    return Boolean(row.conflict_master || row.conflict_row || (row.diff_summary && row.diff_summary.length > 0));
+}
+
+function getRowCellValue(row: SubmissionRow, columnKey: string): string {
+    if (columnKey === '__master_code') return row.master_code ?? '—';
+    if (columnKey === '__display_name') return row.display_name ?? '—';
+    const raw = row.normalized_data?.[columnKey] ?? row.sensitive_data?.[columnKey] ?? row.raw_data?.[columnKey];
+    const str = stringifyCellValue(raw, '—').trim();
+    return str === '' ? '—' : str;
+}
+
+function getColumnLabelMap(row: SubmissionRow): Map<string, string> {
+    const map = new Map<string, string>();
+    for (const col of row.batch?.template?.columns ?? []) {
+        if (col.column_key && col.display_label) {
+            map.set(col.column_key, col.display_label);
+        }
+    }
+    return map;
+}
+
+function getRowDataFields(row: SubmissionRow): { key: string; label: string; value: string }[] {
     const data = row.normalized_data ?? row.raw_data ?? {};
-    const val = row.display_name ?? data.nama ?? data.name ?? data.nama_tenant ?? data.nama_aset ?? data.nama_lokasi;
-    return val != null && String(val).trim() !== '' ? String(val) : '—';
+    const labelMap = getColumnLabelMap(row);
+    const fields: { key: string; label: string; value: string }[] = [];
+
+    for (const [key, rawVal] of Object.entries(data)) {
+        const value = stringifyCellValue(rawVal).trim();
+        if (value === '') continue;
+        fields.push({
+            key,
+            label: labelMap.get(key) ?? key,
+            value,
+        });
+    }
+
+    return fields;
+}
+
+function getRowFallbackLabel(row: SubmissionRow): string {
+    const parts = [row.display_name, row.master_code].filter((v) => v != null && String(v).trim() !== '');
+    return parts.length > 0 ? parts.join(' · ') : '—';
+}
+
+function getRowBatchSource(row: SubmissionRow): { primary: string; secondary: string } {
+    const primaryParts = [row.batch?.divisi?.name, row.batch?.file_name].filter(
+        (v) => v != null && String(v).trim() !== '',
+    );
+    const period = row.batch?.period_month ? formatPeriodMonth(row.batch.period_month) : '';
+    return {
+        primary: primaryParts.length > 0 ? primaryParts.join(' · ') : '—',
+        secondary: `Batch #${row.batch_id} · Baris #${row.row_number}${period ? ` · ${period}` : ''}`,
+    };
+}
+
+function getSimilarityText(row: SubmissionRow): string | null {
+    if (row.similarity_score == null || row.similarity_score <= 0) return null;
+    const pct = Math.round(row.similarity_score * 100);
+    if (pct <= 0) return null;
+    const target =
+        row.conflict_master?.master_code ?? (row.conflict_row ? `Baris #${row.conflict_row.row_number}` : 'data lain');
+    return `Mirip ${pct}% dgn ${target}`;
+}
+
+function getAnomalyReason(row: SubmissionRow): string | null {
+    if (row.conflict_master) {
+        return `Konflik dgn ${row.conflict_master.master_code}${row.conflict_master.name ? ` (${row.conflict_master.name})` : ''}`;
+    }
+    if (row.conflict_row) {
+        return `Konflik dgn Batch #${row.conflict_row.batch_id} Baris #${row.conflict_row.row_number}`;
+    }
+    return null;
 }
 
 const STATUS_OPTIONS: { value: ReconciliationStatus; label: string }[] = [
@@ -97,7 +187,7 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
     const canSubmit = Boolean(props.auth?.can?.submitData);
 
     const [statusFilter, setStatusFilter] = useState(filters?.status ?? 'all');
-    const [batchFilter, setBatchFilter] = useState(filters?.batch_id ?? 'all');
+    const [batchFilter, setBatchFilter] = useState(filters?.batch_id || 'all');
     const [adminSearch, setAdminSearch] = useState('');
     const [confirmPublishBatchId, setConfirmPublishBatchId] = useState<number | null>(null);
     const [diffRow, setDiffRow] = useState<SubmissionRow | null>(null);
@@ -115,7 +205,7 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
         const source = row.normalized_data ?? row.raw_data ?? {};
         const next: Record<string, string> = {};
         Object.entries(source).forEach(([k, v]) => {
-            next[k] = String(v ?? '');
+            next[k] = stringifyCellValue(v);
         });
         setCorrectValues(next);
         setCorrectReason('');
@@ -129,7 +219,7 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
         router.post(
             `/reconciliation/rows/${correctRow.id}/correct`,
             {
-                normalized_data: correctValues,
+                values: correctValues,
                 reason: correctReason.trim(),
             },
             {
@@ -191,6 +281,7 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
     };
 
     const publishCleanBatch = (batchId: number) => {
+        if (!batchId || batchId <= 0) return;
         router.post(
             `/reconciliation/batches/${batchId}/publish-clean`,
             {},
@@ -231,12 +322,54 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
         },
     };
 
+    const dataColumns = useMemo(() => {
+        const seen = new Set<string>();
+        const cols: { column_key: string; display_label: string }[] = [];
+
+        for (const row of rows.data) {
+            const tplCols = [...(row.batch?.template?.columns ?? [])].sort(
+                (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.id - b.id,
+            );
+            for (const col of tplCols) {
+                if (!seen.has(col.column_key)) {
+                    seen.add(col.column_key);
+                    cols.push({
+                        column_key: col.column_key,
+                        display_label: col.display_label || col.column_key,
+                    });
+                }
+            }
+        }
+
+        for (const row of rows.data) {
+            const data = row.normalized_data ?? row.raw_data ?? {};
+            for (const key of Object.keys(data)) {
+                if (!seen.has(key)) {
+                    seen.add(key);
+                    cols.push({ column_key: key, display_label: key });
+                }
+            }
+        }
+
+        if (cols.length === 0 && rows.data.some((r) => r.master_code || r.display_name)) {
+            cols.push(
+                { column_key: '__master_code', display_label: 'Kode Master' },
+                { column_key: '__display_name', display_label: 'Nama' },
+            );
+        }
+
+        return cols;
+    }, [rows.data]);
+
     const adminFilteredRows = useMemo(() => {
         const q = adminSearch.trim().toLowerCase();
         if (!q) return rows.data;
         return rows.data.filter((row) => {
+            const fieldsText = getRowDataFields(row)
+                .map((f) => `${f.label} ${f.value}`)
+                .join(' ');
             const hay =
-                `${getRowCode(row)} ${getRowName(row)} ${row.batch?.divisi?.code ?? ''} ${row.batch?.divisi?.name ?? ''} #${row.batch_id}`.toLowerCase();
+                `${fieldsText} ${row.master_code ?? ''} ${row.display_name ?? ''} ${row.batch?.divisi?.code ?? ''} ${row.batch?.divisi?.name ?? ''} ${row.batch?.file_name ?? ''} ${row.batch?.template?.name ?? ''} #${row.batch_id}`.toLowerCase();
             return hay.includes(q);
         });
     }, [rows.data, adminSearch]);
@@ -252,14 +385,15 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
     };
 
     const buildAdminRowActions = (row: SubmissionRow): DataGridRowActionItem[] => {
-        const items: DataGridRowActionItem[] = [
-            {
+        const items: DataGridRowActionItem[] = [];
+        if (hasComparisonTarget(row)) {
+            items.push({
                 key: 'detail',
                 label: 'Lihat rincian & perbandingan',
                 icon: <Eye className="size-3.5" />,
                 onSelect: () => setDiffRow(row),
-            },
-        ];
+            });
+        }
 
         if (canReconcile && row.reconciliation_status !== 'published') {
             if (row.reconciliation_status !== 'needs_evidence') {
@@ -347,7 +481,7 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                                         { value: 'all', label: 'Semua Laporan', count: batches.length },
                                         ...batches.slice(0, 8).map((b) => ({
                                             value: String(b.id),
-                                            label: `#${b.id} ${formatEntityTypeLabel(b.entity_type, entityTypes)} (${formatPeriodMonth(b.period_month)})`,
+                                            label: `#${b.id} ${b.template?.name ?? formatEntityTypeLabel(b.entity_type, entityTypes)} (${formatPeriodMonth(b.period_month)})`,
                                             count: b.total_rows,
                                         })),
                                     ]}
@@ -374,7 +508,7 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                                         tooltip="Cari baris rekonsiliasi"
                                         clearLabel="Hapus pencarian"
                                     />
-                                    {canReconcile && batchFilter !== 'all' && (
+                                    {canReconcile && Number(batchFilter) > 0 && (
                                         <>
                                             <DataGridToolbarSeparator />
                                             <HaluvaButton
@@ -421,11 +555,16 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                 >
                     <thead>
                         <tr>
-                            <th scope="col" className="w-44">
-                                Laporan
+                            <th scope="col" className="min-w-52">
+                                Sumber / Batch
                             </th>
-                            <th scope="col">Kode &amp; Nama</th>
-                            <th scope="col">Catatan / Anomali</th>
+                            <th scope="col" className="w-40">
+                                Templat
+                            </th>
+                            <th scope="col">Ringkasan Isi Data</th>
+                            <th scope="col" className="min-w-44">
+                                Status &amp; Deteksi
+                            </th>
                             <th scope="col" className="w-36">
                                 Status
                             </th>
@@ -437,7 +576,7 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                     <tbody>
                         {adminFilteredRows.length === 0 ? (
                             <DataGridEmptyRow
-                                colSpan={5}
+                                colSpan={6}
                                 title={
                                     rows.data.length === 0
                                         ? 'Belum ada data dalam antrean rekonsiliasi'
@@ -469,49 +608,98 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                             adminFilteredRows.map((row) => {
                                 const statusMeta = getReconciliationStatusMeta(row.reconciliation_status);
                                 const anomaly = row.anomaly_type ? ANOMALY_BADGE[row.anomaly_type] : undefined;
+                                const batchSource = getRowBatchSource(row);
+                                const fields = getRowDataFields(row);
+                                const visibleFields = fields.slice(0, 3);
+                                const extraCount = fields.length - visibleFields.length;
+                                const similarityText = getSimilarityText(row);
+                                const anomalyReason = getAnomalyReason(row);
                                 return (
                                     <tr key={row.id}>
-                                        <td className="whitespace-nowrap">
-                                            <div className="font-mono text-xs font-medium text-[var(--haluva-text-color)]">
-                                                #{row.batch_id} · Baris {row.row_number}
-                                            </div>
-                                            <span className="haluva-data-grid__cell-secondary">
-                                                {row.batch?.divisi
-                                                    ? `${row.batch.divisi.code} — ${row.batch.divisi.name}`
-                                                    : '—'}
-                                            </span>
-                                        </td>
                                         <td>
-                                            <div className="flex items-center gap-1.5 font-medium text-[var(--haluva-text-color)]">
-                                                <span className="truncate">{getRowName(row)}</span>
-                                                {row.has_sensitive && (
-                                                    <Lock className="size-3 shrink-0 text-amber-600" />
-                                                )}
+                                            <div className="font-medium text-[var(--haluva-text-color)]">
+                                                {batchSource.primary}
                                             </div>
                                             <span className="haluva-data-grid__cell-secondary font-mono">
-                                                {getRowCode(row)}
+                                                {batchSource.secondary}
+                                            </span>
+                                        </td>
+                                        <td className="whitespace-nowrap">
+                                            <span className="text-sm font-medium text-[var(--haluva-text-color)]">
+                                                {row.batch?.template?.name ?? '—'}
                                             </span>
                                         </td>
                                         <td>
-                                            <div className="flex flex-wrap items-center gap-1.5">
-                                                {anomaly ? (
-                                                    <HaluvaBadge
-                                                        variant={
-                                                            anomaly.variant === 'destructive' ? 'danger' : 'warning'
-                                                        }
-                                                    >
-                                                        {anomaly.label}
-                                                    </HaluvaBadge>
+                                            <div className="flex items-start gap-1.5 text-sm text-[var(--haluva-text-color)]">
+                                                {fields.length > 0 ? (
+                                                    <span>
+                                                        {visibleFields.map((f, idx) => (
+                                                            <span key={f.key}>
+                                                                {idx > 0 && (
+                                                                    <span className="mx-1.5 text-[var(--haluva-muted-text)]">
+                                                                        ·
+                                                                    </span>
+                                                                )}
+                                                                <span className="text-[var(--haluva-muted-text)]">
+                                                                    {f.label}:
+                                                                </span>{' '}
+                                                                <span className="font-medium">{f.value}</span>
+                                                            </span>
+                                                        ))}
+                                                        {extraCount > 0 && (
+                                                            <span className="ml-1.5 text-xs text-[var(--haluva-muted-text)]">
+                                                                +{extraCount} kolom
+                                                            </span>
+                                                        )}
+                                                    </span>
                                                 ) : (
+                                                    <span className="font-medium">{getRowFallbackLabel(row)}</span>
+                                                )}
+                                                {row.has_sensitive && (
+                                                    <Lock className="mt-0.5 size-3 shrink-0 text-amber-600" />
+                                                )}
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <div className="flex flex-col gap-1">
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    <HaluvaBadge variant="neutral">
+                                                        {row.operation_type === 'update' ? 'Pembaruan' : 'Data Baru'}
+                                                    </HaluvaBadge>
+                                                    {anomaly && (
+                                                        <HaluvaBadge
+                                                            variant={
+                                                                anomaly.variant === 'destructive' ? 'danger' : 'warning'
+                                                            }
+                                                        >
+                                                            {anomaly.label}
+                                                        </HaluvaBadge>
+                                                    )}
+                                                    {similarityText && (
+                                                        <span className="text-xs text-[var(--haluva-muted-text)]">
+                                                            {similarityText}
+                                                        </span>
+                                                    )}
+                                                    {row.evidence_note && (
+                                                        <span className="text-xs text-[var(--haluva-muted-text)]">
+                                                            · Ada bukti
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                {anomaly && anomalyReason && (
                                                     <span className="text-xs text-[var(--haluva-muted-text)]">
-                                                        Tidak ada anomali
+                                                        {anomalyReason}
                                                     </span>
                                                 )}
-                                                {row.evidence_note && (
-                                                    <span className="text-xs text-[var(--haluva-muted-text)]">
-                                                        · Ada bukti
-                                                    </span>
-                                                )}
+                                                {row.reviewer_note &&
+                                                    (row.anomaly_type === 'unregistered_ref' ||
+                                                        row.reconciliation_status === 'conflict') && (
+                                                        <span className="text-xs font-medium text-destructive">
+                                                            {row.anomaly_type === 'unregistered_ref'
+                                                                ? row.reviewer_note
+                                                                : `Pemeriksa: ${row.reviewer_note}`}
+                                                        </span>
+                                                    )}
                                             </div>
                                         </td>
                                         <td className="whitespace-nowrap">
@@ -570,8 +758,12 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                                         >
                                             <span className="font-mono">#{b.id}</span>
                                             <span className="mx-1">•</span>
-                                            <span>{formatEntityTypeLabel(b.entity_type, entityTypes)}</span>
-                                            <span className="mx-1 text-xs opacity-75">({b.period_month})</span>
+                                            <span>
+                                                {b.template?.name ?? formatEntityTypeLabel(b.entity_type, entityTypes)}
+                                            </span>
+                                            <span className="mx-1 text-xs opacity-75">
+                                                ({formatPeriodMonth(b.period_month)})
+                                            </span>
                                             <Badge variant="secondary" className="ml-1.5 text-[10px]">
                                                 {b.total_rows} baris
                                             </Badge>
@@ -614,7 +806,7 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                                         pinnedOptions={[{ value: 'all', label: 'Semua Batch' }]}
                                         options={batches.map((b) => ({
                                             value: String(b.id),
-                                            label: `#${b.id} • ${formatEntityTypeLabel(b.entity_type, entityTypes)} (${b.period_month})`,
+                                            label: `#${b.id} • ${b.divisi?.name ? `${b.divisi.name} · ` : ''}${b.template?.name ?? formatEntityTypeLabel(b.entity_type, entityTypes)} (${formatPeriodMonth(b.period_month)})`,
                                         }))}
                                         searchEndpoint="/lookups/batches"
                                         placeholder="Semua Batch"
@@ -622,7 +814,7 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                                     />
                                 )}
 
-                                {canReconcile && batchFilter !== 'all' && (
+                                {canReconcile && Number(batchFilter) > 0 && (
                                     <Button size="sm" onClick={() => setConfirmPublishBatchId(Number(batchFilter))}>
                                         <Rocket className="size-4" />
                                         Terbitkan Semua Baris Tanpa Konflik
@@ -632,189 +824,274 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                         </CardHeader>
 
                         <CardContent>
-                            <Table>
-                                <TableHeader>
-                                    <TableRow>
-                                        <TableHead className="whitespace-nowrap">Batch / Baris</TableHead>
-                                        <TableHead className="whitespace-nowrap">Kategori</TableHead>
-                                        <TableHead className="whitespace-nowrap">Kode</TableHead>
-                                        <TableHead>Nama</TableHead>
-                                        <TableHead>Anomali / Operasi</TableHead>
-                                        <TableHead className="whitespace-nowrap">Status</TableHead>
-                                        <TableHead>Catatan</TableHead>
-                                        <TableHead className="text-right whitespace-nowrap">Aksi</TableHead>
-                                    </TableRow>
-                                </TableHeader>
-                                <TableBody>
-                                    {rows.data.length === 0 ? (
+                            <div className="max-h-[70vh] overflow-auto rounded-lg border">
+                                <table className="w-full caption-bottom text-sm">
+                                    <TableHeader className="sticky top-0 z-20 bg-muted">
                                         <TableRow>
-                                            <TableCell colSpan={8} className="py-8 text-center text-muted-foreground">
-                                                Tidak ada baris pada antrean rekonsiliasi.
-                                            </TableCell>
-                                        </TableRow>
-                                    ) : (
-                                        rows.data.map((row) => {
-                                            const badge = getReconciliationStatusMeta(row.reconciliation_status);
-                                            const anomaly = row.anomaly_type
-                                                ? ANOMALY_BADGE[row.anomaly_type]
-                                                : undefined;
-                                            const isHighlighted =
-                                                Boolean(anomaly) || row.reconciliation_status === 'conflict';
-                                            return (
-                                                <TableRow
-                                                    key={row.id}
-                                                    className={cn(
-                                                        isHighlighted &&
-                                                            (anomaly?.variant === 'destructive'
-                                                                ? 'border-l-4 border-l-destructive bg-destructive/10'
-                                                                : 'bg-amber-50/60 dark:bg-amber-950/20'),
+                                            <TableHead className="sticky left-0 top-0 z-30 w-[230px] min-w-[230px] max-w-[230px] bg-muted whitespace-nowrap">
+                                                Sumber / Batch
+                                            </TableHead>
+                                            <TableHead className="sticky left-[230px] top-0 z-30 w-[260px] min-w-[260px] border-r bg-muted whitespace-nowrap shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]">
+                                                Status &amp; Rekonsiliasi
+                                            </TableHead>
+                                            {dataColumns.map((col) => (
+                                                <TableHead key={col.column_key} className="min-w-36 whitespace-nowrap">
+                                                    <div>{col.display_label}</div>
+                                                    {col.display_label !== col.column_key && (
+                                                        <div className="font-mono text-[10px] font-normal text-muted-foreground">
+                                                            {col.column_key}
+                                                        </div>
                                                     )}
+                                                </TableHead>
+                                            ))}
+                                            <TableHead className="text-right whitespace-nowrap">Aksi</TableHead>
+                                        </TableRow>
+                                    </TableHeader>
+                                    <TableBody>
+                                        {rows.data.length === 0 ? (
+                                            <TableRow>
+                                                <TableCell
+                                                    colSpan={dataColumns.length + 3}
+                                                    className="py-8 text-center text-muted-foreground"
                                                 >
-                                                    <TableCell className="text-xs whitespace-nowrap">
-                                                        <div className="font-mono font-medium">
-                                                            Batch #{row.batch_id} • #{row.row_number}
-                                                        </div>
-                                                        <div className="text-muted-foreground">
-                                                            {row.batch?.period_month ?? '—'}
-                                                        </div>
-                                                    </TableCell>
-                                                    <TableCell className="whitespace-nowrap">
-                                                        {row.batch ? (
-                                                            <Badge variant="outline">
-                                                                {formatEntityTypeLabel(
-                                                                    row.batch.entity_type,
-                                                                    entityTypes,
-                                                                )}
-                                                            </Badge>
-                                                        ) : (
-                                                            '—'
+                                                    Tidak ada baris pada antrean rekonsiliasi.
+                                                </TableCell>
+                                            </TableRow>
+                                        ) : (
+                                            rows.data.map((row) => {
+                                                const badge = getReconciliationStatusMeta(row.reconciliation_status);
+                                                const anomaly = row.anomaly_type
+                                                    ? ANOMALY_BADGE[row.anomaly_type]
+                                                    : undefined;
+                                                const isHighlighted =
+                                                    Boolean(anomaly) || row.reconciliation_status === 'conflict';
+                                                const batchSource = getRowBatchSource(row);
+                                                const similarityText = getSimilarityText(row);
+                                                const anomalyReason = getAnomalyReason(row);
+                                                const stickyRowBg = isHighlighted
+                                                    ? anomaly?.variant === 'destructive'
+                                                        ? 'bg-rose-50 dark:bg-rose-950'
+                                                        : 'bg-amber-50 dark:bg-amber-950'
+                                                    : 'bg-background';
+                                                return (
+                                                    <TableRow
+                                                        key={row.id}
+                                                        className={cn(
+                                                            isHighlighted &&
+                                                                (anomaly?.variant === 'destructive'
+                                                                    ? 'border-l-4 border-l-destructive bg-destructive/10'
+                                                                    : 'bg-amber-50/60 dark:bg-amber-950/20'),
                                                         )}
-                                                    </TableCell>
-                                                    <TableCell className="font-mono text-xs whitespace-nowrap">
-                                                        {getRowCode(row)}
-                                                    </TableCell>
-                                                    <TableCell className="max-w-[200px] truncate text-sm font-medium">
-                                                        {getRowName(row)}
-                                                    </TableCell>
-                                                    <TableCell className="text-xs">
-                                                        <div className="flex flex-wrap items-center gap-1.5">
-                                                            <Badge variant="secondary">
-                                                                {row.operation_type === 'update' ? 'Pembaruan' : 'Baru'}
-                                                            </Badge>
-                                                            {anomaly && (
-                                                                <Badge variant={anomaly.variant} className="gap-1">
-                                                                    <AlertTriangle className="size-3" />
-                                                                    {anomaly.label}
+                                                    >
+                                                        <TableCell
+                                                            className={cn(
+                                                                'sticky left-0 z-10 w-[230px] min-w-[230px] max-w-[230px] align-top text-xs',
+                                                                stickyRowBg,
+                                                            )}
+                                                        >
+                                                            <div className="truncate font-medium">
+                                                                {batchSource.primary}
+                                                            </div>
+                                                            <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                                                                {batchSource.secondary}
+                                                            </div>
+                                                            {row.batch?.template?.name && (
+                                                                <Badge variant="outline" className="mt-1 text-[10px]">
+                                                                    {row.batch.template.name}
                                                                 </Badge>
                                                             )}
-                                                            {row.similarity_score != null && (
-                                                                <span className="text-muted-foreground">
-                                                                    {Math.round(row.similarity_score * 100)}% mirip
-                                                                </span>
+                                                        </TableCell>
+                                                        <TableCell
+                                                            className={cn(
+                                                                'sticky left-[230px] z-10 w-[260px] min-w-[260px] border-r align-top text-xs shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]',
+                                                                stickyRowBg,
                                                             )}
-                                                        </div>
-                                                    </TableCell>
-                                                    <TableCell className="whitespace-nowrap">
-                                                        <Badge variant={badge.variant}>{badge.label}</Badge>
-                                                    </TableCell>
-                                                    <TableCell className="max-w-xs text-xs text-muted-foreground">
-                                                        {row.reviewer_note && <p>Pemeriksa: {row.reviewer_note}</p>}
-                                                        {row.evidence_note && <p>Bukti: {row.evidence_note}</p>}
-                                                        {!row.reviewer_note && !row.evidence_note && '—'}
-                                                    </TableCell>
-                                                    <TableCell className="text-right whitespace-nowrap">
-                                                        <div className="flex justify-end gap-1">
-                                                            <Button
-                                                                variant="ghost"
-                                                                size="icon"
-                                                                onClick={() => setDiffRow(row)}
-                                                                aria-label="Lihat perbedaan"
-                                                                title="Bandingkan Data"
+                                                        >
+                                                            <div className="flex flex-col gap-1">
+                                                                <div className="flex flex-wrap items-center gap-1">
+                                                                    <Badge variant={badge.variant}>{badge.label}</Badge>
+                                                                    <Badge variant="secondary">
+                                                                        {row.operation_type === 'update'
+                                                                            ? 'Pembaruan'
+                                                                            : 'Data Baru'}
+                                                                    </Badge>
+                                                                    {row.has_sensitive && (
+                                                                        <Lock className="size-3 shrink-0 text-amber-600" />
+                                                                    )}
+                                                                </div>
+                                                                {anomaly && (
+                                                                    <div className="flex flex-wrap items-center gap-1">
+                                                                        <Badge
+                                                                            variant={anomaly.variant}
+                                                                            className="gap-1"
+                                                                        >
+                                                                            <AlertTriangle className="size-3" />
+                                                                            {anomaly.label}
+                                                                        </Badge>
+                                                                        {similarityText && (
+                                                                            <span className="text-[11px] text-muted-foreground">
+                                                                                {similarityText}
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                )}
+                                                                {!anomaly && similarityText && (
+                                                                    <span className="text-[11px] text-muted-foreground">
+                                                                        {similarityText}
+                                                                    </span>
+                                                                )}
+                                                                {anomaly && anomalyReason && (
+                                                                    <span className="text-[11px] text-muted-foreground">
+                                                                        {anomalyReason}
+                                                                    </span>
+                                                                )}
+                                                                {row.reviewer_note && (
+                                                                    <p
+                                                                        className={cn(
+                                                                            'text-[11px]',
+                                                                            row.anomaly_type === 'unregistered_ref' ||
+                                                                                row.reconciliation_status === 'conflict'
+                                                                                ? 'font-medium text-destructive'
+                                                                                : 'text-muted-foreground',
+                                                                        )}
+                                                                    >
+                                                                        {row.anomaly_type === 'unregistered_ref'
+                                                                            ? row.reviewer_note
+                                                                            : `Pemeriksa: ${row.reviewer_note}`}
+                                                                    </p>
+                                                                )}
+                                                                {row.evidence_note && (
+                                                                    <p className="text-[11px] text-muted-foreground">
+                                                                        Bukti: {row.evidence_note}
+                                                                    </p>
+                                                                )}
+                                                            </div>
+                                                        </TableCell>
+                                                        {dataColumns.map((col) => (
+                                                            <TableCell
+                                                                key={col.column_key}
+                                                                className="max-w-56 align-top text-xs break-words"
                                                             >
-                                                                <Eye className="size-4" />
-                                                            </Button>
-
-                                                            {canReconcile &&
-                                                                row.reconciliation_status !== 'published' &&
-                                                                row.reconciliation_status !== 'rejected' && (
-                                                                    <Button
-                                                                        variant="ghost"
-                                                                        size="icon"
-                                                                        onClick={() => openCorrectModal(row)}
-                                                                        aria-label="Koreksi nilai"
-                                                                        title="Koreksi Nilai"
-                                                                    >
-                                                                        <Pencil className="size-4 text-blue-600" />
-                                                                    </Button>
-                                                                )}
-
-                                                            {canSubmit &&
-                                                                row.reconciliation_status === 'needs_evidence' && (
-                                                                    <Button
-                                                                        variant="ghost"
-                                                                        size="icon"
-                                                                        onClick={() =>
-                                                                            openAction(row, 'submit_evidence')
-                                                                        }
-                                                                        aria-label="Kirim bukti"
-                                                                    >
-                                                                        <Send className="size-4 text-primary" />
-                                                                    </Button>
-                                                                )}
-
-                                                            {canReconcile &&
-                                                                (row.reconciliation_status === 'conflict' ||
-                                                                    row.reconciliation_status === 'needs_evidence') && (
-                                                                    <>
+                                                                {getRowCellValue(row, col.column_key)}
+                                                            </TableCell>
+                                                        ))}
+                                                        <TableCell className="align-top text-right whitespace-nowrap">
+                                                            <div className="flex justify-end">
+                                                                <DropdownMenu>
+                                                                    <DropdownMenuTrigger asChild>
                                                                         <Button
-                                                                            variant="ghost"
-                                                                            size="icon"
-                                                                            onClick={() =>
-                                                                                openAction(row, 'request_evidence')
-                                                                            }
-                                                                            aria-label="Minta bukti"
+                                                                            variant="outline"
+                                                                            size="sm"
+                                                                            className="h-7 gap-1 px-2 text-xs"
                                                                         >
-                                                                            <FileQuestion className="size-4 text-amber-600" />
+                                                                            Aksi
+                                                                            <ChevronDown className="size-3.5" />
                                                                         </Button>
-                                                                        <Button
-                                                                            variant="ghost"
-                                                                            size="icon"
-                                                                            onClick={() => openAction(row, 'approve')}
-                                                                            aria-label="Setujui"
-                                                                        >
-                                                                            <Check className="size-4 text-emerald-600" />
-                                                                        </Button>
-                                                                        <Button
-                                                                            variant="ghost"
-                                                                            size="icon"
-                                                                            onClick={() => openAction(row, 'reject')}
-                                                                            aria-label="Tolak"
-                                                                        >
-                                                                            <X className="size-4 text-destructive" />
-                                                                        </Button>
-                                                                    </>
-                                                                )}
+                                                                    </DropdownMenuTrigger>
+                                                                    <DropdownMenuContent align="end">
+                                                                        {hasComparisonTarget(row) && (
+                                                                            <DropdownMenuItem
+                                                                                onSelect={() => setDiffRow(row)}
+                                                                            >
+                                                                                <Eye className="size-3.5" />
+                                                                                Bandingkan Data
+                                                                            </DropdownMenuItem>
+                                                                        )}
 
-                                                            {canReconcile &&
-                                                                (row.reconciliation_status === 'clean' ||
-                                                                    row.reconciliation_status === 'approved') && (
-                                                                    <Button
-                                                                        variant="ghost"
-                                                                        size="icon"
-                                                                        onClick={() => openAction(row, 'publish')}
-                                                                        aria-label="Publikasikan"
-                                                                    >
-                                                                        <Rocket className="size-4 text-primary" />
-                                                                    </Button>
-                                                                )}
-                                                        </div>
-                                                    </TableCell>
-                                                </TableRow>
-                                            );
-                                        })
-                                    )}
-                                </TableBody>
-                            </Table>
+                                                                        {canReconcile &&
+                                                                            row.reconciliation_status !== 'published' &&
+                                                                            row.reconciliation_status !==
+                                                                                'rejected' && (
+                                                                                <DropdownMenuItem
+                                                                                    onSelect={() =>
+                                                                                        openCorrectModal(row)
+                                                                                    }
+                                                                                >
+                                                                                    <Pencil className="size-3.5" />
+                                                                                    Koreksi Nilai
+                                                                                </DropdownMenuItem>
+                                                                            )}
+
+                                                                        {canSubmit &&
+                                                                            row.reconciliation_status ===
+                                                                                'needs_evidence' && (
+                                                                                <DropdownMenuItem
+                                                                                    onSelect={() =>
+                                                                                        openAction(
+                                                                                            row,
+                                                                                            'submit_evidence',
+                                                                                        )
+                                                                                    }
+                                                                                >
+                                                                                    <Send className="size-3.5" />
+                                                                                    Kirim Bukti
+                                                                                </DropdownMenuItem>
+                                                                            )}
+
+                                                                        {canReconcile &&
+                                                                            (row.reconciliation_status === 'conflict' ||
+                                                                                row.reconciliation_status ===
+                                                                                    'needs_evidence') && (
+                                                                                <>
+                                                                                    <DropdownMenuItem
+                                                                                        onSelect={() =>
+                                                                                            openAction(
+                                                                                                row,
+                                                                                                'request_evidence',
+                                                                                            )
+                                                                                        }
+                                                                                    >
+                                                                                        <FileQuestion className="size-3.5" />
+                                                                                        Minta Bukti
+                                                                                    </DropdownMenuItem>
+                                                                                    <DropdownMenuItem
+                                                                                        onSelect={() =>
+                                                                                            openAction(row, 'approve')
+                                                                                        }
+                                                                                    >
+                                                                                        <Check className="size-3.5" />
+                                                                                        Setujui
+                                                                                    </DropdownMenuItem>
+                                                                                    <DropdownMenuSeparator />
+                                                                                    <DropdownMenuItem
+                                                                                        variant="destructive"
+                                                                                        onSelect={() =>
+                                                                                            openAction(row, 'reject')
+                                                                                        }
+                                                                                    >
+                                                                                        <X className="size-3.5" />
+                                                                                        Tolak
+                                                                                    </DropdownMenuItem>
+                                                                                </>
+                                                                            )}
+
+                                                                        {canReconcile &&
+                                                                            (row.reconciliation_status === 'clean' ||
+                                                                                row.reconciliation_status ===
+                                                                                    'approved') && (
+                                                                                <>
+                                                                                    <DropdownMenuSeparator />
+                                                                                    <DropdownMenuItem
+                                                                                        onSelect={() =>
+                                                                                            openAction(row, 'publish')
+                                                                                        }
+                                                                                    >
+                                                                                        <Rocket className="size-3.5" />
+                                                                                        Terbitkan
+                                                                                    </DropdownMenuItem>
+                                                                                </>
+                                                                            )}
+                                                                    </DropdownMenuContent>
+                                                                </DropdownMenu>
+                                                            </div>
+                                                        </TableCell>
+                                                    </TableRow>
+                                                );
+                                            })
+                                        )}
+                                    </TableBody>
+                                </table>
+                            </div>
 
                             <Pagination paginator={rows} />
                         </CardContent>
@@ -839,13 +1116,14 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                                 : diffRow?.conflict_row
                                   ? `Konflik dengan Batch #${diffRow.conflict_row.batch_id} Baris #${diffRow.conflict_row.row_number}`
                                   : 'Rincian nilai terpetakan untuk baris pengajuan ini.'}
+                            {diffRow && getSimilarityText(diffRow) ? ` · ${getSimilarityText(diffRow)}` : ''}
                         </DialogDescription>
                     </DialogHeader>
 
                     {diffRow?.anomaly_type === 'unregistered_ref' && (
                         <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                            Nilai pada kolom referensi Master Data (Divisi / Kavling / Tenant) tidak ditemukan di
-                            pilihan Master Data. Silakan review dan validasi sesuai SOP PIC Master.
+                            {diffRow.reviewer_note ||
+                                'Nilai pada kolom referensi Master Data (Divisi / Kavling / Tenant) tidak ditemukan di pilihan Master Data. Silakan review dan validasi sesuai SOP PIC Master.'}
                         </div>
                     )}
 
@@ -876,15 +1154,17 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                                                 ),
                                             ]),
                                         ).map((key) => {
-                                            const curVal = String(
-                                                (diffRow.normalized_data ?? diffRow.raw_data ?? {})[key] ?? '—',
+                                            const curVal = stringifyCellValue(
+                                                (diffRow.normalized_data ?? diffRow.raw_data ?? {})[key],
+                                                '—',
                                             );
-                                            const refVal = String(
+                                            const refVal = stringifyCellValue(
                                                 (
                                                     diffRow.conflict_row?.normalized_data ??
                                                     diffRow.conflict_row?.raw_data ??
                                                     {}
-                                                )[key] ?? '—',
+                                                )[key],
+                                                '—',
                                             );
                                             const isDiff = curVal !== refVal;
                                             return (
@@ -892,8 +1172,8 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                                                     key={key}
                                                     className={cn(isDiff && 'bg-amber-50/70 dark:bg-amber-950/20')}
                                                 >
-                                                    <TableCell className="font-mono text-xs font-medium">
-                                                        {key}
+                                                    <TableCell className="text-xs font-medium">
+                                                        {getColumnLabelMap(diffRow).get(key) ?? key}
                                                     </TableCell>
                                                     <TableCell className="text-xs text-muted-foreground">
                                                         {refVal}
@@ -930,10 +1210,10 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                                                     )}
                                                 </TableCell>
                                                 <TableCell className="text-xs text-muted-foreground">
-                                                    {String(diff.old_value ?? '—')}
+                                                    {stringifyCellValue(diff.old_value, '—')}
                                                 </TableCell>
                                                 <TableCell className="text-xs font-medium">
-                                                    {String(diff.new_value ?? '—')}
+                                                    {stringifyCellValue(diff.new_value, '—')}
                                                 </TableCell>
                                             </TableRow>
                                         ))}
@@ -945,8 +1225,10 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                                         {Object.entries(diffRow.normalized_data ?? diffRow.raw_data ?? {}).map(
                                             ([k, v]) => (
                                                 <div key={k}>
-                                                    <dt className="text-xs text-muted-foreground">{k}</dt>
-                                                    <dd className="font-medium">{String(v ?? '—')}</dd>
+                                                    <dt className="text-xs text-muted-foreground">
+                                                        {getColumnLabelMap(diffRow).get(k) ?? k}
+                                                    </dt>
+                                                    <dd className="font-medium">{stringifyCellValue(v, '—')}</dd>
                                                 </div>
                                             ),
                                         )}

@@ -113,7 +113,7 @@ func Index(r *web.Request) *web.Response {
 	targetBatchIDs := filterBatchIDs(batches, filters.EntityType, filters.BatchID, filters.PeriodMonth)
 
 	rowQuery := model.Query[models.SubmissionRow]().
-		With("batch", "conflict_master", "conflict_row")
+		With("batch", "batch.divisi", "batch.template", "batch.template.columns", "conflict_master", "conflict_row")
 	if len(targetBatchIDs) == 0 {
 		rowQuery = rowQuery.WhereEq("batch_id", -1)
 	} else {
@@ -462,7 +462,7 @@ func loadRowAndBatch(r *web.Request) (models.SubmissionRow, models.ImportBatch, 
 
 func accessibleBatches(r *web.Request, user *models.User) ([]models.ImportBatch, error) {
 	query := model.Query[models.ImportBatch]().
-		With("divisi", "instansi").
+		With("divisi", "instansi", "template").
 		Where("status", "!=", models.BatchDraft)
 	if user == nil {
 		query = query.WhereEq("id", -1)

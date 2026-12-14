@@ -26,16 +26,14 @@ func ValidateBatchRows(ctx context.Context, batch *models.ImportBatch, cols []mo
 			return err
 		}
 
-		colToSource := make(map[string]string, len(cols))
-		if batch.ColumnMapping != nil {
-			for src, target := range batch.ColumnMapping.V {
-				if _, exists := colToSource[target]; !exists {
-					colToSource[target] = src
-				}
-			}
-		}
+		colToSource := buildColToSourceMap(batch.ColumnMapping, cols)
 
 		refs, err := loadBatchReferenceTables(ctx, cols)
+		if err != nil {
+			return err
+		}
+
+		valueDict, err := loadApprovedValueDictionary(ctx, batch.EntityType, batch.InstansiID)
 		if err != nil {
 			return err
 		}
@@ -48,28 +46,59 @@ func ValidateBatchRows(ctx context.Context, batch *models.ImportBatch, cols []mo
 			row := &rows[i]
 			normData := make(map[string]any)
 			sensData := make(map[string]any)
+			suggestedData := make(map[string]string)
+			if row.SuggestedData != nil {
+				for k, v := range row.SuggestedData.V {
+					suggestedData[k] = v
+				}
+			}
 			var errs []string
 
 			for _, col := range cols {
 				rawVal := extractRawColumnValue(row.RawData.V, col.ColumnKey, colToSource)
 				if rawVal == "" {
+					delete(suggestedData, col.ColumnKey)
 					if col.IsRequired {
 						errs = append(errs, fmt.Sprintf("Kolom %s wajib diisi", col.DisplayLabel))
 					}
 					continue
 				}
 
+				// Step 1 (Kamus): approved scope='value' dictionary takes precedence over AI and fuzzy.
+				kamusMatched := false
+				if kamusVal, ok := lookupValueDictionary(valueDict, col.ColumnKey, rawVal); ok && kamusVal != "" && kamusVal != rawVal {
+					suggestedData[col.ColumnKey] = kamusVal
+					kamusMatched = true
+				}
+
 				parsed, valErr := validateColumnValue(col, rawVal)
 				if valErr != "" {
+					if !kamusMatched {
+						// Step 2 (AI): preserve existing non-self suggestion when Kamus didn't match.
+						if existing := strings.TrimSpace(suggestedData[col.ColumnKey]); existing == "" || existing == rawVal {
+							delete(suggestedData, col.ColumnKey)
+						}
+					}
 					errs = append(errs, valErr)
 					continue
 				}
 
 				if refErr := validateReferenceValue(ctx, refs, batch.InstansiID, col, rawVal); refErr != "" {
+					if !kamusMatched {
+						// Step 3 (Fuzzy): fallback to fuzzy reference match; otherwise preserve AI suggestion if any.
+						if suggestion := suggestReferenceValue(refs, batch.InstansiID, col, rawVal); suggestion != "" {
+							suggestedData[col.ColumnKey] = suggestion
+						} else if existing := strings.TrimSpace(suggestedData[col.ColumnKey]); existing == "" || existing == rawVal {
+							delete(suggestedData, col.ColumnKey)
+						}
+					}
 					errs = append(errs, refErr)
 					continue
 				}
 
+				if !kamusMatched {
+					delete(suggestedData, col.ColumnKey)
+				}
 				if col.IsSensitive {
 					sensData[col.ColumnKey] = parsed
 				} else {
@@ -102,10 +131,16 @@ func ValidateBatchRows(ctx context.Context, batch *models.ImportBatch, cols []mo
 				wrapped := db.NewJSON(sensData)
 				sensJSON = &wrapped
 			}
+			var suggJSON *db.JSON[map[string]string]
+			if len(suggestedData) > 0 {
+				wrapped := db.NewJSON(suggestedData)
+				suggJSON = &wrapped
+			}
 
 			if err := model.Update(ctx, row, db.Values{
 				"normalized_data":   &normJSON,
 				"sensitive_data":    sensJSON,
+				"suggested_data":    suggJSON,
 				"validation_status": valStatus,
 				"validation_errors": valErrors,
 			}); err != nil {
@@ -119,6 +154,174 @@ func ValidateBatchRows(ctx context.Context, batch *models.ImportBatch, cols []mo
 			"flagged_rows": flaggedCount,
 		})
 	})
+}
+
+func buildColToSourceMap(mapping *db.JSON[map[string]string], cols []models.DataDictionaryColumn) map[string]string {
+	colToSource := make(map[string]string, len(cols))
+	if mapping != nil {
+		for src, target := range mapping.V {
+			if _, exists := colToSource[target]; !exists {
+				colToSource[target] = src
+			}
+		}
+	}
+	return colToSource
+}
+
+func loadApprovedValueDictionary(ctx context.Context, entityType string, instansiID int64) (map[string]map[string]string, error) {
+	sugs, err := model.Query[models.SuggestionDictionary]().
+		WhereEq("entity_type", entityType).
+		WhereEq("scope", models.SuggestionScopeValue).
+		WhereEq("status", models.SuggestionApproved).
+		WhereGroup(func(b *model.Builder[models.SuggestionDictionary]) *model.Builder[models.SuggestionDictionary] {
+			return b.WhereNull("instansi_id").OrWhereEq("instansi_id", instansiID)
+		}).
+		OrderBy("id").
+		Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	valueMap := make(map[string]map[string]string)
+	if len(sugs) == 0 {
+		return valueMap, nil
+	}
+
+	indexRule := func(s models.SuggestionDictionary) {
+		colKey := strings.ToLower(strings.TrimSpace(s.TargetColumnKey))
+		if colKey == "" {
+			return
+		}
+		if valueMap[colKey] == nil {
+			valueMap[colKey] = make(map[string]string)
+		}
+		canonical := strings.TrimSpace(s.SourceTerm)
+		if canonical == "" {
+			return
+		}
+		for _, term := range s.EffectiveRawTerms() {
+			tKey := strings.ToLower(strings.TrimSpace(term))
+			if tKey != "" {
+				valueMap[colKey][tKey] = canonical
+			}
+			if normKey := NormalizeTerm(term); normKey != "" {
+				valueMap[colKey][normKey] = canonical
+			}
+		}
+	}
+
+	// Global rules first so instansi-specific rules deterministically override them.
+	for _, s := range sugs {
+		if s.InstansiID == nil {
+			indexRule(s)
+		}
+	}
+	for _, s := range sugs {
+		if s.InstansiID != nil {
+			indexRule(s)
+		}
+	}
+	return valueMap, nil
+}
+
+func lookupValueDictionary(valueDict map[string]map[string]string, colKey, rawVal string) (string, bool) {
+	colRules := valueDict[strings.ToLower(strings.TrimSpace(colKey))]
+	if colRules == nil {
+		return "", false
+	}
+	if canonical, ok := colRules[strings.ToLower(strings.TrimSpace(rawVal))]; ok {
+		return canonical, true
+	}
+	if normKey := NormalizeTerm(rawVal); normKey != "" {
+		if canonical, ok := colRules[normKey]; ok {
+			return canonical, true
+		}
+	}
+	return "", false
+}
+
+// LearnValueSuggestions records user-corrected cell values as ai_suggested scope='value'
+// Kamus entries so an admin can review and approve them for future batches.
+func LearnValueSuggestions(ctx context.Context, _ *models.User, batch models.ImportBatch, beforeRaw, afterData map[string]any, cols []models.DataDictionaryColumn) error {
+	if len(beforeRaw) == 0 || len(afterData) == 0 || len(cols) == 0 {
+		return nil
+	}
+
+	colToSource := buildColToSourceMap(batch.ColumnMapping, cols)
+	valueDict, err := loadApprovedValueDictionary(ctx, batch.EntityType, batch.InstansiID)
+	if err != nil {
+		return err
+	}
+
+	for _, col := range cols {
+		oldVal := extractRawColumnValue(beforeRaw, col.ColumnKey, colToSource)
+		newVal := extractAfterColumnValue(afterData, col.ColumnKey, colToSource)
+		if oldVal == "" || newVal == "" || NormalizeTerm(oldVal) == NormalizeTerm(newVal) {
+			continue
+		}
+
+		if kamusVal, ok := lookupValueDictionary(valueDict, col.ColumnKey, oldVal); ok && NormalizeTerm(kamusVal) == NormalizeTerm(newVal) {
+			continue
+		}
+
+		existing, findErr := model.Query[models.SuggestionDictionary]().
+			WhereEq("entity_type", batch.EntityType).
+			WhereEq("scope", models.SuggestionScopeValue).
+			WhereEq("target_column_key", col.ColumnKey).
+			WhereEq("source_term", newVal).
+			WhereEq("instansi_id", batch.InstansiID).
+			First(ctx)
+		if findErr == nil {
+			alreadyPresent := false
+			var terms []string
+			if existing.RawTerms != nil {
+				terms = append(terms, existing.RawTerms.V...)
+			}
+			for _, t := range terms {
+				if NormalizeTerm(t) == NormalizeTerm(oldVal) {
+					alreadyPresent = true
+					break
+				}
+			}
+			if alreadyPresent {
+				continue
+			}
+			terms = append(terms, oldVal)
+			rawJSON := db.NewJSON(terms)
+			_ = model.Update(ctx, &existing, db.Values{
+				"raw_terms": &rawJSON,
+			})
+			continue
+		}
+
+		instansiID := batch.InstansiID
+		rawJSON := db.NewJSON([]string{oldVal})
+		_ = model.Create(ctx, &models.SuggestionDictionary{
+			EntityType:      batch.EntityType,
+			Scope:           models.SuggestionScopeValue,
+			TargetColumnKey: col.ColumnKey,
+			SourceTerm:      newVal,
+			RawTerms:        &rawJSON,
+			InstansiID:      &instansiID,
+			Status:          models.SuggestionAISuggested,
+		})
+	}
+
+	return nil
+}
+
+func extractAfterColumnValue(after map[string]any, colKey string, colToSource map[string]string) string {
+	if v, exists := after[colKey]; exists && v != nil {
+		if s := strings.TrimSpace(fmt.Sprint(v)); s != "" {
+			return s
+		}
+	}
+	if srcKey, ok := colToSource[colKey]; ok {
+		if v, exists := after[srcKey]; exists && v != nil {
+			return strings.TrimSpace(fmt.Sprint(v))
+		}
+	}
+	return ""
 }
 
 func extractRawColumnValue(raw map[string]any, colKey string, colToSource map[string]string) string {
@@ -575,4 +778,93 @@ func matchFieldValue(relField, idStr, code, name, lowerVal string) bool {
 	default:
 		return (code != "" && strings.ToLower(code) == lowerVal) || (name != "" && strings.ToLower(name) == lowerVal)
 	}
+}
+
+func suggestReferenceValue(refs batchReferenceTables, instansiID int64, col models.DataDictionaryColumn, rawVal string) string {
+	if col.RelationTarget == nil {
+		return ""
+	}
+	relTarget := strings.ToLower(strings.TrimSpace(*col.RelationTarget))
+	if relTarget == "" {
+		return ""
+	}
+	relField := RelationField(col)
+	if relField != "" && relField != "id" && relField != "code" && relField != "name" {
+		return ""
+	}
+
+	candidates := collectReferenceCandidates(refs, instansiID, relTarget, relField)
+	if len(candidates) == 0 {
+		return ""
+	}
+
+	lowerRaw := strings.ToLower(strings.TrimSpace(rawVal))
+	bestScore := 0.0
+	bestVal := ""
+	for _, cand := range candidates {
+		score := NormalizedLevenshtein(lowerRaw, strings.ToLower(strings.TrimSpace(cand)))
+		if score >= 0.55 && score > bestScore {
+			bestScore = score
+			bestVal = cand
+		}
+	}
+	return bestVal
+}
+
+func collectReferenceCandidates(refs batchReferenceTables, instansiID int64, relTarget, relField string) []string {
+	var out []string
+	appendForRecord := func(idStr, code, name string) {
+		switch relField {
+		case "id":
+			out = append(out, idStr)
+		case "code":
+			if strings.TrimSpace(code) != "" {
+				out = append(out, code)
+			}
+		case "name":
+			if strings.TrimSpace(name) != "" {
+				out = append(out, name)
+			}
+		default:
+			if strings.TrimSpace(code) != "" {
+				out = append(out, code)
+			}
+			if strings.TrimSpace(name) != "" {
+				out = append(out, name)
+			}
+		}
+	}
+
+	switch relTarget {
+	case "divisi":
+		for _, d := range refs.divisis {
+			if d.InstansiID != instansiID {
+				continue
+			}
+			appendForRecord(strconv.FormatInt(d.ID, 10), d.Code, d.Name)
+		}
+	case "tenant":
+		for _, t := range refs.tenants {
+			if t.InstansiID != nil && *t.InstansiID != instansiID {
+				continue
+			}
+			code := ""
+			if t.Code != nil {
+				code = *t.Code
+			}
+			appendForRecord(strconv.FormatInt(t.ID, 10), code, t.Name)
+		}
+	case "kavling":
+		for _, k := range refs.kavlings {
+			if k.InstansiID != nil && *k.InstansiID != instansiID {
+				continue
+			}
+			name := ""
+			if k.Name != nil {
+				name = *k.Name
+			}
+			appendForRecord(strconv.FormatInt(k.ID, 10), k.Code, name)
+		}
+	}
+	return out
 }

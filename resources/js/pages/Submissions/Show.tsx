@@ -4,17 +4,18 @@ import {
     ArrowLeft,
     ArrowRight,
     Check,
+    CheckCheck,
     CheckCircle2,
     ChevronDown,
     ChevronUp,
     FileCheck2,
     FileSpreadsheet,
+    Lightbulb,
     Loader2,
     RotateCcw,
     Save,
     Search,
     Send,
-    Sparkles,
     Trash2,
     Upload,
     Wand2,
@@ -64,6 +65,7 @@ interface SubmissionsShowProps {
     columnDetections?: ColumnDetection[] | null;
     mapping_warnings?: string[];
     template_mismatch?: boolean;
+    refOptions?: Record<string, string[]>;
 }
 
 const DETECTION_BADGES: Record<
@@ -148,6 +150,49 @@ function stringSimilarity(rawA: string, rawB: string): number {
 
 function computeHeaderSimilarity(header: string, col: DataDictionaryColumn): number {
     return Math.max(stringSimilarity(header, col.display_label), stringSimilarity(header, col.column_key));
+}
+
+function findBestRefSuggestion(val: string, candidates?: string[]): string {
+    const trimmed = val.trim();
+    if (!trimmed || !candidates?.length) return '';
+
+    const lower = trimmed.toLowerCase();
+    if (candidates.some((cand) => cand.trim().toLowerCase() === lower)) {
+        return '';
+    }
+
+    let bestCand = '';
+    let bestScore = 0;
+    for (const cand of candidates) {
+        const score = stringSimilarity(trimmed, cand);
+        if (score > bestScore) {
+            bestScore = score;
+            bestCand = cand;
+        }
+    }
+
+    return bestScore >= 0.55 ? bestCand : '';
+}
+
+function normalizeSuggestionValue(val: unknown): string {
+    if (typeof val === 'string') return val.trim() !== '' ? val : '';
+    if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+    return '';
+}
+
+function resolveCellSuggestion(
+    row: SubmissionRow,
+    col: DataDictionaryColumn,
+    cellKey: string,
+    currentVal: string,
+    colErr: string | null,
+    candidates?: string[],
+): string {
+    const dbSuggestion =
+        normalizeSuggestionValue(row.suggested_data?.[col.column_key]) ||
+        normalizeSuggestionValue(row.suggested_data?.[cellKey]);
+    if (dbSuggestion) return dbSuggestion;
+    return colErr ? findBestRefSuggestion(currentVal, candidates) : '';
 }
 
 function formatPreviewByColumn(value: string, col?: DataDictionaryColumn): string | null {
@@ -241,6 +286,19 @@ function validateCellLive(value: string, col: DataDictionaryColumn): string | nu
     }
 }
 
+function validateCellWithRef(value: string, col: DataDictionaryColumn, colRefOptions: string[]): string | null {
+    const liveErr = validateCellLive(value, col);
+    if (liveErr) return liveErr;
+    const trimmed = value.trim();
+    if (trimmed !== '' && colRefOptions.length > 0) {
+        const lower = trimmed.toLowerCase();
+        if (!colRefOptions.some((v) => v.toLowerCase() === lower)) {
+            return 'Tidak ada di daftar referensi.';
+        }
+    }
+    return null;
+}
+
 function partitionRowErrors(
     errs: SubmissionRow['validation_errors'],
     columns: DataDictionaryColumn[],
@@ -319,6 +377,7 @@ export default function Show({
     rows,
     columnDetections,
     template_mismatch = false,
+    refOptions = {},
 }: SubmissionsShowProps) {
     const { props } = usePage<SharedProps>();
     const canSubmit = Boolean(props.auth?.can?.submitData);
@@ -364,6 +423,7 @@ export default function Show({
     const [colSearch, setColSearch] = useState('');
     const [rowEdits, setRowEdits] = useState<Record<number, Record<string, string>>>(() => buildInitialRowEdits(rows));
     const [dismissedSuggestions, setDismissedSuggestions] = useState<Record<string, boolean>>({});
+    const [appliedSuggestions, setAppliedSuggestions] = useState<Record<string, boolean>>({});
     const [applyAllDialogOpen, setApplyAllDialogOpen] = useState(false);
     const [submitDialogOpen, setSubmitDialogOpen] = useState(false);
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -769,30 +829,101 @@ export default function Show({
         });
     };
 
-    const acceptAllValueSuggestions = () => {
-        setRowEdits((prev) => {
-            const next: Record<number, Record<string, string>> = { ...prev };
-            for (const row of rows) {
-                const current = { ...next[row.id] };
-                const suggestions = row.suggested_data ?? {};
-                for (const [key, suggestedVal] of Object.entries(suggestions)) {
-                    if (suggestedVal !== undefined && suggestedVal !== null && String(suggestedVal).trim() !== '') {
-                        const mappedHeader = headerByColumnKey[key];
-                        const targetKey =
-                            mappedHeader && (mappedHeader in (row.raw_data ?? {}) || mappedHeader in current)
-                                ? mappedHeader
-                                : key;
-                        current[targetKey] = String(suggestedVal);
-                    }
+    const availableSuggestionsCount = useMemo(() => {
+        let count = 0;
+        for (const row of rows) {
+            const currentEdits = rowEdits[row.id] ?? {};
+            const { byColumnKey } = partitionRowErrors(row.validation_errors, columns, headerByColumnKey);
+            for (const col of columns) {
+                const mappedHeader = headerByColumnKey[col.column_key];
+                const cellKey =
+                    mappedHeader && (mappedHeader in (row.raw_data ?? {}) || mappedHeader in currentEdits)
+                        ? mappedHeader
+                        : col.column_key;
+                const editedVal = currentEdits[cellKey] ?? formatCellValue(row.raw_data?.[cellKey]);
+                const suggestedVal = resolveCellSuggestion(
+                    row,
+                    col,
+                    cellKey,
+                    editedVal,
+                    byColumnKey[col.column_key] ?? null,
+                    refOptions?.[col.column_key],
+                );
+                if (suggestedVal !== '' && suggestedVal !== editedVal) {
+                    count++;
                 }
-                next[row.id] = current;
             }
-            return next;
-        });
+        }
+        return count;
+    }, [rows, rowEdits, columns, headerByColumnKey, refOptions]);
+
+    const acceptAllValueSuggestions = () => {
+        const next: Record<number, Record<string, string>> = { ...rowEdits };
+        const newlyApplied: Record<string, boolean> = {};
+        for (const row of rows) {
+            const current = { ...next[row.id] };
+            const suggestions = row.suggested_data ?? {};
+            const appliedKeys = new Set<string>();
+            for (const [key, suggestedVal] of Object.entries(suggestions)) {
+                if (suggestedVal !== undefined && suggestedVal !== null && String(suggestedVal).trim() !== '') {
+                    const mappedHeader = headerByColumnKey[key];
+                    const targetKey =
+                        mappedHeader && (mappedHeader in (row.raw_data ?? {}) || mappedHeader in current)
+                            ? mappedHeader
+                            : key;
+                    current[targetKey] = String(suggestedVal);
+                    newlyApplied[`${row.id}:${targetKey}`] = true;
+                    appliedKeys.add(key);
+                    appliedKeys.add(targetKey);
+                }
+            }
+
+            const { byColumnKey } = partitionRowErrors(row.validation_errors, columns, headerByColumnKey);
+            for (const col of columns) {
+                const colErr = byColumnKey[col.column_key] ?? null;
+                if (!colErr) continue;
+                const mappedHeader = headerByColumnKey[col.column_key];
+                const targetKey =
+                    mappedHeader && (mappedHeader in (row.raw_data ?? {}) || mappedHeader in current)
+                        ? mappedHeader
+                        : col.column_key;
+                if (
+                    appliedKeys.has(col.column_key) ||
+                    appliedKeys.has(targetKey) ||
+                    (mappedHeader && appliedKeys.has(mappedHeader))
+                ) {
+                    continue;
+                }
+                const currentVal = current[targetKey] ?? formatCellValue(row.raw_data?.[targetKey]);
+                const fallback = resolveCellSuggestion(
+                    row,
+                    col,
+                    targetKey,
+                    currentVal,
+                    colErr,
+                    refOptions?.[col.column_key],
+                );
+                if (fallback) {
+                    current[targetKey] = fallback;
+                    newlyApplied[`${row.id}:${targetKey}`] = true;
+                }
+            }
+
+            next[row.id] = current;
+        }
+        setRowEdits(next);
+        if (Object.keys(newlyApplied).length > 0) {
+            setAppliedSuggestions((prev) => ({ ...prev, ...newlyApplied }));
+        }
         setApplyAllDialogOpen(false);
     };
 
-    const updateCellEdit = (rowId: number, key: string, value: string) => {
+    const acceptSuggestion = (rowId: number, key: string, suggestedVal: string) => {
+        updateCellEdit(rowId, key, suggestedVal, true);
+        setAppliedSuggestions((prev) => ({ ...prev, [`${rowId}:${key}`]: true }));
+    };
+
+    const updateCellEdit = (rowId: number, key: string, value: string, keepApplied = false) => {
         setRowEdits((prev) => ({
             ...prev,
             [rowId]: {
@@ -800,6 +931,17 @@ export default function Show({
                 [key]: value,
             },
         }));
+        if (!keepApplied) {
+            const suggestionKey = `${rowId}:${key}`;
+            setAppliedSuggestions((prev) => {
+                if (!prev[suggestionKey]) {
+                    return prev;
+                }
+                const next = { ...prev };
+                delete next[suggestionKey];
+                return next;
+            });
+        }
     };
 
     const saveSingleRow = (row: SubmissionRow) => {
@@ -810,6 +952,18 @@ export default function Show({
                 { raw_data: rowEdits[row.id] ?? {} },
                 {
                     preserveScroll: true,
+                    onSuccess: () => {
+                        const prefix = `${row.id}:`;
+                        setAppliedSuggestions((prev) => {
+                            const next: Record<string, boolean> = {};
+                            for (const [k, v] of Object.entries(prev)) {
+                                if (!k.startsWith(prefix)) {
+                                    next[k] = v;
+                                }
+                            }
+                            return next;
+                        });
+                    },
                     onFinish: () => setSavingRowId(null),
                 },
             );
@@ -1254,7 +1408,7 @@ export default function Show({
                                                     onClick={requestAISuggestions}
                                                     disabled={suggestingAI}
                                                 >
-                                                    <Sparkles className="size-4" />
+                                                    <Lightbulb className="size-4" />
                                                     {suggestingAI ? 'Mencari Saran...' : 'Cari Saran Otomatis'}
                                                 </Button>
                                             </div>
@@ -1470,10 +1624,11 @@ export default function Show({
                                             <Button
                                                 size="sm"
                                                 variant="secondary"
+                                                disabled={availableSuggestionsCount === 0}
                                                 onClick={() => setApplyAllDialogOpen(true)}
                                             >
-                                                <Sparkles className="size-4" />
-                                                Terapkan Semua Saran
+                                                <CheckCheck className="size-4" />
+                                                Terapkan Semua Saran ({availableSuggestionsCount})
                                             </Button>
                                         )}
                                     </div>
@@ -1578,6 +1733,77 @@ export default function Show({
                                                                     columns,
                                                                     headerByColumnKey,
                                                                 );
+                                                            const cellStates = Object.fromEntries(
+                                                                columns.map((col) => {
+                                                                    const mappedHeader =
+                                                                        headerByColumnKey[col.column_key];
+                                                                    const cellKey =
+                                                                        mappedHeader &&
+                                                                        (mappedHeader in (row.raw_data ?? {}) ||
+                                                                            mappedHeader in currentEdits)
+                                                                            ? mappedHeader
+                                                                            : col.column_key;
+                                                                    const originalVal = formatCellValue(
+                                                                        row.raw_data?.[cellKey],
+                                                                    );
+                                                                    const editedVal =
+                                                                        currentEdits[cellKey] ?? originalVal;
+                                                                    const isModified = editedVal !== originalVal;
+                                                                    const colErr = byColumnKey[col.column_key] ?? null;
+                                                                    const colRefOptions =
+                                                                        refOptions?.[col.column_key] ?? [];
+                                                                    const suggestedVal = resolveCellSuggestion(
+                                                                        row,
+                                                                        col,
+                                                                        cellKey,
+                                                                        editedVal,
+                                                                        colErr,
+                                                                        refOptions?.[col.column_key],
+                                                                    );
+                                                                    const liveError = isEditable
+                                                                        ? validateCellWithRef(
+                                                                              editedVal,
+                                                                              col,
+                                                                              colRefOptions,
+                                                                          )
+                                                                        : null;
+                                                                    const cellError = isModified
+                                                                        ? liveError
+                                                                        : (colErr ?? liveError);
+                                                                    return [
+                                                                        col.column_key,
+                                                                        {
+                                                                            cellKey,
+                                                                            originalVal,
+                                                                            editedVal,
+                                                                            isModified,
+                                                                            colErr,
+                                                                            colRefOptions,
+                                                                            suggestedVal,
+                                                                            cellError,
+                                                                        },
+                                                                    ];
+                                                                }),
+                                                            );
+                                                            const erroredCols = columns.filter((col) =>
+                                                                Boolean(byColumnKey[col.column_key]),
+                                                            );
+                                                            const hasAnyEdit = columns.some(
+                                                                (col) => cellStates[col.column_key].isModified,
+                                                            );
+                                                            const hasAnyCellError = columns.some(
+                                                                (col) => cellStates[col.column_key].cellError !== null,
+                                                            );
+                                                            const isRowLocallyFixed =
+                                                                isFlagged &&
+                                                                unmappedRowErrors.length === 0 &&
+                                                                !hasAnyCellError &&
+                                                                (erroredCols.length > 0
+                                                                    ? erroredCols.every(
+                                                                          (col) =>
+                                                                              cellStates[col.column_key].isModified,
+                                                                      )
+                                                                    : hasAnyEdit);
 
                                                             return (
                                                                 <tr
@@ -1587,7 +1813,10 @@ export default function Show({
                                                                     }}
                                                                     className={cn(
                                                                         'align-top transition-colors hover:bg-muted/20',
-                                                                        isFlagged && 'bg-destructive/5',
+                                                                        isFlagged &&
+                                                                            (isRowLocallyFixed
+                                                                                ? 'bg-amber-50/40 dark:bg-amber-950/15'
+                                                                                : 'bg-destructive/5'),
                                                                     )}
                                                                 >
                                                                     <td className="sticky left-0 z-10 w-14 whitespace-nowrap bg-background px-3 py-2.5 font-mono font-semibold text-muted-foreground">
@@ -1599,12 +1828,16 @@ export default function Show({
                                                                                 variant={
                                                                                     row.validation_status === 'valid'
                                                                                         ? 'success'
-                                                                                        : 'destructive'
+                                                                                        : isRowLocallyFixed
+                                                                                          ? 'warning'
+                                                                                          : 'destructive'
                                                                                 }
                                                                             >
                                                                                 {row.validation_status === 'valid'
                                                                                     ? 'Sudah Sesuai'
-                                                                                    : 'Perlu Diperbaiki'}
+                                                                                    : isRowLocallyFixed
+                                                                                      ? 'Siap Dicek / Belum Disimpan'
+                                                                                      : 'Perlu Diperbaiki'}
                                                                             </Badge>
                                                                             {row.value_confirmed && (
                                                                                 <Badge variant="outline">
@@ -1644,34 +1877,26 @@ export default function Show({
                                                                             )}
                                                                     </td>
                                                                     {visibleColumns.map((col) => {
-                                                                        const mappedHeader =
-                                                                            headerByColumnKey[col.column_key];
-                                                                        const cellKey =
-                                                                            mappedHeader &&
-                                                                            (mappedHeader in (row.raw_data ?? {}) ||
-                                                                                mappedHeader in currentEdits)
-                                                                                ? mappedHeader
-                                                                                : col.column_key;
-                                                                        const originalVal = formatCellValue(
-                                                                            row.raw_data?.[cellKey],
-                                                                        );
-                                                                        const suggestedVal =
-                                                                            row.suggested_data?.[col.column_key] ??
-                                                                            row.suggested_data?.[cellKey] ??
-                                                                            '';
-                                                                        const editedVal =
-                                                                            currentEdits[cellKey] ?? originalVal;
+                                                                        const {
+                                                                            cellKey,
+                                                                            originalVal,
+                                                                            editedVal,
+                                                                            isModified,
+                                                                            colRefOptions,
+                                                                            suggestedVal,
+                                                                            cellError,
+                                                                        } = cellStates[col.column_key];
                                                                         const suggestionKey = `${row.id}:${cellKey}`;
+                                                                        const isSuggestionApplied =
+                                                                            Boolean(
+                                                                                appliedSuggestions[suggestionKey],
+                                                                            ) &&
+                                                                            suggestedVal !== '' &&
+                                                                            editedVal === suggestedVal;
                                                                         const hasSuggestion =
                                                                             suggestedVal !== '' &&
                                                                             suggestedVal !== editedVal &&
                                                                             !dismissedSuggestions[suggestionKey];
-                                                                        const colErr =
-                                                                            byColumnKey[col.column_key] ?? null;
-                                                                        const liveError = isEditable
-                                                                            ? validateCellLive(editedVal, col)
-                                                                            : null;
-                                                                        const cellError = liveError ?? colErr;
                                                                         const formattedPreview = formatPreviewByColumn(
                                                                             editedVal,
                                                                             col,
@@ -1685,8 +1910,22 @@ export default function Show({
                                                                                 <div className="space-y-1">
                                                                                     <Input
                                                                                         disabled={!isEditable}
+                                                                                        list={
+                                                                                            Boolean(
+                                                                                                col.relation_target,
+                                                                                            ) &&
+                                                                                            (refOptions?.[
+                                                                                                col.column_key
+                                                                                            ]?.length ?? 0) > 0
+                                                                                                ? `ref-list-${col.column_key}`
+                                                                                                : undefined
+                                                                                        }
                                                                                         className={cn(
                                                                                             'h-8 font-mono text-xs',
+                                                                                            (isModified ||
+                                                                                                isSuggestionApplied) &&
+                                                                                                !cellError &&
+                                                                                                'border-amber-400 bg-amber-50/40 dark:bg-amber-950/20',
                                                                                             cellError &&
                                                                                                 'border-destructive focus-visible:ring-destructive',
                                                                                         )}
@@ -1711,28 +1950,78 @@ export default function Show({
                                                                                         </p>
                                                                                     )}
 
+                                                                                    {cellError &&
+                                                                                        isEditable &&
+                                                                                        col.relation_target &&
+                                                                                        colRefOptions.length > 0 && (
+                                                                                            <select
+                                                                                                aria-label={`Pilih nilai referensi ${col.display_label}`}
+                                                                                                className="h-7 w-full rounded border border-input bg-background px-1.5 text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                                                                                                value=""
+                                                                                                onChange={(e) => {
+                                                                                                    if (
+                                                                                                        e.target.value
+                                                                                                    ) {
+                                                                                                        updateCellEdit(
+                                                                                                            row.id,
+                                                                                                            cellKey,
+                                                                                                            e.target
+                                                                                                                .value,
+                                                                                                        );
+                                                                                                    }
+                                                                                                }}
+                                                                                            >
+                                                                                                <option value="">
+                                                                                                    Pilih nilai
+                                                                                                    referensi...
+                                                                                                </option>
+                                                                                                {colRefOptions.map(
+                                                                                                    (opt) => (
+                                                                                                        <option
+                                                                                                            key={opt}
+                                                                                                            value={opt}
+                                                                                                        >
+                                                                                                            {opt}
+                                                                                                        </option>
+                                                                                                    ),
+                                                                                                )}
+                                                                                            </select>
+                                                                                        )}
+
                                                                                     {editedVal !== originalVal && (
                                                                                         <div className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground">
                                                                                             <span className="truncate font-mono">
                                                                                                 Asli:{' '}
                                                                                                 {originalVal || '—'}
                                                                                             </span>
-                                                                                            {isEditable && (
-                                                                                                <button
-                                                                                                    type="button"
-                                                                                                    title="Kembalikan ke Nilai Asli"
-                                                                                                    className="inline-flex shrink-0 items-center text-muted-foreground hover:text-foreground"
-                                                                                                    onClick={() =>
-                                                                                                        updateCellEdit(
-                                                                                                            row.id,
-                                                                                                            cellKey,
-                                                                                                            originalVal,
-                                                                                                        )
-                                                                                                    }
-                                                                                                >
-                                                                                                    <RotateCcw className="size-3" />
-                                                                                                </button>
-                                                                                            )}
+                                                                                            <div className="flex shrink-0 items-center gap-1">
+                                                                                                {!cellError && (
+                                                                                                    <Badge
+                                                                                                        variant="warning"
+                                                                                                        className="px-1.5 py-0 text-[10px]"
+                                                                                                    >
+                                                                                                        {isSuggestionApplied
+                                                                                                            ? 'Saran diterapkan'
+                                                                                                            : 'Diubah • Belum disimpan'}
+                                                                                                    </Badge>
+                                                                                                )}
+                                                                                                {isEditable && (
+                                                                                                    <button
+                                                                                                        type="button"
+                                                                                                        title="Kembalikan ke Nilai Asli"
+                                                                                                        className="inline-flex shrink-0 items-center text-muted-foreground hover:text-foreground"
+                                                                                                        onClick={() =>
+                                                                                                            updateCellEdit(
+                                                                                                                row.id,
+                                                                                                                cellKey,
+                                                                                                                originalVal,
+                                                                                                            )
+                                                                                                        }
+                                                                                                    >
+                                                                                                        <RotateCcw className="size-3" />
+                                                                                                    </button>
+                                                                                                )}
+                                                                                            </div>
                                                                                         </div>
                                                                                     )}
 
@@ -1755,7 +2044,7 @@ export default function Show({
                                                                                                     type="button"
                                                                                                     className="rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-sky-700"
                                                                                                     onClick={() =>
-                                                                                                        updateCellEdit(
+                                                                                                        acceptSuggestion(
                                                                                                             row.id,
                                                                                                             cellKey,
                                                                                                             suggestedVal,
@@ -1811,6 +2100,19 @@ export default function Show({
                                                     )}
                                                 </tbody>
                                             </table>
+                                            {visibleColumns.map((col) => {
+                                                const opts = refOptions?.[col.column_key];
+                                                if (!col.relation_target || (opts?.length ?? 0) === 0) {
+                                                    return null;
+                                                }
+                                                return (
+                                                    <datalist key={col.column_key} id={`ref-list-${col.column_key}`}>
+                                                        {opts.map((opt) => (
+                                                            <option key={opt} value={opt} />
+                                                        ))}
+                                                    </datalist>
+                                                );
+                                            })}
                                         </div>
                                     )}
                                 </CardContent>

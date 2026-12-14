@@ -308,6 +308,32 @@ func DownloadTemplate(r *web.Request) *web.Response {
 }
 
 func loadTemplateRefOptions(ctx context.Context, user *models.User, cols []models.DataDictionaryColumn) (map[string][]string, error) {
+	var instansiID *int64
+	if user != nil && user.InstansiID != nil {
+		instansiID = user.InstansiID
+	}
+	return loadTemplateRefOptionsForInstansi(ctx, instansiID, cols)
+}
+
+func loadTemplateRefOptionsByColumnKey(ctx context.Context, instansiID *int64, cols []models.DataDictionaryColumn) (map[string][]string, error) {
+	byTarget, err := loadTemplateRefOptionsForInstansi(ctx, instansiID, cols)
+	if err != nil || len(byTarget) == 0 {
+		return nil, err
+	}
+	out := make(map[string][]string)
+	for _, col := range cols {
+		if col.RelationTarget == nil {
+			continue
+		}
+		rel := strings.ToLower(strings.TrimSpace(*col.RelationTarget))
+		if opts := byTarget[rel]; len(opts) > 0 {
+			out[col.ColumnKey] = opts
+		}
+	}
+	return out, nil
+}
+
+func loadTemplateRefOptionsForInstansi(ctx context.Context, instansiID *int64, cols []models.DataDictionaryColumn) (map[string][]string, error) {
 	needed := make(map[string]bool)
 	relFieldByTarget := make(map[string]string)
 	for _, col := range cols {
@@ -323,11 +349,6 @@ func loadTemplateRefOptions(ctx context.Context, user *models.User, cols []model
 	}
 	if len(needed) == 0 {
 		return nil, nil
-	}
-
-	var instansiID *int64
-	if user != nil && user.InstansiID != nil {
-		instansiID = user.InstansiID
 	}
 
 	out := make(map[string][]string, len(needed))
@@ -976,6 +997,12 @@ func Show(r *web.Request) *web.Response {
 		detections = actions.DetectColumns(r, batch.EntityType, &instansiID, batch.SourceHeaders.V, cols)
 	}
 
+	instansiID := batch.InstansiID
+	refOptions, err := loadTemplateRefOptionsByColumnKey(r, &instansiID, cols)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	return inertia.Render("Submissions/Show", inertia.Props{
 		"batch":             batch,
 		"columns":           cols,
@@ -983,6 +1010,7 @@ func Show(r *web.Request) *web.Response {
 		"columnDetections":  detections,
 		"mapping_warnings":  mappingWarnings,
 		"template_mismatch": templateMismatch,
+		"refOptions":        refOptions,
 	})
 }
 
@@ -1074,6 +1102,12 @@ func ConfirmValues(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	type learnedRowPair struct {
+		before map[string]any
+		after  map[string]any
+	}
+	var learnedPairs []learnedRowPair
+
 	err = db.Transaction(r, func(ctx context.Context) error {
 		for _, item := range form.Rows {
 			row, findErr := model.Query[models.SubmissionRow]().
@@ -1084,6 +1118,7 @@ func ConfirmValues(r *web.Request) *web.Response {
 				continue
 			}
 
+			beforeRaw := maps.Clone(row.RawData.V)
 			raw := maps.Clone(row.RawData.V)
 			if raw == nil {
 				raw = make(map[string]any)
@@ -1102,11 +1137,17 @@ func ConfirmValues(r *web.Request) *web.Response {
 			}); err != nil {
 				return err
 			}
+			learnedPairs = append(learnedPairs, learnedRowPair{before: beforeRaw, after: raw})
 		}
 		return nil
 	})
 	if err != nil {
 		return web.Fail(err)
+	}
+
+	actor := models.CurrentUser(r)
+	for _, pair := range learnedPairs {
+		_ = actions.LearnValueSuggestions(r, actor, batch, pair.before, pair.after, cols)
 	}
 
 	if err := actions.ValidateBatchRows(r, &batch, cols); err != nil {
@@ -1271,6 +1312,7 @@ func UpdateRow(r *web.Request) *web.Response {
 		return web.Invalid("raw_data", "Hanya batch berstatus draf yang barisnya dapat diubah.")
 	}
 
+	beforeRaw := maps.Clone(row.RawData.V)
 	if err := model.Update(r, &row, db.Values{
 		"raw_data": db.NewJSON(maps.Clone(form.RawData)),
 	}); err != nil {
@@ -1281,6 +1323,8 @@ func UpdateRow(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+
+	_ = actions.LearnValueSuggestions(r, models.CurrentUser(r), batch, beforeRaw, form.RawData, cols)
 
 	if err := actions.ValidateBatchRows(r, &batch, cols); err != nil {
 		return web.Fail(err)
@@ -1326,6 +1370,22 @@ func Submit(r *web.Request) *web.Response {
 	}
 
 	actor := models.CurrentUser(r)
+	if cols, colErr := loadTemplateColumns(r, batch.TemplateID); colErr == nil && len(cols) > 0 {
+		if rows, rowErr := model.Query[models.SubmissionRow]().WhereEq("batch_id", batch.ID).Get(r); rowErr == nil {
+			for _, row := range rows {
+				afterData := make(map[string]any)
+				if row.NormalizedData != nil {
+					maps.Copy(afterData, row.NormalizedData.V)
+				}
+				if row.SensitiveData != nil {
+					maps.Copy(afterData, row.SensitiveData.V)
+				}
+				if len(afterData) > 0 {
+					_ = actions.LearnValueSuggestions(r, actor, batch, row.RawData.V, afterData, cols)
+				}
+			}
+		}
+	}
 	_ = actions.RecordAudit(r, actor, "import_batch.submitted", "import_batch", &batch.ID, nil, map[string]any{
 		"entity_type":  batch.EntityType,
 		"period_month": batch.PeriodMonth,

@@ -360,7 +360,11 @@ func applyTemplateDropdowns(f *excelize.File, targetSheet string, cols []models.
 		keyToRange[item.key] = fmt.Sprintf("'%s'!$%s$2:$%s$%d", refSheet, refColName, refColName, len(item.options)+1)
 	}
 
-	for colIdx, key := range colSqrefKey {
+	for colIdx := range cols {
+		key, ok := colSqrefKey[colIdx]
+		if !ok {
+			continue
+		}
 		colName, err := excelize.ColumnNumberToName(colIdx + 1)
 		if err != nil {
 			return err

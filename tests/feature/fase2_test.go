@@ -567,20 +567,63 @@ func TestDependencySafePartialPublish(t *testing.T) {
 		u.InstansiID = &instansi.ID
 	})
 
-	seedTenantTemplate(t, client, &instansi.ID)
-	seedAsetTemplate(t, client, &instansi.ID)
-
-	if err := model.Create(client.Context(), &models.Tenant{
+	tplLokasi := models.DataDictionaryTemplate{
+		EntityType: models.EntityLokasi,
+		Version:    1,
+		Name:       "Template Lokasi v1",
 		InstansiID: &instansi.ID,
-		Code:       new("TNT-UNPUB"),
-		Name:       "Tenant Unpub",
 		IsActive:   true,
-	}); err != nil {
-		t.Fatalf("create tenant ref: %v", err)
+	}
+	if err := model.Create(client.Context(), &tplLokasi); err != nil {
+		t.Fatalf("create lokasi template: %v", err)
 	}
 
-	csvContent := "kode_aset,nama_aset,kode_tenant\n" +
-		"AST-001,Gedung Utama,TNT-UNPUB\n" +
+	tplAset := models.DataDictionaryTemplate{
+		EntityType: models.EntityAset,
+		Version:    1,
+		Name:       "Template Aset Lokasi v1",
+		InstansiID: &instansi.ID,
+		IsActive:   true,
+	}
+	if err := model.Create(client.Context(), &tplAset); err != nil {
+		t.Fatalf("create aset template: %v", err)
+	}
+	relLokasi := models.EntityLokasi
+	asetCols := []models.DataDictionaryColumn{
+		{
+			TemplateID:   tplAset.ID,
+			ColumnKey:    "kode_aset",
+			DisplayLabel: "Kode Aset",
+			DataType:     models.ColumnTypeString,
+			IsRequired:   true,
+			IsUniqueKey:  true,
+			SortOrder:    1,
+		},
+		{
+			TemplateID:   tplAset.ID,
+			ColumnKey:    "nama_aset",
+			DisplayLabel: "Nama Aset",
+			DataType:     models.ColumnTypeString,
+			IsRequired:   true,
+			SortOrder:    2,
+		},
+		{
+			TemplateID:     tplAset.ID,
+			ColumnKey:      "kode_lokasi",
+			DisplayLabel:   "Kode Lokasi",
+			DataType:       models.ColumnTypeString,
+			RelationTarget: &relLokasi,
+			SortOrder:      3,
+		},
+	}
+	for i := range asetCols {
+		if err := model.Create(client.Context(), &asetCols[i]); err != nil {
+			t.Fatalf("create aset column %s: %v", asetCols[i].ColumnKey, err)
+		}
+	}
+
+	csvContent := "kode_aset,nama_aset,kode_lokasi\n" +
+		"AST-001,Gedung Utama,LOK-UNPUB\n" +
 		"AST-002,Lapangan Parkir,\n"
 
 	client.ActingAs(&picDivisi).
@@ -608,7 +651,7 @@ func TestDependencySafePartialPublish(t *testing.T) {
 		Post(fmt.Sprintf("/submissions/%d/submit", batch.ID), nil).
 		AssertRedirectBackWithoutErrors()
 
-	// Partial publish: AST-002 publishes, AST-001 blocked on unpublished tenant TNT-UNPUB
+	// Partial publish: AST-002 publishes, AST-001 blocked on unpublished lokasi LOK-UNPUB
 	client.ActingAs(&picMaster).
 		From("/reconciliation").
 		Post(fmt.Sprintf("/reconciliation/batches/%d/publish-clean", batch.ID), nil).
@@ -644,29 +687,29 @@ func TestDependencySafePartialPublish(t *testing.T) {
 		"target_type": "submission_row",
 	})
 
-	// Direct single-row publish of AST-001 also fails while TNT-UNPUB is unpublished
+	// Direct single-row publish of AST-001 also fails while LOK-UNPUB is unpublished
 	client.ActingAs(&picMaster).
 		From("/reconciliation").
 		Post(fmt.Sprintf("/reconciliation/rows/%d/publish", blockedRow.ID), nil).
 		AssertRedirectBackWithErrors("publish")
 
-	// Now publish parent tenant TNT-UNPUB
-	parentTenant := models.MasterRecord{
+	// Now publish parent lokasi LOK-UNPUB
+	parentLokasi := models.MasterRecord{
 		InstansiID: instansi.ID,
-		EntityType: models.EntityTenant,
-		MasterCode: "TNT-UNPUB",
-		Name:       "PT Induk Terbit",
+		EntityType: models.EntityLokasi,
+		MasterCode: "LOK-UNPUB",
+		Name:       "Lokasi Induk Terbit",
 		Attributes: db.NewJSON(map[string]any{
-			"kode_tenant": "TNT-UNPUB",
-			"nama_tenant": "PT Induk Terbit",
+			"kode_lokasi": "LOK-UNPUB",
+			"nama_lokasi": "Lokasi Induk Terbit",
 		}),
 		Status: models.MasterPublished,
 	}
-	if err := model.Create(client.Context(), &parentTenant); err != nil {
-		t.Fatalf("create parent tenant: %v", err)
+	if err := model.Create(client.Context(), &parentLokasi); err != nil {
+		t.Fatalf("create parent lokasi: %v", err)
 	}
 
-	// Re-run batch publish: AST-001 now publishes and links to parentTenant
+	// Re-run batch publish: AST-001 now publishes and links to parentLokasi
 	client.ActingAs(&picMaster).
 		From("/reconciliation").
 		Post(fmt.Sprintf("/reconciliation/batches/%d/publish-clean", batch.ID), nil).
@@ -676,7 +719,7 @@ func TestDependencySafePartialPublish(t *testing.T) {
 		"instansi_id":      instansi.ID,
 		"entity_type":      models.EntityAset,
 		"master_code":      "AST-001",
-		"parent_master_id": parentTenant.ID,
+		"parent_master_id": parentLokasi.ID,
 		"status":           models.MasterPublished,
 	})
 	client.AssertDatabaseHas("import_batches", db.Values{
