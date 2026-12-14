@@ -252,9 +252,11 @@ func StoreTemplate(r *web.Request) *web.Response {
 
 	instansiID := form.InstansiID
 	if instansiID == nil {
-		if defaultID, err := actions.DefaultSIERInstansiID(r); err == nil {
-			instansiID = &defaultID
+		defaultID, err := actions.DefaultSIERInstansiID(r)
+		if err != nil {
+			return web.Invalid("instansi_id", err.Error())
 		}
+		instansiID = &defaultID
 	}
 
 	tpl := models.DataDictionaryTemplate{

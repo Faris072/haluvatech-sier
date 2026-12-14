@@ -170,6 +170,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
     'submission_row.corrected': 'Memperbarui nilai baris pada rekonsiliasi',
     'submission_row.published': 'Menerbitkan baris data ke data bersama',
     'submission_row.references_reverified': 'Memeriksa ulang kesesuaian Data Referensi',
+    'import_batch.submitted': 'Mengirim pengajuan ke pemeriksaan',
     'import_batch.cancelled': 'Membatalkan pengajuan dan mengembalikan ke Draf',
     'import_batch.review_started': 'Memulai pemeriksaan pengajuan',
     'divisi.archived': 'Mengarsipkan divisi',

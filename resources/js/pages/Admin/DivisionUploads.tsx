@@ -125,14 +125,6 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
 
     const filterGroups = useMemo<DataGridFilterGroup[]>(() => {
         const groups: DataGridFilterGroup[] = [];
-        if (instansis.length > 1) {
-            groups.push({
-                key: 'instansi_id',
-                label: 'Kawasan / Instansi',
-                searchable: instansis.length > 6,
-                options: instansis.map((ins) => ({ value: String(ins.id), label: `${ins.code} — ${ins.name}` })),
-            });
-        }
         if (filteredDivisis.length > 0) {
             groups.push({
                 key: 'divisi_id',
@@ -345,7 +337,7 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
                                 Periode
                             </DataGridSortHeader>
                         )}
-                        {visibleSet.has('org') && <th scope="col">Kawasan &amp; divisi</th>}
+                        {visibleSet.has('org') && <th scope="col">Divisi</th>}
                         {visibleSet.has('template') && <th scope="col">Templat</th>}
                         {visibleSet.has('file') && <th scope="col">Berkas</th>}
                         {visibleSet.has('uploader') && <th scope="col">Pengunggah</th>}

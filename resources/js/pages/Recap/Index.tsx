@@ -299,7 +299,7 @@ export default function Index({ summary, instansis, filters, reminder_history = 
                             aria-label="Pilih periode bulan"
                         />
 
-                        {instansis.length > 1 && (
+                        {false && instansis.length > 1 && (
                             <SearchableSelect
                                 value={instansiId}
                                 onValueChange={(val) => {
@@ -703,7 +703,7 @@ export default function Index({ summary, instansis, filters, reminder_history = 
                             className="w-40"
                         />
 
-                        {instansis.length > 1 && (
+                        {false && instansis.length > 1 && (
                             <SearchableSelect
                                 value={instansiId}
                                 onValueChange={(val) => {

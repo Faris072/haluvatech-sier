@@ -197,13 +197,11 @@ export default function Index({ users, stats, instansis, divisis, filters }: Use
             form.setError('divisi_id', 'Divisi wajib dipilih.');
             return;
         }
-        const selectedDivisi = isPicDivisi ? divisis.find((d) => String(d.id) === form.data.divisi_id) : undefined;
         const payload = {
             name: form.data.name,
             email: form.data.email,
             password: form.data.password || undefined,
             role: form.data.role,
-            instansi_id: selectedDivisi ? selectedDivisi.instansi_id : (instansis[0]?.id ?? null),
             divisi_id: isPicDivisi && form.data.divisi_id ? Number(form.data.divisi_id) : null,
             can_view_sensitive: form.data.can_view_sensitive,
             is_active: form.data.is_active,
@@ -251,24 +249,16 @@ export default function Index({ users, stats, instansis, divisis, filters }: Use
         });
     }, [users.data, viewTab, sort]);
 
-    const filterGroups = useMemo<DataGridFilterGroup[]>(() => {
-        const groups: DataGridFilterGroup[] = [
+    const filterGroups = useMemo<DataGridFilterGroup[]>(
+        () => [
             {
                 key: 'role',
                 label: 'Peran',
                 options: ALL_ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] })),
             },
-        ];
-        if (instansis.length > 1) {
-            groups.push({
-                key: 'instansi_id',
-                label: 'Kawasan / Instansi',
-                searchable: instansis.length > 6,
-                options: instansis.map((ins) => ({ value: String(ins.id), label: `${ins.code} — ${ins.name}` })),
-            });
-        }
-        return groups;
-    }, [instansis]);
+        ],
+        [],
+    );
 
     const activeFilterChips = useMemo<DataGridActiveFilterChip[]>(() => {
         const chips: DataGridActiveFilterChip[] = [];
@@ -450,7 +440,7 @@ export default function Index({ users, stats, instansis, divisis, filters }: Use
                                 Peran
                             </DataGridSortHeader>
                         )}
-                        {visibleSet.has('org') && <th scope="col">Kawasan &amp; divisi</th>}
+                        {visibleSet.has('org') && <th scope="col">Divisi</th>}
                         {visibleSet.has('sensitive') && <th scope="col">Data sensitif</th>}
                         {visibleSet.has('status') && (
                             <DataGridSortHeader

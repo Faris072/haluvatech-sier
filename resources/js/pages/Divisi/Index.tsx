@@ -127,13 +127,7 @@ export default function Index({ divisis, instansis, usageMap = {}, filters }: Di
         });
     }, [divisis.data, sort]);
 
-    const defaultInstansiId = useMemo(() => {
-        const sier = instansis.find((i) => i.code.toUpperCase() === 'SIER') ?? instansis[0];
-        return sier ? String(sier.id) : '';
-    }, [instansis]);
-
     const form = useForm({
-        instansi_id: defaultInstansiId,
         code: '',
         name: '',
         is_active: true,
@@ -168,7 +162,6 @@ export default function Index({ divisis, instansis, usageMap = {}, filters }: Di
     const openCreate = () => {
         setEditing(null);
         form.setData({
-            instansi_id: defaultInstansiId,
             code: '',
             name: '',
             is_active: true,
@@ -180,7 +173,6 @@ export default function Index({ divisis, instansis, usageMap = {}, filters }: Di
     const openEdit = (item: Divisi) => {
         setEditing(item);
         form.setData({
-            instansi_id: String(item.instansi_id),
             code: item.code,
             name: item.name,
             is_active: item.is_active,
@@ -193,7 +185,6 @@ export default function Index({ divisis, instansis, usageMap = {}, filters }: Di
         e.preventDefault();
         const payload = {
             ...form.data,
-            instansi_id: Number(form.data.instansi_id),
         };
         if (editing) {
             router.put(`/divisis/${editing.id}`, payload, {
@@ -271,30 +262,6 @@ export default function Index({ divisis, instansis, usageMap = {}, filters }: Di
                         left={<DataGridTitle title="Daftar divisi" count={`${formatNumber(divisis.total)} divisi`} />}
                         right={
                             <>
-                                {instansis.length > 0 && (
-                                    <DataGridFilter
-                                        groups={filterGroups}
-                                        value={{ instansi_id: instansiFilter === 'all' ? '' : instansiFilter }}
-                                        onChange={(next) => {
-                                            const v =
-                                                typeof next.instansi_id === 'string' && next.instansi_id
-                                                    ? next.instansi_id
-                                                    : 'all';
-                                            setInstansiFilter(v);
-                                            applyFilters(search, v, statusFilter);
-                                        }}
-                                        onReset={() => {
-                                            setInstansiFilter('all');
-                                            applyFilters(search, 'all', statusFilter);
-                                        }}
-                                        labels={{
-                                            tooltip: 'Filter data',
-                                            title: 'Filter divisi',
-                                            all: 'Semua',
-                                            reset: 'Atur ulang',
-                                        }}
-                                    />
-                                )}
                                 <DataGridColumnVisibility
                                     columns={DIVISI_COLUMNS}
                                     visibleColumns={visibleCols}
@@ -371,7 +338,6 @@ export default function Index({ divisis, instansis, usageMap = {}, filters }: Di
             >
                 <thead>
                     <tr>
-                        {visibleSet.has('instansi') && <th scope="col">Kawasan / Instansi</th>}
                         {visibleSet.has('code') && (
                             <DataGridSortHeader
                                 sortKey="code"

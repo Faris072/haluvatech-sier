@@ -181,7 +181,11 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	divisis, err := model.Query[models.Divisi]().WhereEq("is_active", true).OrderBy("code").OrderBy("id").Get(r)
+	divQuery := model.Query[models.Divisi]().WhereEq("is_active", true)
+	if sierID, err := actions.DefaultSIERInstansiID(r); err == nil {
+		divQuery = divQuery.WhereEq("instansi_id", sierID)
+	}
+	divisis, err := divQuery.OrderBy("code").OrderBy("id").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -226,9 +230,11 @@ func Store(r *web.Request) *web.Response {
 		}
 	}
 	if form.InstansiID == nil {
-		if defaultID, err := actions.DefaultSIERInstansiID(r); err == nil {
-			form.InstansiID = &defaultID
+		defaultID, err := actions.DefaultSIERInstansiID(r)
+		if err != nil {
+			return web.Invalid("instansi_id", err.Error())
 		}
+		form.InstansiID = &defaultID
 	}
 
 	if resp := validateDivisiBelongsToInstansi(r, form.InstansiID, form.DivisiID); resp != nil {
