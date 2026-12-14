@@ -61,17 +61,18 @@ interface DivisionUploadsProps {
 
 const STATUS_OPTIONS = [
     { value: 'draft', label: 'Draf' },
-    { value: 'submitted', label: 'Menunggu Pemeriksaan' },
-    { value: 'partially_published', label: 'Dalam Pemeriksaan' },
+    { value: 'submitted', label: 'Menunggu / Dalam Pemeriksaan' },
+    { value: 'partially_published', label: 'Terbit Sebagian' },
     { value: 'published', label: 'Terbit' },
 ];
 
 function mapBatchBadgeVariant(status: string): {
-    variant: 'neutral' | 'info' | 'success' | 'danger';
+    variant: 'neutral' | 'info' | 'warning' | 'success' | 'danger';
     appearance?: 'soft' | 'solid' | 'outline';
 } {
     if (status === 'published') return { variant: 'success', appearance: 'solid' };
-    if (status === 'submitted' || status === 'partially_published') return { variant: 'info' };
+    if (status === 'partially_published') return { variant: 'warning' };
+    if (status === 'submitted') return { variant: 'info' };
     if (status === 'rejected') return { variant: 'danger' };
     return { variant: 'neutral' };
 }

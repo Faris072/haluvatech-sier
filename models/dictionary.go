@@ -86,6 +86,7 @@ type DataDictionaryTemplate struct {
 	Description *string    `json:"description"`
 	InstansiID  *int64     `json:"instansi_id"`
 	IsActive    bool       `json:"is_active" db:",default"`
+	LockedAt    *time.Time `json:"locked_at"`
 	CreatedBy   *int64     `json:"created_by"`
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`

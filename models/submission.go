@@ -66,9 +66,14 @@ type ImportBatch struct {
 	TotalRows     int                         `json:"total_rows" db:",default"`
 	ValidRows     int                         `json:"valid_rows" db:",default"`
 	FlaggedRows   int                         `json:"flagged_rows" db:",default"`
-	PublishedRows int                         `json:"published_rows" db:",default"`
-	SubmittedAt   *time.Time                  `json:"submitted_at"`
-	CreatedAt     time.Time                   `json:"created_at"`
+	PublishedRows   int        `json:"published_rows" db:",default"`
+	SubmittedAt     *time.Time `json:"submitted_at"`
+	ReviewStartedAt *time.Time `json:"review_started_at"`
+	ReviewStartedBy *int64     `json:"review_started_by"`
+	CancelledAt     *time.Time `json:"cancelled_at"`
+	CancelledBy     *int64     `json:"cancelled_by"`
+	CancelReason    *string    `json:"cancel_reason"`
+	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt     time.Time                   `json:"updated_at"`
 
 	Instansi *Instansi               `json:"instansi,omitzero" model:"belongs_to"`
@@ -90,6 +95,7 @@ type SubmissionRow struct {
 	ID                   int64                    `json:"id"`
 	BatchID              int64                    `json:"batch_id"`
 	RowNumber            int                      `json:"row_number"`
+	OriginalRawData      *db.JSON[map[string]any] `json:"original_raw_data"`
 	RawData              db.JSON[map[string]any]  `json:"raw_data"`
 	NormalizedData       *db.JSON[map[string]any] `json:"normalized_data"`
 	SensitiveData        *db.JSON[map[string]any] `json:"sensitive_data"`

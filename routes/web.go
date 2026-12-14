@@ -124,9 +124,11 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/submissions/{batch}/confirm-values", submissions.ConfirmValues)
 		route.Put("/submissions/{batch}/rows/{row}", submissions.UpdateRow)
 		route.Post("/submissions/{batch}/submit", submissions.Submit)
+		route.Post("/submissions/{batch}/cancel", submissions.Cancel)
 		route.Post("/submissions/{batch}/ai-suggest", submissions.AISuggest)
 
 		route.Get("/reconciliation", reconciliation.Index).Name("reconciliation.index")
+		route.Post("/reconciliation/batches/{batch}/start-review", reconciliation.StartReview)
 		route.Post("/reconciliation/rows/{row}/request-evidence", reconciliation.RequestEvidence)
 		route.Post("/reconciliation/rows/{row}/evidence", reconciliation.SubmitEvidence)
 		route.Post("/reconciliation/rows/{row}/approve", reconciliation.Approve)

@@ -623,6 +623,29 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                                     />
                                 )}
 
+                                {canReconcile &&
+                                    batchFilter !== 'all' &&
+                                    (() => {
+                                        const selectedB = batches.find((b) => String(b.id) === batchFilter);
+                                        if (selectedB && selectedB.status === 'submitted' && !selectedB.review_started_at) {
+                                            return (
+                                                <Button
+                                                    size="sm"
+                                                    variant="secondary"
+                                                    onClick={() =>
+                                                        router.post(
+                                                            `/reconciliation/batches/${selectedB.id}/start-review`,
+                                                            {},
+                                                            { preserveScroll: true },
+                                                        )
+                                                    }
+                                                >
+                                                    Mulai Pemeriksaan
+                                                </Button>
+                                            );
+                                        }
+                                        return null;
+                                    })()}
                                 {canReconcile && batchFilter !== 'all' && (
                                     <Button size="sm" onClick={() => setConfirmPublishBatchId(Number(batchFilter))}>
                                         <Rocket className="size-4" />

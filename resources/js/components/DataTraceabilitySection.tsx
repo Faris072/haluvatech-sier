@@ -49,6 +49,7 @@ export interface TraceFieldChange {
 export interface TraceHistoryEntry {
     id: number;
     action: string;
+    stage?: string;
     actor_name: string;
     actor_role: string;
     divisi_code?: string;
@@ -201,6 +202,7 @@ export function DataTraceabilitySection({ endpoint, defaultTab = 'history' }: Da
                                         <span className="font-semibold text-[var(--haluva-text-color)]">
                                             {formatAuditActionLabel(item.action)}
                                         </span>
+                                        {item.stage && <HaluvaBadge variant="info">{item.stage}</HaluvaBadge>}
                                         {item.divisi_code && (
                                             <HaluvaBadge variant="neutral">{item.divisi_code}</HaluvaBadge>
                                         )}

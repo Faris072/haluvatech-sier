@@ -466,7 +466,7 @@ func DestroyTemplate(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	if usedByBatch || usedByMaster {
+	if tpl.LockedAt != nil || usedByBatch || usedByMaster {
 		return web.Invalid("template", "Templat dokumen tidak dapat dihapus karena sudah digunakan pada pengajuan atau data terbit.")
 	}
 
@@ -751,14 +751,27 @@ func sortColumns(cols []models.DataDictionaryColumn) {
 }
 
 func isTemplateLocked(ctx context.Context, templateID int64) (bool, error) {
+	tpl, err := model.Query[models.DataDictionaryTemplate]().WhereEq("id", templateID).First(ctx)
+	if err == nil && tpl.LockedAt != nil {
+		return true, nil
+	}
 	usedByBatch, err := model.Query[models.ImportBatch]().WhereEq("template_id", templateID).Exists(ctx)
 	if err != nil {
 		return false, err
 	}
 	if usedByBatch {
+		_, _ = db.Exec(ctx, "UPDATE data_dictionary_templates SET locked_at = COALESCE(locked_at, NOW()) WHERE id = ?", templateID)
 		return true, nil
 	}
-	return model.Query[models.MasterRecord]().WhereEq("template_id", templateID).Exists(ctx)
+	usedByMaster, err := model.Query[models.MasterRecord]().WhereEq("template_id", templateID).Exists(ctx)
+	if err != nil {
+		return false, err
+	}
+	if usedByMaster {
+		_, _ = db.Exec(ctx, "UPDATE data_dictionary_templates SET locked_at = COALESCE(locked_at, NOW()) WHERE id = ?", templateID)
+		return true, nil
+	}
+	return false, nil
 }
 
 func normalizeTemplateColumnOrder(ctx context.Context, templateID int64) error {

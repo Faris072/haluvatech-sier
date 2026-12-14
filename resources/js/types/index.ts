@@ -182,7 +182,7 @@ export interface StatusMeta {
 
 export const BATCH_STATUS_META: Record<BatchStatus, StatusMeta> = {
     draft: { label: 'Draf', variant: 'secondary' },
-    submitted: { label: 'Dalam Pemeriksaan', variant: 'info' },
+    submitted: { label: 'Menunggu Pemeriksaan', variant: 'info' },
     partially_published: { label: 'Terbit Sebagian', variant: 'teal' },
     published: { label: 'Terbit', variant: 'published' },
     rejected: { label: 'Perlu Diperbaiki', variant: 'destructive' },
@@ -341,6 +341,11 @@ export interface ImportBatch {
     flagged_rows: number;
     published_rows: number;
     submitted_at?: string | null;
+    review_started_at?: string | null;
+    review_started_by?: number | null;
+    cancelled_at?: string | null;
+    cancelled_by?: number | null;
+    cancel_reason?: string | null;
     created_at: string;
     updated_at: string;
     instansi?: Instansi | null;
@@ -384,6 +389,7 @@ export interface SubmissionRow {
     row_number: number;
     master_code?: string | null;
     display_name?: string | null;
+    original_raw_data?: Record<string, unknown> | null;
     raw_data: Record<string, unknown>;
     normalized_data?: Record<string, unknown> | null;
     suggested_data?: Record<string, string> | null;

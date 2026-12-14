@@ -19,12 +19,12 @@ export const BATCH_STATUS_META: Record<BatchStatus, StatusMeta> = {
     submitted: {
         label: 'Menunggu Pemeriksaan',
         variant: 'info',
-        meaning: 'Sudah dikirim ke PIC Master',
+        meaning: 'Sudah dikirim ke PIC Master, belum mulai diperiksa',
     },
     partially_published: {
-        label: 'Dalam Pemeriksaan',
-        variant: 'info',
-        meaning: 'Sedang diperiksa',
+        label: 'Terbit Sebagian',
+        variant: 'teal',
+        meaning: 'Sebagian baris sudah terbit, sebagian masih perlu penyelesaian',
     },
     published: {
         label: 'Terbit',
@@ -161,6 +161,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
     'reconciliation.rejected': 'Menolak baris data pada rekonsiliasi',
     'reconciliation.corrected': 'Memperbarui nilai data pada rekonsiliasi',
     'reconciliation.published': 'Menerbitkan data ke data bersama',
+    'submission_row.division_updated': 'Penyesuaian nilai oleh PIC Divisi (Draf)',
+    'submission_row.auto_standardized': 'Standardisasi otomatis sesuai kamus',
     'submission_row.request_evidence': 'Meminta bukti klarifikasi kepada PIC Divisi',
     'submission_row.evidence_submitted': 'Mengunggah bukti klarifikasi',
     'submission_row.approved': 'Menyetujui baris data untuk diterbitkan',
@@ -168,6 +170,14 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
     'submission_row.corrected': 'Memperbarui nilai baris pada rekonsiliasi',
     'submission_row.published': 'Menerbitkan baris data ke data bersama',
     'submission_row.references_reverified': 'Memeriksa ulang kesesuaian Data Referensi',
+    'import_batch.cancelled': 'Membatalkan pengajuan dan mengembalikan ke Draf',
+    'import_batch.review_started': 'Memulai pemeriksaan pengajuan',
+    'divisi.archived': 'Mengarsipkan divisi',
+    'divisi.activated': 'Mengaktifkan kembali divisi',
+    'tenant.archived': 'Mengarsipkan tenant',
+    'tenant.activated': 'Mengaktifkan kembali tenant',
+    'kavling.archived': 'Mengarsipkan kavling',
+    'kavling.activated': 'Mengaktifkan kembali kavling',
 };
 
 const TARGET_TYPE_LABELS: Record<string, string> = {

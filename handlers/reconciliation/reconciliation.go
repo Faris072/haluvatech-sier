@@ -1,6 +1,8 @@
 package reconciliation
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"go.laravel.com/auth"
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
@@ -186,6 +189,12 @@ func RequestEvidence(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if row.ReconciliationStatus == models.ReconcilePublished || row.PublishedAt != nil {
+		return web.Invalid("status", "Baris yang sudah terbit tidak dapat diubah.")
+	}
+	if err := ensureReviewStartedInTx(r, batch.ID, models.CurrentUser(r)); err != nil {
+		return web.Invalid("status", err.Error())
+	}
 
 	oldStatus := row.ReconciliationStatus
 	note := strings.TrimSpace(form.ReviewerNote)
@@ -306,6 +315,12 @@ func Approve(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if row.ReconciliationStatus == models.ReconcilePublished || row.PublishedAt != nil {
+		return web.Invalid("status", "Baris yang sudah terbit tidak dapat diubah.")
+	}
+	if err := ensureReviewStartedInTx(r, batch.ID, models.CurrentUser(r)); err != nil {
+		return web.Invalid("status", err.Error())
+	}
 
 	oldStatus := row.ReconciliationStatus
 	values := db.Values{
@@ -350,6 +365,12 @@ func Reject(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if row.ReconciliationStatus == models.ReconcilePublished || row.PublishedAt != nil {
+		return web.Invalid("status", "Baris yang sudah terbit tidak dapat diubah.")
+	}
+	if err := ensureReviewStartedInTx(r, batch.ID, models.CurrentUser(r)); err != nil {
+		return web.Invalid("status", err.Error())
+	}
 
 	oldStatus := row.ReconciliationStatus
 	note := strings.TrimSpace(form.ReviewerNote)
@@ -391,6 +412,12 @@ func CorrectRow(r *web.Request) *web.Response {
 	if len(form.Values) == 0 {
 		return web.Invalid("values", "Minimal satu nilai kolom harus diisi untuk koreksi.")
 	}
+	if row.ReconciliationStatus == models.ReconcilePublished || row.PublishedAt != nil {
+		return web.Invalid("status", "Baris yang sudah terbit tidak dapat dikoreksi.")
+	}
+	if err := ensureReviewStartedInTx(r, batch.ID, models.CurrentUser(r)); err != nil {
+		return web.Invalid("status", err.Error())
+	}
 
 	if _, err := actions.CorrectRowValues(r, models.CurrentUser(r), row.ID, form.Values, form.Reason); err != nil {
 		return web.Invalid("reason", err.Error())
@@ -412,6 +439,9 @@ func PublishRow(r *web.Request) *web.Response {
 	if err := auth.Authorize(r, policies.AccessBatch(batch)); err != nil {
 		return web.Fail(err)
 	}
+	if err := ensureReviewStartedInTx(r, batch.ID, models.CurrentUser(r)); err != nil {
+		return web.Invalid("publish", err.Error())
+	}
 
 	if err := actions.PublishSubmissionRow(r, models.CurrentUser(r), row.ID); err != nil {
 		return web.Invalid("publish", err.Error())
@@ -432,6 +462,12 @@ func ReverifyReferences(r *web.Request) *web.Response {
 	}
 	if err := auth.Authorize(r, policies.AccessBatch(batch)); err != nil {
 		return web.Fail(err)
+	}
+	if row.ReconciliationStatus == models.ReconcilePublished || row.PublishedAt != nil {
+		return web.Invalid("status", "Baris yang sudah terbit tidak dapat diperiksa ulang.")
+	}
+	if err := ensureReviewStartedInTx(r, batch.ID, models.CurrentUser(r)); err != nil {
+		return web.Invalid("status", err.Error())
 	}
 
 	_, msg, err := actions.ReverifyRowReferences(r, models.CurrentUser(r), row.ID)
@@ -476,6 +512,9 @@ func PublishCleanBatch(r *web.Request) *web.Response {
 	if err := auth.Authorize(r, policies.AccessBatch(batch)); err != nil {
 		return web.Fail(err)
 	}
+	if err := ensureReviewStartedInTx(r, batch.ID, models.CurrentUser(r)); err != nil {
+		return web.Invalid("publish", err.Error())
+	}
 
 	publishedCount, skippedReasons, err := actions.PublishCleanBatchRows(r, models.CurrentUser(r), batch.ID)
 	if err != nil {
@@ -489,6 +528,70 @@ func PublishCleanBatch(r *web.Request) *web.Response {
 
 	inertia.Flash(r, "toast", msg)
 	return web.Back()
+}
+
+func StartReview(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, policies.ReconcileData()); err != nil {
+		return web.Fail(err)
+	}
+
+	batch, err := model.FromRoute[models.ImportBatch](r, "batch")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.Authorize(r, policies.AccessBatch(batch)); err != nil {
+		return web.Fail(err)
+	}
+
+	actor := models.CurrentUser(r)
+	if err := ensureReviewStartedInTx(r, batch.ID, actor); err != nil {
+		return web.Invalid("status", err.Error())
+	}
+
+	inertia.Flash(r, "toast", "Pemeriksaan pengajuan telah dimulai. Pembatalan oleh PIC Divisi kini terkunci.")
+	return web.Back()
+}
+
+func ensureReviewStartedInTx(ctx context.Context, batchID int64, actor *models.User) error {
+	return db.Transaction(ctx, func(txCtx context.Context) error {
+		lockedBatch, err := model.Query[models.ImportBatch]().
+			WhereEq("id", batchID).
+			LockForUpdate().
+			First(txCtx)
+		if err != nil {
+			return err
+		}
+		if lockedBatch.Status == models.BatchDraft {
+			return errors.New("pengajuan berstatus draf atau telah dibatalkan oleh PIC Divisi")
+		}
+		if lockedBatch.Status == models.BatchPublished || lockedBatch.Status == models.BatchRejected {
+			return nil
+		}
+		if lockedBatch.ReviewStartedAt != nil {
+			return nil
+		}
+		now := date.Now(txCtx)
+		var actorID *int64
+		if actor != nil {
+			actorID = &actor.ID
+		}
+		if err := model.Update(txCtx, &lockedBatch, db.Values{
+			"review_started_at": &now,
+			"review_started_by": actorID,
+		}); err != nil {
+			return err
+		}
+		return actions.RecordAudit(
+			txCtx,
+			actor,
+			"import_batch.review_started",
+			"import_batch",
+			&lockedBatch.ID,
+			nil,
+			map[string]any{"review_started_at": now},
+			nil,
+		)
+	})
 }
 
 func loadRowAndBatch(r *web.Request) (models.SubmissionRow, models.ImportBatch, error) {

@@ -49,6 +49,7 @@ type TraceFieldChange struct {
 type TraceHistoryEntry struct {
 	ID          int64              `json:"id"`
 	Action      string             `json:"action"`
+	Stage       string             `json:"stage,omitempty"`
 	ActorName   string             `json:"actor_name"`
 	ActorRole   string             `json:"actor_role"`
 	DivisiCode  string             `json:"divisi_code,omitempty"`
@@ -190,6 +191,9 @@ func buildSourceInfoForRow(ctx context.Context, row models.SubmissionRow, viewer
 	}
 
 	rawMap := row.RawData.V
+	if row.OriginalRawData != nil && len(row.OriginalRawData.V) > 0 {
+		rawMap = row.OriginalRawData.V
+	}
 	var normMap, sensMap map[string]any
 	if row.NormalizedData != nil {
 		normMap = row.NormalizedData.V
@@ -225,6 +229,9 @@ func buildSourceInfoForRow(ctx context.Context, row models.SubmissionRow, viewer
 		if rawHeader != "" {
 			rawVal = rawMap[rawHeader]
 			seenRaw[rawHeader] = true
+		}
+		if col.IsSensitive && !canViewSensitive && !isEmptyAttrValue(rawVal) {
+			rawVal = sensitiveMaskLabel
 		}
 
 		var finalVal any
@@ -313,6 +320,7 @@ func loadChangeHistoryForRows(
 		entry := TraceHistoryEntry{
 			ID:        log.ID,
 			Action:    log.Action,
+			Stage:     stageLabelForAction(log.Action),
 			RowID:     log.TargetID,
 			CreatedAt: log.CreatedAt,
 		}
@@ -375,4 +383,23 @@ func loadChangeHistoryForRows(
 	}
 
 	return entries, nil
+}
+
+func stageLabelForAction(action string) string {
+	switch action {
+	case "submission_row.auto_standardized":
+		return "Standardisasi Otomatis"
+	case "submission_row.division_updated":
+		return "Penyesuaian PIC Divisi (Draf)"
+	case "submission_row.corrected":
+		return "Koreksi PIC Master"
+	case "submission_row.approved", "submission_row.rejected", "submission_row.request_evidence", "submission_row.evidence_submitted":
+		return "Keputusan Pemeriksaan"
+	case "submission_row.published":
+		return "Penerbitan Master Data"
+	case "submission_row.references_reverified":
+		return "Pemeriksaan Ulang Referensi"
+	default:
+		return action
+	}
 }
