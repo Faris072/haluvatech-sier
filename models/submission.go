@@ -96,6 +96,7 @@ type SubmissionRow struct {
 	BatchID              int64                    `json:"batch_id"`
 	RowNumber            int                      `json:"row_number"`
 	OriginalRawData      *db.JSON[map[string]any] `json:"original_raw_data"`
+	OriginalIsBackfilled bool                     `json:"original_is_backfilled" db:",default"`
 	RawData              db.JSON[map[string]any]  `json:"raw_data"`
 	NormalizedData       *db.JSON[map[string]any] `json:"normalized_data"`
 	SensitiveData        *db.JSON[map[string]any] `json:"sensitive_data"`

@@ -35,6 +35,7 @@ export interface TraceSourceInfo {
     row_number: number;
     template_name: string;
     template_version: number;
+    original_is_backfilled?: boolean;
     raw_fields: TraceFieldComparison[];
 }
 
@@ -296,6 +297,13 @@ export function DataTraceabilitySection({ endpoint, defaultTab = 'history' }: Da
                                     <ExternalLink className="size-3" />
                                 </Link>
                             </div>
+
+                            {src.original_is_backfilled && (
+                                <div className="mt-2 rounded border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
+                                    Data ini berasal dari riwayat yang tersimpan sebelum fitur pencatatan data asli
+                                    diterapkan.
+                                </div>
+                            )}
 
                             {src.raw_fields.length > 0 && (
                                 <div className="mt-2.5 overflow-x-auto rounded border border-[var(--haluva-border)]">

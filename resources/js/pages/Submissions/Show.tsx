@@ -61,6 +61,7 @@ import {
 interface MappingConflictSample {
     row_number: number;
     values: Record<string, unknown>;
+    merged_value?: unknown;
 }
 
 interface MappingHeaderConflict {
@@ -374,6 +375,7 @@ export default function Show({
     });
 
     const [mapping, setMapping] = useState<Record<string, string>>(batch.column_mapping ?? {});
+    const [mergeTargets, setMergeTargets] = useState<Record<string, string[]>>({});
     const [mappingSearch, setMappingSearch] = useState('');
     const [mappingFilter, setMappingFilter] = useState<'all' | 'unmatched'>('all');
     const [savingMapping, setSavingMapping] = useState(false);
@@ -786,7 +788,7 @@ export default function Show({
         runWithSkipPrompt(() => {
             router.put(
                 `/submissions/${batch.id}/mapping`,
-                { column_mapping: mapping, save_suggestions: learnToKamus },
+                { column_mapping: mapping, merge_targets: mergeTargets, save_suggestions: learnToKamus },
                 {
                     preserveScroll: true,
                     onSuccess: () => {
@@ -1358,6 +1360,12 @@ export default function Show({
                                                                                         {h}
                                                                                     </th>
                                                                                 ))}
+                                                                                {conflict.conflict_kind ===
+                                                                                    'partial_empty' && (
+                                                                                    <th className="px-2 py-1 font-medium text-emerald-800">
+                                                                                        Hasil Gabungan
+                                                                                    </th>
+                                                                                )}
                                                                             </tr>
                                                                         </thead>
                                                                         <tbody className="divide-y divide-black/5">
@@ -1378,6 +1386,18 @@ export default function Show({
                                                                                                 : '—'}
                                                                                         </td>
                                                                                     ))}
+                                                                                    {conflict.conflict_kind ===
+                                                                                        'partial_empty' && (
+                                                                                        <td className="px-2 py-1 font-mono font-semibold text-emerald-800">
+                                                                                            {s.merged_value !== null &&
+                                                                                            s.merged_value !==
+                                                                                                undefined &&
+                                                                                            String(s.merged_value) !==
+                                                                                                ''
+                                                                                                ? String(s.merged_value)
+                                                                                                : '—'}
+                                                                                        </td>
+                                                                                    )}
                                                                                 </tr>
                                                                             ))}
                                                                         </tbody>
@@ -1386,6 +1406,35 @@ export default function Show({
                                                             )}
                                                             {isEditable && (
                                                                 <div className="flex flex-wrap items-center gap-2">
+                                                                    {conflict.conflict_kind === 'partial_empty' && (
+                                                                        <Button
+                                                                            type="button"
+                                                                            size="sm"
+                                                                            variant={
+                                                                                mergeTargets[conflict.column_key]
+                                                                                    ? 'default'
+                                                                                    : 'secondary'
+                                                                            }
+                                                                            onClick={() => {
+                                                                                const primary = conflict.headers[0];
+                                                                                setMergeTargets((prev) => ({
+                                                                                    ...prev,
+                                                                                    [conflict.column_key]:
+                                                                                        conflict.headers,
+                                                                                }));
+                                                                                setMapping((prev) => {
+                                                                                    const next = { ...prev };
+                                                                                    for (const other of conflict.headers) {
+                                                                                        delete next[other];
+                                                                                    }
+                                                                                    next[primary] = conflict.column_key;
+                                                                                    return next;
+                                                                                });
+                                                                            }}
+                                                                        >
+                                                                            Gabungkan Nilai yang Tersedia
+                                                                        </Button>
+                                                                    )}
                                                                     {conflict.headers.map((h) => (
                                                                         <Button
                                                                             key={h}

@@ -3,10 +3,12 @@ package actions
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
+	"go.laravel.com/db"
 	"go.laravel.com/model"
 
 	"app/models"
@@ -22,20 +24,21 @@ type TraceFieldComparison struct {
 }
 
 type TraceSourceInfo struct {
-	RowID           int64                  `json:"row_id"`
-	BatchID         int64                  `json:"batch_id"`
-	FileName        string                 `json:"file_name"`
-	SourceType      string                 `json:"source_type"`
-	PeriodMonth     string                 `json:"period_month"`
-	DivisiCode      string                 `json:"divisi_code"`
-	DivisiName      string                 `json:"divisi_name"`
-	UploaderName    string                 `json:"uploader_name"`
-	UploadedAt      time.Time              `json:"uploaded_at"`
-	PublishedAt     *time.Time             `json:"published_at,omitempty"`
-	RowNumber       int                    `json:"row_number"`
-	TemplateName    string                 `json:"template_name"`
-	TemplateVersion int                    `json:"template_version"`
-	RawFields       []TraceFieldComparison `json:"raw_fields"`
+	RowID                int64                  `json:"row_id"`
+	BatchID              int64                  `json:"batch_id"`
+	FileName             string                 `json:"file_name"`
+	SourceType           string                 `json:"source_type"`
+	PeriodMonth          string                 `json:"period_month"`
+	DivisiCode           string                 `json:"divisi_code"`
+	DivisiName           string                 `json:"divisi_name"`
+	UploaderName         string                 `json:"uploader_name"`
+	UploadedAt           time.Time              `json:"uploaded_at"`
+	PublishedAt          *time.Time             `json:"published_at,omitempty"`
+	RowNumber            int                    `json:"row_number"`
+	TemplateName         string                 `json:"template_name"`
+	TemplateVersion      int                    `json:"template_version"`
+	OriginalIsBackfilled bool                   `json:"original_is_backfilled"`
+	RawFields            []TraceFieldComparison `json:"raw_fields"`
 }
 
 type TraceFieldChange struct {
@@ -159,14 +162,15 @@ func buildSourceInfoForRow(ctx context.Context, row models.SubmissionRow, viewer
 	}
 
 	src := TraceSourceInfo{
-		RowID:       row.ID,
-		BatchID:     batch.ID,
-		FileName:    fileName,
-		SourceType:  batch.SourceType,
-		PeriodMonth: batch.PeriodMonth,
-		UploadedAt:  batch.CreatedAt,
-		PublishedAt: row.PublishedAt,
-		RowNumber:   row.RowNumber,
+		RowID:                row.ID,
+		BatchID:              batch.ID,
+		FileName:             fileName,
+		SourceType:           batch.SourceType,
+		PeriodMonth:          batch.PeriodMonth,
+		UploadedAt:           batch.CreatedAt,
+		PublishedAt:          row.PublishedAt,
+		RowNumber:            row.RowNumber,
+		OriginalIsBackfilled: row.OriginalIsBackfilled,
 	}
 	if batch.Divisi != nil {
 		src.DivisiCode = batch.Divisi.Code
@@ -401,5 +405,56 @@ func stageLabelForAction(action string) string {
 		return "Pemeriksaan Ulang Referensi"
 	default:
 		return action
+	}
+}
+
+// MaskAuditLogForUser redacts sensitive_data, sensitive_attributes, and sensitive field_changes
+// from audit_logs JSON payloads when the viewer lacks CanViewSensitive permission.
+func MaskAuditLogForUser(log *models.AuditLog, viewer *models.User) {
+	if log == nil || (viewer != nil && viewer.CanViewSensitive) {
+		return
+	}
+	maskAuditMap := func(src map[string]any) map[string]any {
+		if len(src) == 0 {
+			return src
+		}
+		cloned := maps.Clone(src)
+		if _, ok := cloned["sensitive_data"]; ok && cloned["sensitive_data"] != nil {
+			cloned["sensitive_data"] = sensitiveMaskLabel
+		}
+		if _, ok := cloned["sensitive_attributes"]; ok && cloned["sensitive_attributes"] != nil {
+			cloned["sensitive_attributes"] = sensitiveMaskLabel
+		}
+		if rawChanges, ok := cloned["field_changes"].([]any); ok {
+			maskedChanges := make([]any, len(rawChanges))
+			for i, item := range rawChanges {
+				m, ok := item.(map[string]any)
+				if !ok {
+					maskedChanges[i] = item
+					continue
+				}
+				mc := maps.Clone(m)
+				if isSens, _ := mc["is_sensitive"].(bool); isSens {
+					if !isEmptyAttrValue(mc["old_value"]) {
+						mc["old_value"] = sensitiveMaskLabel
+					}
+					if !isEmptyAttrValue(mc["new_value"]) {
+						mc["new_value"] = sensitiveMaskLabel
+					}
+				}
+				maskedChanges[i] = mc
+			}
+			cloned["field_changes"] = maskedChanges
+		}
+		return cloned
+	}
+
+	if log.OldValues != nil {
+		w := db.NewJSON(maskAuditMap(log.OldValues.V))
+		log.OldValues = &w
+	}
+	if log.NewValues != nil {
+		w := db.NewJSON(maskAuditMap(log.NewValues.V))
+		log.NewValues = &w
 	}
 }

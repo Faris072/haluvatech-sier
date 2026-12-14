@@ -250,12 +250,19 @@ func StoreTemplate(r *web.Request) *web.Response {
 		createdBy = &actor.ID
 	}
 
+	instansiID := form.InstansiID
+	if instansiID == nil {
+		if defaultID, err := actions.DefaultSIERInstansiID(r); err == nil {
+			instansiID = &defaultID
+		}
+	}
+
 	tpl := models.DataDictionaryTemplate{
 		EntityType:  entityType,
 		Version:     nextVersion,
 		Name:        strings.TrimSpace(form.Name),
 		Description: form.Description,
-		InstansiID:  form.InstansiID,
+		InstansiID:  instansiID,
 		IsActive:    false,
 		CreatedBy:   createdBy,
 	}
@@ -427,7 +434,9 @@ func UpdateTemplate(r *web.Request) *web.Response {
 	tpl.EntityType = normalizeKey(form.EntityType)
 	tpl.Name = strings.TrimSpace(form.Name)
 	tpl.Description = form.Description
-	tpl.InstansiID = form.InstansiID
+	if form.InstansiID != nil {
+		tpl.InstansiID = form.InstansiID
+	}
 	if err := model.Save(r, &tpl); err != nil {
 		return web.Fail(err)
 	}

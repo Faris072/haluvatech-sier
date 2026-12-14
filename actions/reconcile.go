@@ -682,22 +682,86 @@ func CorrectRowValues(
 
 // MaskSubmissionRowForUser hides sensitive fields and diff values unless user.CanViewSensitive is true.
 func MaskSubmissionRowForUser(row *models.SubmissionRow, user *models.User) {
-	hasSens := row.SensitiveData != nil && len(row.SensitiveData.V) > 0
+	MaskSubmissionRowWithColumns(row, user, nil, nil)
+}
+
+// MaskSubmissionRowWithColumns hides sensitive fields across original_raw_data, raw_data,
+// normalized_data, sensitive_data, suggested_data, OCR text, and diff_summary unless authorized.
+func MaskSubmissionRowWithColumns(
+	row *models.SubmissionRow,
+	user *models.User,
+	cols []models.DataDictionaryColumn,
+	mapping map[string]string,
+) {
+	sensKeys := make(map[string]bool)
+	if row.SensitiveData != nil {
+		for k := range row.SensitiveData.V {
+			sensKeys[strings.ToLower(strings.TrimSpace(k))] = true
+		}
+	}
 	if row.DiffSummary != nil {
 		for _, d := range row.DiffSummary.V {
 			if d.IsSensitive {
-				hasSens = true
-				break
+				sensKeys[strings.ToLower(strings.TrimSpace(d.ColumnKey))] = true
 			}
 		}
 	}
+	sensColKeys := make(map[string]bool)
+	for _, c := range cols {
+		if c.IsSensitive {
+			sensColKeys[c.ColumnKey] = true
+			sensKeys[strings.ToLower(strings.TrimSpace(c.ColumnKey))] = true
+			sensKeys[strings.ToLower(strings.TrimSpace(c.DisplayLabel))] = true
+		}
+	}
+	for rawH, targetK := range mapping {
+		if sensColKeys[targetK] {
+			sensKeys[strings.ToLower(strings.TrimSpace(rawH))] = true
+		}
+	}
+
+	hasSens := len(sensKeys) > 0
 	row.HasSensitive = hasSens
 
 	if user != nil && user.CanViewSensitive {
 		return
 	}
 
+	maskMapInPlace := func(src map[string]any) map[string]any {
+		if len(src) == 0 || len(sensKeys) == 0 {
+			return src
+		}
+		cloned := maps.Clone(src)
+		for k, v := range cloned {
+			if sensKeys[strings.ToLower(strings.TrimSpace(k))] && !isEmptyAttrValue(v) {
+				cloned[k] = sensitiveMaskLabel
+			}
+		}
+		return cloned
+	}
+
 	row.SensitiveData = nil
+	if row.OriginalRawData != nil && len(row.OriginalRawData.V) > 0 {
+		wrapped := db.NewJSON(maskMapInPlace(row.OriginalRawData.V))
+		row.OriginalRawData = &wrapped
+	}
+	if len(row.RawData.V) > 0 {
+		row.RawData = db.NewJSON(maskMapInPlace(row.RawData.V))
+	}
+	if row.NormalizedData != nil && len(row.NormalizedData.V) > 0 {
+		wrapped := db.NewJSON(maskMapInPlace(row.NormalizedData.V))
+		row.NormalizedData = &wrapped
+	}
+	if row.SuggestedData != nil && len(row.SuggestedData.V) > 0 && len(sensKeys) > 0 {
+		clonedSug := maps.Clone(row.SuggestedData.V)
+		for k, v := range clonedSug {
+			if sensKeys[strings.ToLower(strings.TrimSpace(k))] && strings.TrimSpace(v) != "" {
+				clonedSug[k] = sensitiveMaskLabel
+			}
+		}
+		wrapped := db.NewJSON(clonedSug)
+		row.SuggestedData = &wrapped
+	}
 	if row.HasSensitive && row.OCRExtractedText != nil {
 		maskedText := sensitiveMaskLabel
 		row.OCRExtractedText = &maskedText

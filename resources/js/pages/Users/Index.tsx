@@ -72,8 +72,19 @@ const ROLE_DESCRIPTIONS: Record<Role, string> = {
     ti: 'Akses penuh seluruh fitur sistem termasuk konfigurasi templat, manajemen pengguna TI, pengajuan, dan rekonsiliasi.',
 };
 
+interface UserStats {
+    all: number;
+    admin: number;
+    ti: number;
+    pic_divisi: number;
+    pic_master: number;
+    active: number;
+    inactive: number;
+}
+
 interface UsersIndexProps {
     users: Paginator<User>;
+    stats?: UserStats;
     instansis: Instansi[];
     divisis: Divisi[];
     filters?: {
@@ -85,7 +96,7 @@ interface UsersIndexProps {
 
 const ALL_ROLES: Role[] = ['pic_divisi', 'pic_master', 'admin', 'ti'];
 
-export default function Index({ users, instansis, divisis, filters }: UsersIndexProps) {
+export default function Index({ users, stats, instansis, divisis, filters }: UsersIndexProps) {
     const { props } = usePage<SharedProps>();
     const currentUser = props.auth?.user;
     const isTI = currentUser?.role === 'ti';
@@ -207,8 +218,11 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
 
     const availableRoles = isTI ? ALL_ROLES : ALL_ROLES.filter((r) => r !== 'ti');
     const adminCount = useMemo(
-        () => users.data.filter((u) => u.role === 'admin' || u.role === 'ti').length,
-        [users.data],
+        () =>
+            stats
+                ? stats.admin + stats.ti
+                : users.data.filter((u) => u.role === 'admin' || u.role === 'ti').length,
+        [stats, users.data],
     );
 
     const displayedUsers = useMemo(() => {
@@ -231,7 +245,7 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                 options: ALL_ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] })),
             },
         ];
-        if (instansis.length > 0) {
+        if (instansis.length > 1) {
             groups.push({
                 key: 'instansi_id',
                 label: 'Kawasan / Instansi',
@@ -295,7 +309,7 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                                     }
                                 }}
                                 tabs={[
-                                    { value: 'all', label: 'Semua Pengguna', count: users.total },
+                                    { value: 'all', label: 'Semua Pengguna', count: stats ? stats.all : users.total },
                                     { value: 'admin', label: 'Admin & TI', count: adminCount },
                                 ]}
                             />
@@ -588,6 +602,7 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                                 </Label>
                                 <PasswordInput
                                     id="user-password"
+                                    autoComplete="new-password"
                                     value={form.data.password}
                                     onChange={(e) => form.setData('password', e.target.value)}
                                     required={!editing}

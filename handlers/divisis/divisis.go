@@ -41,7 +41,7 @@ func (StoreDivisi) Authorize(r *web.Request) error {
 
 func (f *StoreDivisi) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.InstansiID, rule.Required, model.Exists[models.Instansi]()),
+		rule.Field(&f.InstansiID, model.Exists[models.Instansi]()),
 		rule.Field(&f.Code, rule.Required, rule.Max(32)),
 		rule.Field(&f.Name, rule.Required, rule.Max(255)),
 	)
@@ -194,13 +194,22 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	instansiID := form.InstansiID
+	if instansiID <= 0 {
+		defaultID, err := actions.DefaultSIERInstansiID(r)
+		if err != nil {
+			return web.Invalid("instansi_id", err.Error())
+		}
+		instansiID = defaultID
+	}
+
 	code := strings.TrimSpace(form.Code)
-	if resp := checkDuplicateDivisiCode(r, form.InstansiID, code, 0); resp != nil {
+	if resp := checkDuplicateDivisiCode(r, instansiID, code, 0); resp != nil {
 		return resp
 	}
 
 	divisi := models.Divisi{
-		InstansiID: form.InstansiID,
+		InstansiID: instansiID,
 		Code:       code,
 		Name:       strings.TrimSpace(form.Name),
 		IsActive:   form.IsActive,
@@ -232,8 +241,12 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	instansiID := form.InstansiID
+	if instansiID <= 0 {
+		instansiID = divisi.InstansiID
+	}
 	code := strings.TrimSpace(form.Code)
-	if resp := checkDuplicateDivisiCode(r, form.InstansiID, code, divisi.ID); resp != nil {
+	if resp := checkDuplicateDivisiCode(r, instansiID, code, divisi.ID); resp != nil {
 		return resp
 	}
 

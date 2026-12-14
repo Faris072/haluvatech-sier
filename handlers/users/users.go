@@ -103,6 +103,48 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	// Compute global dataset statistics across all matching users (ignoring pagination and role tab)
+	statsBase := model.Query[models.User]()
+	if filters.Search != "" {
+		pattern := "%" + filters.Search + "%"
+		statsBase = statsBase.WhereGroup(func(q *model.Builder[models.User]) *model.Builder[models.User] {
+			return q.WhereLike("name", pattern, false).OrWhereLike("email", pattern, false)
+		})
+	}
+	if filters.InstansiID != nil && *filters.InstansiID > 0 {
+		statsBase = statsBase.WhereEq("instansi_id", *filters.InstansiID)
+	}
+	allMatchingUsers, err := statsBase.Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	userStats := map[string]int{
+		"all":        len(allMatchingUsers),
+		"admin":      0,
+		"ti":         0,
+		"pic_divisi": 0,
+		"pic_master": 0,
+		"active":     0,
+		"inactive":   0,
+	}
+	for _, u := range allMatchingUsers {
+		switch u.Role {
+		case models.RoleAdmin:
+			userStats["admin"]++
+		case models.RoleTI:
+			userStats["ti"]++
+		case models.RolePicDivisi:
+			userStats["pic_divisi"]++
+		case models.RolePicMaster:
+			userStats["pic_master"]++
+		}
+		if u.IsActive {
+			userStats["active"]++
+		} else {
+			userStats["inactive"]++
+		}
+	}
+
 	instansis, err := model.Query[models.Instansi]().OrderBy("code").OrderBy("id").Get(r)
 	if err != nil {
 		return web.Fail(err)
@@ -115,6 +157,7 @@ func Index(r *web.Request) *web.Response {
 
 	return inertia.Render("Users/Index", inertia.Props{
 		"users":     users,
+		"stats":     userStats,
 		"instansis": instansis,
 		"divisis":   divisis,
 		"filters":   filters,
@@ -152,9 +195,8 @@ func Store(r *web.Request) *web.Response {
 		}
 	}
 	if form.InstansiID == nil {
-		if inst, err := model.Query[models.Instansi]().WhereEq("code", "SIER").First(r); err == nil {
-			instID := inst.ID
-			form.InstansiID = &instID
+		if defaultID, err := actions.DefaultSIERInstansiID(r); err == nil {
+			form.InstansiID = &defaultID
 		}
 	}
 

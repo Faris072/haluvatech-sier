@@ -6,6 +6,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
+	"app/actions"
 	"app/models"
 	"app/policies"
 )
@@ -49,6 +50,12 @@ func Index(r *web.Request) *web.Response {
 	auditLogs, err := query.Latest("created_at").Latest("id").Paginate(r, r.Page(20))
 	if err != nil {
 		return web.Fail(err)
+	}
+
+	viewer := models.CurrentUser(r)
+	items := auditLogs.Items()
+	for i := range items {
+		actions.MaskAuditLogForUser(&items[i], viewer)
 	}
 
 	return inertia.Render("AuditLogs/Index", inertia.Props{

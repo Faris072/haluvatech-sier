@@ -162,8 +162,9 @@ func (f *ConfirmValuesForm) Rules() validation.Rules {
 }
 
 type UpdateMappingForm struct {
-	ColumnMapping   map[string]string `json:"column_mapping"`
-	SaveSuggestions bool              `json:"save_suggestions"`
+	ColumnMapping   map[string]string   `json:"column_mapping"`
+	MergeTargets    map[string][]string `json:"merge_targets"`
+	SaveSuggestions bool                `json:"save_suggestions"`
 
 	batch models.ImportBatch
 }
@@ -983,10 +984,6 @@ func Show(r *web.Request) *web.Response {
 	}
 
 	user := models.CurrentUser(r)
-	for i := range rows {
-		actions.MaskSubmissionRowForUser(&rows[i], user)
-	}
-
 	mappingWarnings, templateMismatch := computeMappingWarnings(batch, cols)
 
 	var detections []actions.ColumnDetection
@@ -996,6 +993,14 @@ func Show(r *web.Request) *web.Response {
 		detections = actions.DetectColumns(r, batch.EntityType, &instansiID, batch.SourceHeaders.V, cols)
 		canViewSens := user != nil && user.CanViewSensitive
 		mappingConflicts = actions.DetectMappingHeaderConflicts(detections, cols, rows, canViewSens)
+	}
+
+	var curMapping map[string]string
+	if batch.ColumnMapping != nil {
+		curMapping = batch.ColumnMapping.V
+	}
+	for i := range rows {
+		actions.MaskSubmissionRowWithColumns(&rows[i], user, cols, curMapping)
 	}
 
 	cancelWin := SubmissionCancelWindow()
@@ -1126,6 +1131,37 @@ func UpdateMapping(r *web.Request) *web.Response {
 				if chosenCount == 0 {
 					return web.Invalid("column_mapping", c.Description)
 				}
+			}
+		}
+	}
+
+	// Handle explicit merge_targets for partial_empty complementary columns.
+	if len(form.MergeTargets) > 0 {
+		actor := models.CurrentUser(r)
+		for targetKey, mergeHdrs := range form.MergeTargets {
+			if len(mergeHdrs) < 2 {
+				continue
+			}
+			primaryHdr := ""
+			for _, h := range mergeHdrs {
+				if cleaned[h] == targetKey {
+					primaryHdr = h
+					break
+				}
+			}
+			if primaryHdr == "" {
+				primaryHdr = mergeHdrs[0]
+				cleaned[primaryHdr] = targetKey
+				for _, h := range mergeHdrs[1:] {
+					delete(cleaned, h)
+				}
+			}
+			lbl := colLabelByKey[targetKey]
+			if lbl == "" {
+				lbl = targetKey
+			}
+			if err := actions.MergeConflictingHeadersIntoBatch(r, actor, &batch, targetKey, lbl, primaryHdr, mergeHdrs); err != nil {
+				return web.Invalid("column_mapping", err.Error())
 			}
 		}
 	}

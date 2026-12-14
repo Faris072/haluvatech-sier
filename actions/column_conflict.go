@@ -3,17 +3,20 @@ package actions
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
 	"go.laravel.com/db"
+	"go.laravel.com/model"
 
 	"app/models"
 )
 
 type MappingConflictSample struct {
-	RowNumber int            `json:"row_number"`
-	Values    map[string]any `json:"values"`
+	RowNumber   int            `json:"row_number"`
+	Values      map[string]any `json:"values"`
+	MergedValue any            `json:"merged_value,omitempty"`
 }
 
 type MappingHeaderConflict struct {
@@ -102,9 +105,21 @@ func DetectMappingHeaderConflicts(
 			}
 
 			if len(samples) < 3 {
+				var mergedVal any
+				if len(nonEmptySet) == 1 {
+					for k := range nonEmptySet {
+						mergedVal = k
+						if isSens && !canViewSensitive {
+							mergedVal = sensitiveMaskLabel
+						}
+					}
+				} else if len(nonEmptySet) > 1 {
+					mergedVal = "Perlu pilih manual"
+				}
 				samples = append(samples, MappingConflictSample{
-					RowNumber: r.RowNumber,
-					Values:    sampleVals,
+					RowNumber:   r.RowNumber,
+					Values:      sampleVals,
+					MergedValue: mergedVal,
 				})
 			}
 		}
@@ -183,4 +198,82 @@ func SuggestColumnMappingSafe(
 		usedTargets[d.ColumnKey] = true
 	}
 	return mapping
+}
+
+// MergeConflictingHeadersIntoBatch merges non-conflicting values from multiple headers
+// targeting the same standard column into the primary header in raw_data (preserving original_raw_data).
+// Rejects if any row contains two different non-empty values across those headers.
+func MergeConflictingHeadersIntoBatch(
+	ctx context.Context,
+	actor *models.User,
+	batch *models.ImportBatch,
+	targetKey string,
+	displayLabel string,
+	primaryHeader string,
+	headers []string,
+) error {
+	rows, err := model.Query[models.SubmissionRow]().
+		WhereEq("batch_id", batch.ID).
+		OrderBy("row_number").
+		OrderBy("id").
+		Get(ctx)
+	if err != nil {
+		return err
+	}
+
+	for i := range rows {
+		row := &rows[i]
+		rawMap := maps.Clone(row.RawData.V)
+		if rawMap == nil {
+			rawMap = make(map[string]any)
+		}
+
+		nonEmptyByHeader := make(map[string]string)
+		uniqueVals := make(map[string]struct{})
+		for _, h := range headers {
+			val := rawMap[h]
+			str := strings.TrimSpace(fmt.Sprint(val))
+			if val != nil && str != "" && str != "<nil>" {
+				nonEmptyByHeader[h] = str
+				uniqueVals[str] = struct{}{}
+			}
+		}
+
+		if len(uniqueVals) > 1 {
+			return fmt.Errorf(
+				"Baris #%d memiliki nilai berbeda pada kolom %s untuk %s. Pilih salah satu kolom atau samakan nilainya terlebih dahulu",
+				row.RowNumber, strings.Join(headers, " dan "), displayLabel,
+			)
+		}
+
+		if len(uniqueVals) == 1 {
+			var chosenVal string
+			for v := range uniqueVals {
+				chosenVal = v
+			}
+			oldPrimary := rawMap[primaryHeader]
+			if strings.TrimSpace(fmt.Sprint(oldPrimary)) != chosenVal {
+				rawMap[primaryHeader] = chosenVal
+				if err := model.Update(ctx, row, db.Values{
+					"raw_data": db.NewJSON(rawMap),
+				}); err != nil {
+					return err
+				}
+				note := fmt.Sprintf("Menggabungkan nilai kolom %s ke %s (%s)", strings.Join(headers, " + "), primaryHeader, displayLabel)
+				_ = RecordAudit(ctx, actor, "submission_row.division_updated", "submission_row", &row.ID, nil, map[string]any{
+					"stage": "Penyesuaian PIC Divisi (Draf)",
+					"field_changes": []map[string]any{
+						{
+							"column_key": targetKey,
+							"label":      displayLabel,
+							"old_value":  oldPrimary,
+							"new_value":  chosenVal,
+						},
+					},
+				}, &note)
+			}
+		}
+	}
+
+	return nil
 }
