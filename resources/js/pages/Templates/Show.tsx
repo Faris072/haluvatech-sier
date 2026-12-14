@@ -581,7 +581,11 @@ export default function Show({
                                         Aktifkan Versi Ini
                                     </HaluvaButton>
                                 )}
-                                <HaluvaButton variant={isLocked ? 'primary' : 'secondary'} size="md" onClick={openCloneVersion}>
+                                <HaluvaButton
+                                    variant={isLocked ? 'primary' : 'secondary'}
+                                    size="md"
+                                    onClick={openCloneVersion}
+                                >
                                     <Copy className="size-3.5" />
                                     {isLocked ? 'Buat Versi Baru' : 'Salin ke Versi Baru'}
                                 </HaluvaButton>
@@ -1025,8 +1029,8 @@ export default function Show({
                     <form onSubmit={submitCloneVersion} className="space-y-4">
                         <Alert className="border-amber-300 bg-amber-50 text-amber-950">
                             <AlertDescription className="text-xs leading-relaxed">
-                                Struktur templat akan terkunci setelah digunakan untuk mengunggah data. Jika
-                                diperlukan perubahan, Anda dapat membuat versi baru tanpa memengaruhi data sebelumnya.
+                                Struktur templat akan terkunci setelah digunakan untuk mengunggah data. Jika diperlukan
+                                perubahan, Anda dapat membuat versi baru tanpa memengaruhi data sebelumnya.
                             </AlertDescription>
                         </Alert>
                         <div className="space-y-2">

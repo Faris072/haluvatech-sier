@@ -24,7 +24,21 @@ import {
     useDataGridColumnVisibility,
 } from '@haluvatech/design-system/react';
 import { Head, router, useForm } from '@inertiajs/react';
-import { AlertTriangle, Ban, Check, Eye, GitMerge, HelpCircle, Info, Pencil, Plus, Power, Trash2, X, XCircle } from 'lucide-react';
+import {
+    AlertTriangle,
+    Ban,
+    Check,
+    Eye,
+    GitMerge,
+    HelpCircle,
+    Info,
+    Pencil,
+    Plus,
+    Power,
+    Trash2,
+    X,
+    XCircle,
+} from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 
 import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
@@ -1497,70 +1511,77 @@ export default function Index({
                             Satukan beberapa aturan dengan istilah standar yang sama agar lebih mudah dikelola.
                         </DialogDescription>
                     </DialogHeader>
-                    {mergeModal && (() => {
-                        const matchType = getMatchType(mergeModal.primary);
-                        const targetLabel =
-                            matchType === 'value'
-                                ? `${mergeModal.primary.source_term} (kolom ${columnLabelByKey.get(mergeModal.primary.target_column_key) ?? formatColumnLabel(mergeModal.primary.target_column_key)})`
-                                : (columnLabelByKey.get(mergeModal.primary.target_column_key) ??
-                                  formatColumnLabel(mergeModal.primary.target_column_key));
-                        const primaryTerms = getEffectiveRawTerms(mergeModal.primary);
-                        const addedTerms = mergeModal.sources.flatMap((s) => getEffectiveRawTerms(s));
-                        const finalTerms = parseRawTermsInput('', [...primaryTerms, ...addedTerms]);
+                    {mergeModal &&
+                        (() => {
+                            const matchType = getMatchType(mergeModal.primary);
+                            const targetLabel =
+                                matchType === 'value'
+                                    ? `${mergeModal.primary.source_term} (kolom ${columnLabelByKey.get(mergeModal.primary.target_column_key) ?? formatColumnLabel(mergeModal.primary.target_column_key)})`
+                                    : (columnLabelByKey.get(mergeModal.primary.target_column_key) ??
+                                      formatColumnLabel(mergeModal.primary.target_column_key));
+                            const primaryTerms = getEffectiveRawTerms(mergeModal.primary);
+                            const addedTerms = mergeModal.sources.flatMap((s) => getEffectiveRawTerms(s));
+                            const finalTerms = parseRawTermsInput('', [...primaryTerms, ...addedTerms]);
 
-                        return (
-                            <div className="space-y-3 text-xs">
-                                <div className="rounded-lg border border-[var(--haluva-border)] p-3">
-                                    <p className="font-semibold text-[var(--haluva-text-color)]">Aturan saat ini</p>
-                                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                                        {primaryTerms.map((t) => (
-                                            <HaluvaBadge key={t} variant="neutral" appearance="outline">
-                                                {t}
-                                            </HaluvaBadge>
-                                        ))}
-                                        <span className="mx-1 text-[var(--haluva-muted-text)]">→</span>
-                                        <strong className="text-[var(--haluva-text-color)]">{targetLabel}</strong>
+                            return (
+                                <div className="space-y-3 text-xs">
+                                    <div className="rounded-lg border border-[var(--haluva-border)] p-3">
+                                        <p className="font-semibold text-[var(--haluva-text-color)]">Aturan saat ini</p>
+                                        <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                                            {primaryTerms.map((t) => (
+                                                <HaluvaBadge key={t} variant="neutral" appearance="outline">
+                                                    {t}
+                                                </HaluvaBadge>
+                                            ))}
+                                            <span className="mx-1 text-[var(--haluva-muted-text)]">→</span>
+                                            <strong className="text-[var(--haluva-text-color)]">{targetLabel}</strong>
+                                        </div>
                                     </div>
-                                </div>
 
-                                <div className="rounded-lg border border-[var(--haluva-border)] p-3">
-                                    <p className="font-semibold text-[var(--haluva-text-color)]">
-                                        Istilah sumber yang akan ditambahkan ({mergeModal.sources.length} aturan)
+                                    <div className="rounded-lg border border-[var(--haluva-border)] p-3">
+                                        <p className="font-semibold text-[var(--haluva-text-color)]">
+                                            Istilah sumber yang akan ditambahkan ({mergeModal.sources.length} aturan)
+                                        </p>
+                                        <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                                            {addedTerms.map((t, idx) => (
+                                                <HaluvaBadge key={`${t}-${idx}`} variant="info" appearance="soft">
+                                                    {t}
+                                                </HaluvaBadge>
+                                            ))}
+                                            <span className="mx-1 text-[var(--haluva-muted-text)]">→</span>
+                                            <strong className="text-[var(--haluva-text-color)]">{targetLabel}</strong>
+                                        </div>
+                                    </div>
+
+                                    <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3">
+                                        <p className="font-semibold text-emerald-900">
+                                            Hasil akhir setelah penggabungan
+                                        </p>
+                                        <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                                            {finalTerms.map((t) => (
+                                                <HaluvaBadge key={t} variant="success" appearance="soft">
+                                                    {t}
+                                                </HaluvaBadge>
+                                            ))}
+                                            <span className="mx-1 text-emerald-800">→</span>
+                                            <strong className="text-emerald-950">{targetLabel}</strong>
+                                        </div>
+                                    </div>
+
+                                    <p className="leading-relaxed text-[var(--haluva-muted-text)]">
+                                        Konsekuensi: Seluruh istilah sumber akan disatukan tanpa duplikasi pada satu
+                                        aturan aktif. Aturan lama akan dinonaktifkan, tetap tersimpan di tab Riwayat,
+                                        dan tercatat pada Log Aktivitas.
                                     </p>
-                                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                                        {addedTerms.map((t, idx) => (
-                                            <HaluvaBadge key={`${t}-${idx}`} variant="info" appearance="soft">
-                                                {t}
-                                            </HaluvaBadge>
-                                        ))}
-                                        <span className="mx-1 text-[var(--haluva-muted-text)]">→</span>
-                                        <strong className="text-[var(--haluva-text-color)]">{targetLabel}</strong>
-                                    </div>
                                 </div>
-
-                                <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3">
-                                    <p className="font-semibold text-emerald-900">Hasil akhir setelah penggabungan</p>
-                                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                                        {finalTerms.map((t) => (
-                                            <HaluvaBadge key={t} variant="success" appearance="soft">
-                                                {t}
-                                            </HaluvaBadge>
-                                        ))}
-                                        <span className="mx-1 text-emerald-800">→</span>
-                                        <strong className="text-emerald-950">{targetLabel}</strong>
-                                    </div>
-                                </div>
-
-                                <p className="leading-relaxed text-[var(--haluva-muted-text)]">
-                                    Konsekuensi: Seluruh istilah sumber akan disatukan tanpa duplikasi pada satu aturan
-                                    aktif. Aturan lama akan dinonaktifkan, tetap tersimpan di tab Riwayat, dan tercatat
-                                    pada Log Aktivitas.
-                                </p>
-                            </div>
-                        );
-                    })()}
+                            );
+                        })()}
                     <DialogFooter>
-                        <HaluvaButton variant="secondary" onClick={() => setMergeModal(null)} disabled={mergeSubmitting}>
+                        <HaluvaButton
+                            variant="secondary"
+                            onClick={() => setMergeModal(null)}
+                            disabled={mergeSubmitting}
+                        >
                             Batal
                         </HaluvaButton>
                         <HaluvaButton variant="primary" onClick={confirmMergeRules} disabled={mergeSubmitting}>

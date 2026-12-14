@@ -16,8 +16,8 @@ import (
 	"app/models"
 )
 
-// DefaultSIERInstansiID resolves the active SIER instansi ID dynamically from the database,
-// falling back to the first active instansi without hardcoding numeric IDs.
+// DefaultSIERInstansiID resolves the active SIER instansi ID dynamically from the database
+// without hardcoding numeric IDs or falling back to other regions.
 func DefaultSIERInstansiID(ctx context.Context) (int64, error) {
 	all, err := model.Query[models.Instansi]().OrderBy("id").Get(ctx)
 	if err != nil {
@@ -28,20 +28,7 @@ func DefaultSIERInstansiID(ctx context.Context) (int64, error) {
 			return ins.ID, nil
 		}
 	}
-	for _, ins := range all {
-		if strings.EqualFold(strings.TrimSpace(ins.Code), "SIER") {
-			return ins.ID, nil
-		}
-	}
-	for _, ins := range all {
-		if ins.IsActive {
-			return ins.ID, nil
-		}
-	}
-	if len(all) > 0 {
-		return all[0].ID, nil
-	}
-	return 0, errors.New("kawasan default SIER tidak ditemukan di database")
+	return 0, errors.New("kawasan default SIER tidak ditemukan atau tidak aktif; hubungi administrator untuk mengaktifkan kawasan SIER")
 }
 
 type PIERMigrationReport struct {

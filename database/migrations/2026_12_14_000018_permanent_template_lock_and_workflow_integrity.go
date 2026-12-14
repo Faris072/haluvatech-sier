@@ -29,10 +29,12 @@ func permanentTemplateLockAndWorkflowIntegrity(ctx context.Context) error {
 		 WHERE review_started_at IS NULL
 		   AND status IN ('partially_published', 'published', 'rejected')`,
 
-		// 3. Immutable original raw snapshot on submission_rows + backfill from existing raw_data.
+		// 3. Immutable original raw snapshot on submission_rows + backfill flag for pre-existing rows.
 		`ALTER TABLE submission_rows ADD COLUMN IF NOT EXISTS original_raw_data JSONB NULL`,
+		`ALTER TABLE submission_rows ADD COLUMN IF NOT EXISTS original_is_backfilled BOOLEAN NOT NULL DEFAULT FALSE`,
 		`UPDATE submission_rows
-		 SET original_raw_data = raw_data
+		 SET original_raw_data = raw_data,
+		     original_is_backfilled = TRUE
 		 WHERE original_raw_data IS NULL`,
 	}
 

@@ -200,7 +200,10 @@ func TestDivisiDeletionArchiveReactivationAndCascadeProtection(t *testing.T) {
 
 func TestTenantKavlingProtectionDuplicateCodesAndMasterRecordFKLinking(t *testing.T) {
 	client := tests.New(t)
-	instansi := client.Create(factories.Instansi)
+	instansi := models.Instansi{Code: "SIER", Name: "PT SIER", Category: "kawasan", IsActive: true}
+	if err := model.Create(client.Context(), &instansi); err != nil {
+		t.Fatalf("create SIER instansi: %v", err)
+	}
 	admin := client.Create(factories.User.State(factories.AsAdmin))
 	divisi := models.Divisi{
 		InstansiID: instansi.ID,

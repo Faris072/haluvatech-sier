@@ -228,7 +228,7 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
         },
         publish: {
             title: 'Publikasikan ke Master Data',
-            desc: 'Terapkan baris ini ke tabel master_records kanonikal.',
+            desc: 'Terapkan baris ini ke Data Terbit bersama.',
         },
     };
 
@@ -627,7 +627,11 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                                     batchFilter !== 'all' &&
                                     (() => {
                                         const selectedB = batches.find((b) => String(b.id) === batchFilter);
-                                        if (selectedB && selectedB.status === 'submitted' && !selectedB.review_started_at) {
+                                        if (
+                                            selectedB &&
+                                            selectedB.status === 'submitted' &&
+                                            !selectedB.review_started_at
+                                        ) {
                                             return (
                                                 <Button
                                                     size="sm"
@@ -1099,94 +1103,108 @@ export default function Index({ rows, batches = [], entityTypes, filters }: Reco
                             perubahan.
                         </DialogDescription>
                     </DialogHeader>
-                    {correctRow && (() => {
-                        const originalValues: Record<string, string> = {};
-                        const base = { ...(correctRow.normalized_data ?? {}), ...(correctRow.sensitive_data ?? {}) };
-                        for (const [k, v] of Object.entries(base)) {
-                            originalValues[k] = v === undefined || v === null ? '' : String(v);
-                        }
-                        const changedFields = Object.entries(correctValues).filter(
-                            ([k, v]) => v.trim() !== (originalValues[k] ?? '').trim(),
-                        );
+                    {correctRow &&
+                        (() => {
+                            const originalValues: Record<string, string> = {};
+                            const base = {
+                                ...correctRow.normalized_data,
+                                ...correctRow.sensitive_data,
+                            };
+                            for (const [k, v] of Object.entries(base)) {
+                                originalValues[k] = v === undefined || v === null ? '' : String(v);
+                            }
+                            const changedFields = Object.entries(correctValues).filter(
+                                ([k, v]) => v.trim() !== (originalValues[k] ?? '').trim(),
+                            );
 
-                        return (
-                            <form onSubmit={submitCorrection} className="space-y-4">
-                                <div className="max-h-60 space-y-3 overflow-y-auto pr-1">
-                                    {Object.entries(correctValues).map(([key, val]) => {
-                                        const prevVal = originalValues[key] ?? '';
-                                        const isChanged = val.trim() !== prevVal.trim();
-                                        return (
-                                            <div key={key} className="space-y-1">
-                                                <div className="flex items-center justify-between gap-2">
-                                                    <Label htmlFor={`correct-${key}`} className="text-xs font-medium">
-                                                        {key.replace(/_/g, ' ')}
-                                                    </Label>
-                                                    <span className="text-[11px] text-muted-foreground">
-                                                        Nilai sebelumnya: <strong>{prevVal || '—'}</strong>
+                            return (
+                                <form onSubmit={submitCorrection} className="space-y-4">
+                                    <div className="max-h-60 space-y-3 overflow-y-auto pr-1">
+                                        {Object.entries(correctValues).map(([key, val]) => {
+                                            const prevVal = originalValues[key] ?? '';
+                                            const isChanged = val.trim() !== prevVal.trim();
+                                            return (
+                                                <div key={key} className="space-y-1">
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <Label
+                                                            htmlFor={`correct-${key}`}
+                                                            className="text-xs font-medium"
+                                                        >
+                                                            {key.replace(/_/g, ' ')}
+                                                        </Label>
+                                                        <span className="text-[11px] text-muted-foreground">
+                                                            Nilai sebelumnya: <strong>{prevVal || '—'}</strong>
+                                                        </span>
+                                                    </div>
+                                                    <Input
+                                                        id={`correct-${key}`}
+                                                        value={val}
+                                                        onChange={(e) =>
+                                                            setCorrectValues((prev) => ({
+                                                                ...prev,
+                                                                [key]: e.target.value,
+                                                            }))
+                                                        }
+                                                        className={
+                                                            isChanged
+                                                                ? 'border-emerald-500 ring-1 ring-emerald-500/20'
+                                                                : undefined
+                                                        }
+                                                    />
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+
+                                    {changedFields.length > 0 && (
+                                        <div className="space-y-1.5 rounded-md border border-emerald-200 bg-emerald-50/50 p-2.5 text-xs">
+                                            <p className="font-semibold text-emerald-900">
+                                                Ringkasan perubahan ({changedFields.length} kolom)
+                                            </p>
+                                            {changedFields.map(([k, nextVal]) => (
+                                                <div
+                                                    key={k}
+                                                    className="flex flex-wrap items-center gap-1.5 text-[11.5px]"
+                                                >
+                                                    <span className="font-medium">{k.replace(/_/g, ' ')}:</span>
+                                                    <span className="text-rose-700 line-through">
+                                                        {originalValues[k] || '—'}
+                                                    </span>
+                                                    <span>→</span>
+                                                    <span className="font-semibold text-emerald-800">
+                                                        {nextVal || '—'}
                                                     </span>
                                                 </div>
-                                                <Input
-                                                    id={`correct-${key}`}
-                                                    value={val}
-                                                    onChange={(e) =>
-                                                        setCorrectValues((prev) => ({
-                                                            ...prev,
-                                                            [key]: e.target.value,
-                                                        }))
-                                                    }
-                                                    className={isChanged ? 'border-emerald-500 ring-1 ring-emerald-500/20' : undefined}
-                                                />
-                                            </div>
-                                        );
-                                    })}
-                                </div>
+                                            ))}
+                                        </div>
+                                    )}
 
-                                {changedFields.length > 0 && (
-                                    <div className="space-y-1.5 rounded-md border border-emerald-200 bg-emerald-50/50 p-2.5 text-xs">
-                                        <p className="font-semibold text-emerald-900">
-                                            Ringkasan perubahan ({changedFields.length} kolom)
-                                        </p>
-                                        {changedFields.map(([k, nextVal]) => (
-                                            <div key={k} className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
-                                                <span className="font-medium">{k.replace(/_/g, ' ')}:</span>
-                                                <span className="text-rose-700 line-through">
-                                                    {originalValues[k] || '—'}
-                                                </span>
-                                                <span>→</span>
-                                                <span className="font-semibold text-emerald-800">
-                                                    {nextVal || '—'}
-                                                </span>
-                                            </div>
-                                        ))}
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="correct-reason">
+                                            Alasan perbaikan <span className="text-destructive">*</span>
+                                        </Label>
+                                        <Input
+                                            id="correct-reason"
+                                            value={correctReason}
+                                            onChange={(e) => setCorrectReason(e.target.value)}
+                                            placeholder="Contoh: Nominal telah dikonfirmasi kepada Divisi Keuangan..."
+                                            required
+                                        />
                                     </div>
-                                )}
-
-                                <div className="space-y-1.5">
-                                    <Label htmlFor="correct-reason">
-                                        Alasan perbaikan <span className="text-destructive">*</span>
-                                    </Label>
-                                    <Input
-                                        id="correct-reason"
-                                        value={correctReason}
-                                        onChange={(e) => setCorrectReason(e.target.value)}
-                                        placeholder="Contoh: Nominal telah dikonfirmasi kepada Divisi Keuangan..."
-                                        required
-                                    />
-                                </div>
-                                <DialogFooter>
-                                    <Button type="button" variant="outline" onClick={() => setCorrectRow(null)}>
-                                        Batal
-                                    </Button>
-                                    <Button
-                                        type="submit"
-                                        disabled={correcting || !correctReason.trim() || changedFields.length === 0}
-                                    >
-                                        {correcting ? 'Menyimpan...' : 'Simpan perbaikan'}
-                                    </Button>
-                                </DialogFooter>
-                            </form>
-                        );
-                    })()}
+                                    <DialogFooter>
+                                        <Button type="button" variant="outline" onClick={() => setCorrectRow(null)}>
+                                            Batal
+                                        </Button>
+                                        <Button
+                                            type="submit"
+                                            disabled={correcting || !correctReason.trim() || changedFields.length === 0}
+                                        >
+                                            {correcting ? 'Menyimpan...' : 'Simpan perbaikan'}
+                                        </Button>
+                                    </DialogFooter>
+                                </form>
+                            );
+                        })()}
                 </DialogContent>
             </Dialog>
 

@@ -55,13 +55,17 @@ interface TenantIndexProps {
     filters?: {
         search?: string;
         status?: string;
+        sort?: string;
+        dir?: string;
     };
 }
 
 export default function Index({ tenants, usageMap = {}, filters }: TenantIndexProps) {
     const [search, setSearch] = useState(filters?.search ?? '');
     const [statusFilter, setStatusFilter] = useState(filters?.status || 'all');
-    const [sort, setSort] = useState<DataGridSortState | null>(null);
+    const [sort, setSort] = useState<DataGridSortState | null>(() =>
+        filters?.sort ? { key: filters.sort, direction: filters.dir === 'desc' ? 'desc' : 'asc' } : null,
+    );
     const [visibleCols, setVisibleCols] = useDataGridColumnVisibility('sier:tenant:cols', TENANT_DEFAULT_COLS);
     const [dialogOpen, setDialogOpen] = useState(false);
     const [editing, setEditing] = useState<Tenant | null>(null);
@@ -88,16 +92,28 @@ export default function Index({ tenants, usageMap = {}, filters }: TenantIndexPr
         is_active: true,
     });
 
-    const applySearch = (nextSearch: string, nextStatus: string, nextPage?: number) => {
+    const applySearch = (
+        nextSearch: string,
+        nextStatus: string,
+        nextPage?: number,
+        nextSort: DataGridSortState | null = sort,
+    ) => {
         router.get(
             '/tenants',
             {
                 search: nextSearch || undefined,
                 status: nextStatus !== 'all' ? nextStatus : undefined,
+                sort: nextSort?.key || undefined,
+                dir: nextSort?.direction || undefined,
                 page: nextPage && nextPage > 1 ? nextPage : undefined,
             },
             { preserveState: true, replace: true },
         );
+    };
+
+    const handleSortChange = (nextSort: DataGridSortState | null) => {
+        setSort(nextSort);
+        applySearch(search, statusFilter, 1, nextSort);
     };
 
     const openCreate = () => {
@@ -211,7 +227,7 @@ export default function Index({ tenants, usageMap = {}, filters }: TenantIndexPr
                                 <DataGridSort
                                     options={TENANT_SORT_OPTIONS}
                                     value={sort}
-                                    onChange={setSort}
+                                    onChange={handleSortChange}
                                     labels={{
                                         tooltip: 'Urutkan data',
                                         title: 'Urutkan berdasarkan',
@@ -259,17 +275,27 @@ export default function Index({ tenants, usageMap = {}, filters }: TenantIndexPr
                 <thead>
                     <tr>
                         {visibleSet.has('code') && (
-                            <DataGridSortHeader sortKey="code" sort={sort} onSortChange={setSort} className="w-36">
+                            <DataGridSortHeader
+                                sortKey="code"
+                                sort={sort}
+                                onSortChange={handleSortChange}
+                                className="w-36"
+                            >
                                 Kode
                             </DataGridSortHeader>
                         )}
                         {visibleSet.has('name') && (
-                            <DataGridSortHeader sortKey="name" sort={sort} onSortChange={setSort}>
+                            <DataGridSortHeader sortKey="name" sort={sort} onSortChange={handleSortChange}>
                                 Nama tenant
                             </DataGridSortHeader>
                         )}
                         {visibleSet.has('status') && (
-                            <DataGridSortHeader sortKey="status" sort={sort} onSortChange={setSort} className="w-28">
+                            <DataGridSortHeader
+                                sortKey="status"
+                                sort={sort}
+                                onSortChange={handleSortChange}
+                                className="w-28"
+                            >
                                 Status
                             </DataGridSortHeader>
                         )}
@@ -435,7 +461,7 @@ export default function Index({ tenants, usageMap = {}, filters }: TenantIndexPr
                 title="Hapus Tenant Secara Permanen?"
                 itemLabel={deleting ? `${deleting.name}${deleting.code ? ` (${deleting.code})` : ''}` : ''}
                 warningMessage="Tindakan ini tidak dapat dibatalkan. Ketik kode atau nama tenant untuk mengonfirmasi penghapusan."
-                expectedText={deleting ? (deleting.code || deleting.name) : ''}
+                expectedText={deleting ? deleting.code || deleting.name : ''}
                 confirmLabel="Hapus Permanen"
                 processing={confirmBusy}
                 onConfirm={confirmDelete}

@@ -37,8 +37,6 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
-import { Label } from '@/components/ui/label';
-import { SearchableSelect } from '@/components/ui/searchable-select';
 import AppLayout from '@/layouts/AppLayout';
 import { formatNumber } from '@/lib/format';
 import type { Divisi, Instansi, Paginator } from '@/types';
@@ -65,6 +63,8 @@ interface DivisiIndexProps {
         search?: string;
         instansi_id?: string;
         status?: string;
+        sort?: string;
+        dir?: string;
     };
 }
 
@@ -72,7 +72,9 @@ export default function Index({ divisis, instansis, usageMap = {}, filters }: Di
     const [search, setSearch] = useState(filters?.search ?? '');
     const [instansiFilter, setInstansiFilter] = useState(filters?.instansi_id || 'all');
     const [statusFilter, setStatusFilter] = useState(filters?.status || 'all');
-    const [sort, setSort] = useState<DataGridSortState | null>(null);
+    const [sort, setSort] = useState<DataGridSortState | null>(() =>
+        filters?.sort ? { key: filters.sort, direction: filters.dir === 'desc' ? 'desc' : 'asc' } : null,
+    );
     const [visibleCols, setVisibleCols] = useDataGridColumnVisibility('sier:divisi:cols', DIVISI_DEFAULT_COLS);
     const [dialogOpen, setDialogOpen] = useState(false);
     const [editing, setEditing] = useState<Divisi | null>(null);
@@ -83,8 +85,8 @@ export default function Index({ divisis, instansis, usageMap = {}, filters }: Di
     const visibleSet = useMemo(() => new Set(visibleCols), [visibleCols]);
     const hasActiveFilters = Boolean(
         filters?.search ||
-            (filters?.instansi_id && filters.instansi_id !== 'all') ||
-            (filters?.status && filters.status !== 'all'),
+        (filters?.instansi_id && filters.instansi_id !== 'all') ||
+        (filters?.status && filters.status !== 'all'),
     );
 
     const filterGroups = useMemo<DataGridFilterGroup[]>(
@@ -137,17 +139,30 @@ export default function Index({ divisis, instansis, usageMap = {}, filters }: Di
         is_active: true,
     });
 
-    const applyFilters = (nextSearch: string, nextInstansi: string, nextStatus: string, nextPage?: number) => {
+    const applyFilters = (
+        nextSearch: string,
+        nextInstansi: string,
+        nextStatus: string,
+        nextPage?: number,
+        nextSort: DataGridSortState | null = sort,
+    ) => {
         router.get(
             '/divisis',
             {
                 search: nextSearch || undefined,
                 instansi_id: nextInstansi !== 'all' ? nextInstansi : undefined,
                 status: nextStatus !== 'all' ? nextStatus : undefined,
+                sort: nextSort?.key || undefined,
+                dir: nextSort?.direction || undefined,
                 page: nextPage && nextPage > 1 ? nextPage : undefined,
             },
             { preserveState: true, replace: true },
         );
+    };
+
+    const handleSortChange = (nextSort: DataGridSortState | null) => {
+        setSort(nextSort);
+        applyFilters(search, instansiFilter, statusFilter, 1, nextSort);
     };
 
     const openCreate = () => {
@@ -295,7 +310,7 @@ export default function Index({ divisis, instansis, usageMap = {}, filters }: Di
                                 <DataGridSort
                                     options={DIVISI_SORT_OPTIONS}
                                     value={sort}
-                                    onChange={setSort}
+                                    onChange={handleSortChange}
                                     labels={{
                                         tooltip: 'Urutkan data',
                                         title: 'Urutkan berdasarkan',
@@ -358,17 +373,27 @@ export default function Index({ divisis, instansis, usageMap = {}, filters }: Di
                     <tr>
                         {visibleSet.has('instansi') && <th scope="col">Kawasan / Instansi</th>}
                         {visibleSet.has('code') && (
-                            <DataGridSortHeader sortKey="code" sort={sort} onSortChange={setSort} className="w-28">
+                            <DataGridSortHeader
+                                sortKey="code"
+                                sort={sort}
+                                onSortChange={handleSortChange}
+                                className="w-28"
+                            >
                                 Kode
                             </DataGridSortHeader>
                         )}
                         {visibleSet.has('name') && (
-                            <DataGridSortHeader sortKey="name" sort={sort} onSortChange={setSort}>
+                            <DataGridSortHeader sortKey="name" sort={sort} onSortChange={handleSortChange}>
                                 Nama divisi
                             </DataGridSortHeader>
                         )}
                         {visibleSet.has('status') && (
-                            <DataGridSortHeader sortKey="status" sort={sort} onSortChange={setSort} className="w-28">
+                            <DataGridSortHeader
+                                sortKey="status"
+                                sort={sort}
+                                onSortChange={handleSortChange}
+                                className="w-28"
+                            >
                                 Status
                             </DataGridSortHeader>
                         )}

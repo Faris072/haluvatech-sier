@@ -21,6 +21,8 @@ type DivisiFilters struct {
 	Search     string `json:"search"`
 	InstansiID *int64 `json:"instansi_id"`
 	Status     string `json:"status"`
+	Sort       string `json:"sort"`
+	Dir        string `json:"dir"`
 }
 
 type DivisiWithUsage struct {
@@ -161,6 +163,27 @@ func Index(r *web.Request) *web.Response {
 		query = query.WhereGroup(func(q *model.Builder[models.Divisi]) *model.Builder[models.Divisi] {
 			return q.WhereLike("code", pattern, false).OrWhereLike("name", pattern, false)
 		})
+	}
+
+	switch filters.Sort {
+	case "code":
+		if strings.EqualFold(filters.Dir, "desc") {
+			query = query.OrderByDesc("code")
+		} else {
+			query = query.OrderBy("code")
+		}
+	case "name":
+		if strings.EqualFold(filters.Dir, "desc") {
+			query = query.OrderByDesc("name")
+		} else {
+			query = query.OrderBy("name")
+		}
+	case "status":
+		if strings.EqualFold(filters.Dir, "desc") {
+			query = query.OrderBy("is_active")
+		} else {
+			query = query.OrderByDesc("is_active")
+		}
 	}
 
 	divisis, err := query.OrderBy("id").Paginate(r, r.Page(15))

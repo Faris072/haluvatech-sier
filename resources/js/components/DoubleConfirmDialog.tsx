@@ -1,4 +1,8 @@
-import { Button as HaluvaButton, Checkbox as HaluvaCheckbox, Input as HaluvaInput } from '@haluvatech/design-system/react';
+import {
+    Button as HaluvaButton,
+    Checkbox as HaluvaCheckbox,
+    Input as HaluvaInput,
+} from '@haluvatech/design-system/react';
 import { AlertTriangle, Archive, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
@@ -49,9 +53,7 @@ export function DoubleConfirmDialog({
     }, [open]);
 
     const isArchive = mode === 'archive';
-    const canConfirm = isArchive
-        ? understood
-        : expectedText.trim() !== '' && typedText.trim() === expectedText.trim();
+    const canConfirm = isArchive ? understood : expectedText.trim() !== '' && typedText.trim() === expectedText.trim();
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -89,7 +91,9 @@ export function DoubleConfirmDialog({
                                 aria-hidden="true"
                             />
                             <div className="space-y-1">
-                                <p className="font-semibold">{isArchive ? 'Peringatan Pengarsipan' : 'Peringatan Penghapusan Permanen'}</p>
+                                <p className="font-semibold">
+                                    {isArchive ? 'Peringatan Pengarsipan' : 'Peringatan Penghapusan Permanen'}
+                                </p>
                                 <p className="text-xs leading-relaxed">{warningMessage}</p>
                                 {usageCount > 0 && (
                                     <p className="text-xs font-medium">
@@ -129,11 +133,7 @@ export function DoubleConfirmDialog({
                         className={isArchive ? 'bg-amber-600 hover:bg-amber-700 text-white' : undefined}
                         disabled={!canConfirm || processing}
                         onClick={() =>
-                            onConfirm(
-                                isArchive
-                                    ? { confirm_understood: true }
-                                    : { confirm_code: typedText.trim() },
-                            )
+                            onConfirm(isArchive ? { confirm_understood: true } : { confirm_code: typedText.trim() })
                         }
                     >
                         {processing ? 'Memproses...' : confirmLabel}

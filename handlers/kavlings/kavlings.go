@@ -20,6 +20,8 @@ import (
 type KavlingFilters struct {
 	Search string `json:"search"`
 	Status string `json:"status"`
+	Sort   string `json:"sort"`
+	Dir    string `json:"dir"`
 }
 
 type StoreKavling struct {
@@ -142,6 +144,27 @@ func Index(r *web.Request) *web.Response {
 		})
 	}
 
+	switch filters.Sort {
+	case "code":
+		if strings.EqualFold(filters.Dir, "desc") {
+			query = query.OrderByDesc("code")
+		} else {
+			query = query.OrderBy("code")
+		}
+	case "name":
+		if strings.EqualFold(filters.Dir, "desc") {
+			query = query.OrderByDesc("name")
+		} else {
+			query = query.OrderBy("name")
+		}
+	case "status":
+		if strings.EqualFold(filters.Dir, "desc") {
+			query = query.OrderBy("is_active")
+		} else {
+			query = query.OrderByDesc("is_active")
+		}
+	}
+
 	kavlings, err := query.OrderBy("id").Paginate(r, r.Page(15))
 	if err != nil {
 		return web.Fail(err)
@@ -173,9 +196,11 @@ func Store(r *web.Request) *web.Response {
 	}
 
 	if form.InstansiID == nil || *form.InstansiID == 0 {
-		if id, err := defaultInstansiID(r); err == nil {
-			form.InstansiID = id
+		id, err := actions.DefaultSIERInstansiID(r)
+		if err != nil {
+			return web.Invalid("instansi_id", err.Error())
 		}
+		form.InstansiID = &id
 	}
 
 	var namePtr *string

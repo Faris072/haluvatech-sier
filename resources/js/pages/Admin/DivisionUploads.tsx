@@ -33,7 +33,7 @@ import { type Divisi, formatEntityTypeLabel, type ImportBatch, type Instansi, ty
 
 const UPLOAD_COLUMNS: DataGridColumnOption[] = [
     { id: 'period', label: 'Periode', hideable: false },
-    { id: 'org', label: 'Kawasan & divisi', hideable: false },
+    { id: 'org', label: 'Divisi', hideable: false },
     { id: 'template', label: 'Templat', hideable: true },
     { id: 'file', label: 'Berkas', hideable: true },
     { id: 'uploader', label: 'Pengunggah', hideable: true },
@@ -125,7 +125,7 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
 
     const filterGroups = useMemo<DataGridFilterGroup[]>(() => {
         const groups: DataGridFilterGroup[] = [];
-        if (instansis.length > 0) {
+        if (instansis.length > 1) {
             groups.push({
                 key: 'instansi_id',
                 label: 'Kawasan / Instansi',

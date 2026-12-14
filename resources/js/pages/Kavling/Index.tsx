@@ -55,13 +55,17 @@ interface KavlingIndexProps {
     filters?: {
         search?: string;
         status?: string;
+        sort?: string;
+        dir?: string;
     };
 }
 
 export default function Index({ kavlings, usageMap = {}, filters }: KavlingIndexProps) {
     const [search, setSearch] = useState(filters?.search ?? '');
     const [statusFilter, setStatusFilter] = useState(filters?.status || 'all');
-    const [sort, setSort] = useState<DataGridSortState | null>(null);
+    const [sort, setSort] = useState<DataGridSortState | null>(() =>
+        filters?.sort ? { key: filters.sort, direction: filters.dir === 'desc' ? 'desc' : 'asc' } : null,
+    );
     const [visibleCols, setVisibleCols] = useDataGridColumnVisibility('sier:kavling:cols', KAVLING_DEFAULT_COLS);
     const [dialogOpen, setDialogOpen] = useState(false);
     const [editing, setEditing] = useState<Kavling | null>(null);
@@ -88,16 +92,28 @@ export default function Index({ kavlings, usageMap = {}, filters }: KavlingIndex
         is_active: true,
     });
 
-    const applySearch = (nextSearch: string, nextStatus: string, nextPage?: number) => {
+    const applySearch = (
+        nextSearch: string,
+        nextStatus: string,
+        nextPage?: number,
+        nextSort: DataGridSortState | null = sort,
+    ) => {
         router.get(
             '/kavlings',
             {
                 search: nextSearch || undefined,
                 status: nextStatus !== 'all' ? nextStatus : undefined,
+                sort: nextSort?.key || undefined,
+                dir: nextSort?.direction || undefined,
                 page: nextPage && nextPage > 1 ? nextPage : undefined,
             },
             { preserveState: true, replace: true },
         );
+    };
+
+    const handleSortChange = (nextSort: DataGridSortState | null) => {
+        setSort(nextSort);
+        applySearch(search, statusFilter, 1, nextSort);
     };
 
     const openCreate = () => {
@@ -213,7 +229,7 @@ export default function Index({ kavlings, usageMap = {}, filters }: KavlingIndex
                                 <DataGridSort
                                     options={KAVLING_SORT_OPTIONS}
                                     value={sort}
-                                    onChange={setSort}
+                                    onChange={handleSortChange}
                                     labels={{
                                         tooltip: 'Urutkan data',
                                         title: 'Urutkan berdasarkan',
@@ -261,17 +277,27 @@ export default function Index({ kavlings, usageMap = {}, filters }: KavlingIndex
                 <thead>
                     <tr>
                         {visibleSet.has('code') && (
-                            <DataGridSortHeader sortKey="code" sort={sort} onSortChange={setSort} className="w-36">
+                            <DataGridSortHeader
+                                sortKey="code"
+                                sort={sort}
+                                onSortChange={handleSortChange}
+                                className="w-36"
+                            >
                                 Kode kavling
                             </DataGridSortHeader>
                         )}
                         {visibleSet.has('name') && (
-                            <DataGridSortHeader sortKey="name" sort={sort} onSortChange={setSort}>
+                            <DataGridSortHeader sortKey="name" sort={sort} onSortChange={handleSortChange}>
                                 Nama / lokasi
                             </DataGridSortHeader>
                         )}
                         {visibleSet.has('status') && (
-                            <DataGridSortHeader sortKey="status" sort={sort} onSortChange={setSort} className="w-28">
+                            <DataGridSortHeader
+                                sortKey="status"
+                                sort={sort}
+                                onSortChange={handleSortChange}
+                                className="w-28"
+                            >
                                 Status
                             </DataGridSortHeader>
                         )}

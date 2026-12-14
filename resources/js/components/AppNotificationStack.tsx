@@ -1,4 +1,8 @@
-import { NotificationStack, type Notice, type NoticePattern } from '@haluvatech/design-system/affect/notification-stack';
+import {
+    NotificationStack,
+    type Notice,
+    type NoticePattern,
+} from '@haluvatech/design-system/affect/notification-stack';
 import { usePage } from '@inertiajs/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 

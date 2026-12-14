@@ -1,6 +1,8 @@
 package users
 
 import (
+	"strings"
+
 	"go.laravel.com/auth"
 	"go.laravel.com/hash"
 	"go.laravel.com/inertia"
@@ -18,6 +20,8 @@ type UserFilters struct {
 	Search     string `json:"search"`
 	Role       string `json:"role"`
 	InstansiID *int64 `json:"instansi_id"`
+	Sort       string `json:"sort"`
+	Dir        string `json:"dir"`
 }
 
 type StoreUser struct {
@@ -96,6 +100,33 @@ func Index(r *web.Request) *web.Response {
 	}
 	if filters.InstansiID != nil && *filters.InstansiID > 0 {
 		query = query.WhereEq("instansi_id", *filters.InstansiID)
+	}
+
+	switch filters.Sort {
+	case "name":
+		if strings.EqualFold(filters.Dir, "desc") {
+			query = query.OrderByDesc("name")
+		} else {
+			query = query.OrderBy("name")
+		}
+	case "email":
+		if strings.EqualFold(filters.Dir, "desc") {
+			query = query.OrderByDesc("email")
+		} else {
+			query = query.OrderBy("email")
+		}
+	case "role":
+		if strings.EqualFold(filters.Dir, "desc") {
+			query = query.OrderByDesc("role")
+		} else {
+			query = query.OrderBy("role")
+		}
+	case "status":
+		if strings.EqualFold(filters.Dir, "desc") {
+			query = query.OrderBy("is_active")
+		} else {
+			query = query.OrderByDesc("is_active")
+		}
 	}
 
 	users, err := query.OrderBy("id").Paginate(r, r.Page(15))

@@ -174,10 +174,13 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
     'import_batch.review_started': 'Memulai pemeriksaan pengajuan',
     'divisi.archived': 'Mengarsipkan divisi',
     'divisi.activated': 'Mengaktifkan kembali divisi',
+    'divisi.deleted': 'Menghapus divisi secara permanen',
     'tenant.archived': 'Mengarsipkan tenant',
     'tenant.activated': 'Mengaktifkan kembali tenant',
+    'tenant.deleted': 'Menghapus tenant secara permanen',
     'kavling.archived': 'Mengarsipkan kavling',
     'kavling.activated': 'Mengaktifkan kembali kavling',
+    'kavling.deleted': 'Menghapus kavling secara permanen',
 };
 
 const TARGET_TYPE_LABELS: Record<string, string> = {

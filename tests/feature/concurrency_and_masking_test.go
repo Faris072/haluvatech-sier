@@ -267,14 +267,23 @@ func TestConcurrentWorkflowOperationsRemainConsistent(t *testing.T) {
 	client.ActingAs(&pic).From(fmt.Sprintf("/submissions/%d", batch.ID)).Post(fmt.Sprintf("/submissions/%d/submit", batch.ID), url.Values{}).AssertRedirectBackWithoutErrors()
 
 	var wg sync.WaitGroup
+	var cancelErr, startErr error
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		client.ActingAs(&pic).From(fmt.Sprintf("/submissions/%d", batch.ID)).Post(fmt.Sprintf("/submissions/%d/cancel", batch.ID), url.Values{})
+		c1 := client.ActingAs(&pic).From(fmt.Sprintf("/submissions/%d", batch.ID))
+		resp := c1.Post(fmt.Sprintf("/submissions/%d/cancel", batch.ID), url.Values{})
+		if strings.Contains(resp.Body, "validation") || strings.Contains(resp.Body, "terkunci") || strings.Contains(resp.Body, "tidak dapat") {
+			cancelErr = fmt.Errorf("cancel rejected")
+		}
 	}()
 	go func() {
 		defer wg.Done()
-		client.ActingAs(&picMaster).From("/reconciliation").Post(fmt.Sprintf("/reconciliation/batches/%d/start-review", batch.ID), url.Values{})
+		c2 := client.ActingAs(&picMaster).From("/reconciliation")
+		resp := c2.Post(fmt.Sprintf("/reconciliation/batches/%d/start-review", batch.ID), url.Values{})
+		if strings.Contains(resp.Body, "validation") || strings.Contains(resp.Body, "dibatalkan") {
+			startErr = fmt.Errorf("start-review rejected")
+		}
 	}()
 	wg.Wait()
 
@@ -282,20 +291,27 @@ func TestConcurrentWorkflowOperationsRemainConsistent(t *testing.T) {
 	if reloadedBatch.Status == models.BatchDraft && reloadedBatch.ReviewStartedAt != nil {
 		t.Fatalf("inconsistent state: batch is draft yet review_started_at is set")
 	}
+	if reloadedBatch.Status == models.BatchSubmitted && reloadedBatch.ReviewStartedAt == nil {
+		t.Fatalf("inconsistent state: neither cancel nor start-review succeeded (cancelErr=%v, startErr=%v)", cancelErr, startErr)
+	}
+	if (cancelErr == nil) && (startErr == nil) && reloadedBatch.Status == models.BatchDraft && reloadedBatch.ReviewStartedAt != nil {
+		t.Fatalf("both cancel and start-review cannot succeed simultaneously")
+	}
 
 	// Ensure batch is submitted & ready, then test concurrent PublishRow by two actors -> no duplicate MasterRecord!
 	if reloadedBatch.Status == models.BatchDraft {
 		client.ActingAs(&pic).From(fmt.Sprintf("/submissions/%d", batch.ID)).Post(fmt.Sprintf("/submissions/%d/submit", batch.ID), url.Values{}).AssertRedirectBackWithoutErrors()
 	}
 
+	var pubErrs [2]error
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_ = actions.PublishSubmissionRow(client.Context(), &picMaster, row.ID)
+		pubErrs[0] = actions.PublishSubmissionRow(client.Context(), &picMaster, row.ID)
 	}()
 	go func() {
 		defer wg.Done()
-		_ = actions.PublishSubmissionRow(client.Context(), &picMaster, row.ID)
+		pubErrs[1] = actions.PublishSubmissionRow(client.Context(), &picMaster, row.ID)
 	}()
 	wg.Wait()
 
@@ -304,6 +320,40 @@ func TestConcurrentWorkflowOperationsRemainConsistent(t *testing.T) {
 		WhereEq("master_code", "C-01").
 		Count(client.Context())
 	if err != nil || masterCount != 1 {
-		t.Fatalf("expected exactly 1 master_record after concurrent publish, got %d (err=%v)", masterCount, err)
+		t.Fatalf("expected exactly 1 master_record after concurrent publish, got %d (err=%v, pubErrs=%v)", masterCount, err, pubErrs)
+	}
+	if pubErrs[0] != nil && pubErrs[1] != nil {
+		t.Fatalf("expected at least one concurrent publish to succeed, got %v", pubErrs)
+	}
+}
+
+func TestGlobalSortingAndPaginationWith55Records(t *testing.T) {
+	client := tests.New(t)
+	instansi := client.Create(factories.Instansi)
+	admin := client.Create(factories.User.State(factories.AsAdmin))
+
+	for i := 1; i <= 55; i++ {
+		_ = model.Create(client.Context(), &models.Tenant{
+			InstansiID: &instansi.ID,
+			Code:       ptrStr(fmt.Sprintf("T-%03d", i)),
+			Name:       fmt.Sprintf("Tenant %03d", i),
+			IsActive:   true,
+		})
+	}
+
+	page1Desc := client.ActingAs(&admin).
+		Get("/tenants?sort=code&dir=desc&page=1").
+		AssertOK().
+		Body
+	if !strings.Contains(page1Desc, "T-055") || strings.Contains(page1Desc, "T-001") {
+		t.Fatalf("expected page 1 desc to contain T-055 and not T-001")
+	}
+
+	page4Desc := client.ActingAs(&admin).
+		Get("/tenants?sort=code&dir=desc&page=4").
+		AssertOK().
+		Body
+	if !strings.Contains(page4Desc, "T-001") || strings.Contains(page4Desc, "T-055") {
+		t.Fatalf("expected page 4 desc to contain T-001 and not T-055")
 	}
 }

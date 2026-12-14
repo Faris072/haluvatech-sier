@@ -319,7 +319,8 @@ export function DataTraceabilitySection({ endpoint, defaultTab = 'history' }: Da
                                             {src.raw_fields.map((f) => {
                                                 const rawStr = formatTraceVal(f.raw_value);
                                                 const finalStr = formatTraceVal(f.final_value);
-                                                const changed = rawStr !== finalStr && rawStr !== '—' && finalStr !== '—';
+                                                const changed =
+                                                    rawStr !== finalStr && rawStr !== '—' && finalStr !== '—';
                                                 return (
                                                     <tr key={`${src.row_id}-${f.column_key}`}>
                                                         <td className="px-2.5 py-1.5">

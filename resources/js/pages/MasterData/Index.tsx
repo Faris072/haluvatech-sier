@@ -340,10 +340,7 @@ export default function Index({
                                 </dl>
                             </div>
                         )}
-                        <DataTraceabilitySection
-                            endpoint={`/master-data/${selected.id}/trace`}
-                            defaultTab="original"
-                        />
+                        <DataTraceabilitySection endpoint={`/master-data/${selected.id}/trace`} defaultTab="original" />
                     </div>
                 )}
 

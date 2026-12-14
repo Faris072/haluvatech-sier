@@ -54,7 +54,7 @@ import {
 const USER_COLUMNS: DataGridColumnOption[] = [
     { id: 'name', label: 'Nama & email', hideable: false },
     { id: 'role', label: 'Peran', hideable: true },
-    { id: 'org', label: 'Kawasan & divisi', hideable: true },
+    { id: 'org', label: 'Divisi', hideable: true },
     { id: 'sensitive', label: 'Data sensitif', hideable: true },
     { id: 'status', label: 'Status', hideable: true },
 ];
@@ -91,6 +91,8 @@ interface UsersIndexProps {
         search?: string;
         role?: string;
         instansi_id?: string;
+        sort?: string;
+        dir?: string;
     };
 }
 
@@ -105,7 +107,9 @@ export default function Index({ users, stats, instansis, divisis, filters }: Use
     const [roleFilter, setRoleFilter] = useState(filters?.role || 'all');
     const [instansiFilter, setInstansiFilter] = useState(filters?.instansi_id || 'all');
     const [viewTab, setViewTab] = useState<'all' | 'admin'>('all');
-    const [sort, setSort] = useState<DataGridSortState | null>(null);
+    const [sort, setSort] = useState<DataGridSortState | null>(() =>
+        filters?.sort ? { key: filters.sort, direction: filters.dir === 'desc' ? 'desc' : 'asc' } : null,
+    );
     const [visibleCols, setVisibleCols] = useDataGridColumnVisibility('sier:users:cols', USER_DEFAULT_COLS);
     const [dialogOpen, setDialogOpen] = useState(false);
     const [editing, setEditing] = useState<User | null>(null);
@@ -130,17 +134,30 @@ export default function Index({ users, stats, instansis, divisis, filters }: Use
         is_active: true,
     });
 
-    const applyFilters = (nextSearch: string, nextRole: string, nextInstansi: string, nextPage?: number) => {
+    const applyFilters = (
+        nextSearch: string,
+        nextRole: string,
+        nextInstansi: string,
+        nextPage?: number,
+        nextSort: DataGridSortState | null = sort,
+    ) => {
         router.get(
             '/users',
             {
                 search: nextSearch || undefined,
                 role: nextRole !== 'all' ? nextRole : undefined,
                 instansi_id: nextInstansi !== 'all' ? nextInstansi : undefined,
+                sort: nextSort?.key || undefined,
+                dir: nextSort?.direction || undefined,
                 page: nextPage && nextPage > 1 ? nextPage : undefined,
             },
             { preserveState: true, replace: true },
         );
+    };
+
+    const handleSortChange = (nextSort: DataGridSortState | null) => {
+        setSort(nextSort);
+        applyFilters(search, roleFilter, instansiFilter, 1, nextSort);
     };
 
     const openCreate = () => {
@@ -218,10 +235,7 @@ export default function Index({ users, stats, instansis, divisis, filters }: Use
 
     const availableRoles = isTI ? ALL_ROLES : ALL_ROLES.filter((r) => r !== 'ti');
     const adminCount = useMemo(
-        () =>
-            stats
-                ? stats.admin + stats.ti
-                : users.data.filter((u) => u.role === 'admin' || u.role === 'ti').length,
+        () => (stats ? stats.admin + stats.ti : users.data.filter((u) => u.role === 'admin' || u.role === 'ti').length),
         [stats, users.data],
     );
 
@@ -359,7 +373,7 @@ export default function Index({ users, stats, instansis, divisis, filters }: Use
                                 <DataGridSort
                                     options={USER_SORT_OPTIONS}
                                     value={sort}
-                                    onChange={setSort}
+                                    onChange={handleSortChange}
                                     labels={{
                                         tooltip: 'Urutkan data',
                                         title: 'Urutkan berdasarkan',
@@ -427,19 +441,24 @@ export default function Index({ users, stats, instansis, divisis, filters }: Use
                 <thead>
                     <tr>
                         {visibleSet.has('name') && (
-                            <DataGridSortHeader sortKey="name" sort={sort} onSortChange={setSort}>
+                            <DataGridSortHeader sortKey="name" sort={sort} onSortChange={handleSortChange}>
                                 Nama &amp; email
                             </DataGridSortHeader>
                         )}
                         {visibleSet.has('role') && (
-                            <DataGridSortHeader sortKey="role" sort={sort} onSortChange={setSort}>
+                            <DataGridSortHeader sortKey="role" sort={sort} onSortChange={handleSortChange}>
                                 Peran
                             </DataGridSortHeader>
                         )}
                         {visibleSet.has('org') && <th scope="col">Kawasan &amp; divisi</th>}
                         {visibleSet.has('sensitive') && <th scope="col">Data sensitif</th>}
                         {visibleSet.has('status') && (
-                            <DataGridSortHeader sortKey="status" sort={sort} onSortChange={setSort} className="w-28">
+                            <DataGridSortHeader
+                                sortKey="status"
+                                sort={sort}
+                                onSortChange={handleSortChange}
+                                className="w-28"
+                            >
                                 Status
                             </DataGridSortHeader>
                         )}
