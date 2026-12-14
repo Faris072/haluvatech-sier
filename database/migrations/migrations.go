@@ -22,4 +22,5 @@ var All = []db.Migration{
 	{Name: "2026_12_13_000014_ensure_single_active_template", Run: ensureSingleActiveTemplate},
 	{Name: "2026_12_13_000015_renumber_template_versions", Run: renumberTemplateVersions},
 	{Name: "2026_12_13_000016_add_file_storage_to_import_batches", Run: addFileStorageToImportBatches},
+	{Name: "2026_12_14_000017_harden_data_integrity_and_fks", Run: hardenDataIntegrityAndFKs},
 }

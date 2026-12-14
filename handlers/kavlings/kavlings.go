@@ -1,6 +1,7 @@
 package kavlings
 
 import (
+	"fmt"
 	"strings"
 
 	"go.laravel.com/auth"
@@ -18,6 +19,7 @@ import (
 
 type KavlingFilters struct {
 	Search string `json:"search"`
+	Status string `json:"status"`
 }
 
 type StoreKavling struct {
@@ -33,7 +35,7 @@ func (StoreKavling) Authorize(r *web.Request) error {
 
 func (f *StoreKavling) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Code, rule.Required, rule.Max(64), model.Unique[models.Kavling]()),
+		rule.Field(&f.Code, rule.Required, rule.Max(64)),
 		rule.Field(&f.Name, rule.Max(255)),
 	)
 }
@@ -53,9 +55,53 @@ func (UpdateKavling) Authorize(r *web.Request) error {
 
 func (f *UpdateKavling) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Code, rule.Required, rule.Max(64), model.Unique[models.Kavling]().Ignore(&f.kavling)),
+		rule.Field(&f.Code, rule.Required, rule.Max(64)),
 		rule.Field(&f.Name, rule.Max(255)),
 	)
+}
+
+type ArchiveConfirmForm struct {
+	ConfirmUnderstood bool `json:"confirm_understood"`
+}
+
+type DeleteConfirmForm struct {
+	ConfirmCode string `json:"confirm_code"`
+}
+
+func normalizeCodeKey(s string) string {
+	return strings.ToLower(strings.Join(strings.Fields(s), " "))
+}
+
+func kavlingUsageCount(r *web.Request, kavlingID int64) (int64, error) {
+	rows, err := model.Query[models.SubmissionRow]().WhereEq("kavling_id", kavlingID).Count(r)
+	if err != nil {
+		return 0, err
+	}
+	masters, err := model.Query[models.MasterRecord]().WhereEq("kavling_id", kavlingID).Count(r)
+	if err != nil {
+		return 0, err
+	}
+	return int64(rows + masters), nil
+}
+
+func checkDuplicateKavlingCode(r *web.Request, code string, ignoreID int64) *web.Response {
+	norm := normalizeCodeKey(code)
+	allKavlings, err := model.Query[models.Kavling]().Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	for _, existing := range allKavlings {
+		if ignoreID > 0 && existing.ID == ignoreID {
+			continue
+		}
+		if normalizeCodeKey(existing.Code) == norm {
+			if !existing.IsActive {
+				return web.Invalid("code", fmt.Sprintf("Kode '%s' sudah digunakan oleh kavling yang diarsipkan. Aktifkan kembali data tersebut.", strings.TrimSpace(code)))
+			}
+			return web.Invalid("code", "Kode kavling sudah digunakan.")
+		}
+	}
+	return nil
 }
 
 func defaultInstansiID(r *web.Request) (*int64, error) {
@@ -83,6 +129,12 @@ func Index(r *web.Request) *web.Response {
 	}
 
 	query := model.Query[models.Kavling]().With("instansi")
+	switch filters.Status {
+	case "active":
+		query = query.WhereEq("is_active", true)
+	case "archived":
+		query = query.WhereEq("is_active", false)
+	}
 	if filters.Search != "" {
 		pattern := "%" + filters.Search + "%"
 		query = query.WhereGroup(func(q *model.Builder[models.Kavling]) *model.Builder[models.Kavling] {
@@ -90,13 +142,21 @@ func Index(r *web.Request) *web.Response {
 		})
 	}
 
-	kavlings, err := query.OrderByDesc("id").Paginate(r, r.Page(15))
+	kavlings, err := query.OrderBy("id").Paginate(r, r.Page(15))
 	if err != nil {
 		return web.Fail(err)
 	}
 
+	usageMap := make(map[int64]int64)
+	for _, k := range kavlings.Items() {
+		if cnt, err := kavlingUsageCount(r, k.ID); err == nil {
+			usageMap[k.ID] = cnt
+		}
+	}
+
 	return inertia.Render("Kavling/Index", inertia.Props{
 		"kavlings": kavlings,
+		"usageMap": usageMap,
 		"filters":  filters,
 	})
 }
@@ -105,6 +165,11 @@ func Store(r *web.Request) *web.Response {
 	form, err := r.Validate[StoreKavling]()
 	if err != nil {
 		return web.Fail(err)
+	}
+
+	code := strings.TrimSpace(form.Code)
+	if resp := checkDuplicateKavlingCode(r, code, 0); resp != nil {
+		return resp
 	}
 
 	if form.InstansiID == nil || *form.InstansiID == 0 {
@@ -121,7 +186,7 @@ func Store(r *web.Request) *web.Response {
 
 	kavling := models.Kavling{
 		InstansiID: form.InstansiID,
-		Code:       strings.TrimSpace(form.Code),
+		Code:       code,
 		Name:       namePtr,
 		IsActive:   form.IsActive,
 	}
@@ -150,6 +215,11 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	code := strings.TrimSpace(form.Code)
+	if resp := checkDuplicateKavlingCode(r, code, kavling.ID); resp != nil {
+		return resp
+	}
+
 	instID := form.InstansiID
 	if instID == nil || *instID == 0 {
 		instID = kavling.InstansiID
@@ -169,7 +239,7 @@ func Update(r *web.Request) *web.Response {
 
 	if err := model.Update(r, &kavling, db.Values{
 		"instansi_id": instID,
-		"code":        strings.TrimSpace(form.Code),
+		"code":        code,
 		"name":        namePtr,
 		"is_active":   form.IsActive,
 	}); err != nil {
@@ -177,12 +247,73 @@ func Update(r *web.Request) *web.Response {
 	}
 
 	_ = actions.RecordAudit(r, models.CurrentUser(r), "kavling.updated", "kavling", &kavling.ID, oldValues, map[string]any{
-		"code":      strings.TrimSpace(form.Code),
+		"code":      code,
 		"name":      namePtr,
 		"is_active": form.IsActive,
 	}, nil)
 
 	inertia.Flash(r, "toast", "Data kavling berhasil diperbarui.")
+	return web.Back()
+}
+
+func Archive(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, policies.ManageDivisi()); err != nil {
+		return web.Fail(err)
+	}
+
+	kavling, err := model.FromRoute[models.Kavling](r, "kavling")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	var form ArchiveConfirmForm
+	_ = r.BindInto(&form)
+	usageCount, err := kavlingUsageCount(r, kavling.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if usageCount > 0 && !form.ConfirmUnderstood {
+		return web.Invalid("confirm_understood", "Centang konfirmasi pemahaman konsekuensi pengarsipan terlebih dahulu.")
+	}
+
+	oldActive := kavling.IsActive
+	if err := model.Update(r, &kavling, db.Values{"is_active": false}); err != nil {
+		return web.Fail(err)
+	}
+
+	_ = actions.RecordAudit(r, models.CurrentUser(r), "kavling.archived", "kavling", &kavling.ID, map[string]any{
+		"is_active": oldActive,
+	}, map[string]any{
+		"is_active":   false,
+		"usage_count": usageCount,
+	}, nil)
+
+	inertia.Flash(r, "toast", "Data kavling berhasil diarsipkan.")
+	return web.Back()
+}
+
+func Activate(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, policies.ManageDivisi()); err != nil {
+		return web.Fail(err)
+	}
+
+	kavling, err := model.FromRoute[models.Kavling](r, "kavling")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	oldActive := kavling.IsActive
+	if err := model.Update(r, &kavling, db.Values{"is_active": true}); err != nil {
+		return web.Fail(err)
+	}
+
+	_ = actions.RecordAudit(r, models.CurrentUser(r), "kavling.activated", "kavling", &kavling.ID, map[string]any{
+		"is_active": oldActive,
+	}, map[string]any{
+		"is_active": true,
+	}, nil)
+
+	inertia.Flash(r, "toast", "Data kavling berhasil diaktifkan kembali.")
 	return web.Back()
 }
 
@@ -196,6 +327,26 @@ func Destroy(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	usageCount, err := kavlingUsageCount(r, kavling.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if usageCount > 0 {
+		return web.Invalid("delete", "Kavling sudah digunakan dalam pengajuan atau data terbit dan tidak dapat dihapus permanen. Gunakan Arsipkan Kavling.")
+	}
+
+	var form DeleteConfirmForm
+	_ = r.BindInto(&form)
+	confirmCode := strings.TrimSpace(form.ConfirmCode)
+	if confirmCode == "" && r.URL != nil {
+		confirmCode = strings.TrimSpace(r.URL.Query().Get("confirm_code"))
+	}
+	if r.Header.Get("X-Inertia") != "" || confirmCode != "" {
+		if confirmCode != kavling.Code {
+			return web.Invalid("confirm_code", fmt.Sprintf("Ketik kode kavling '%s' dengan tepat untuk mengonfirmasi penghapusan permanen.", kavling.Code))
+		}
+	}
+
 	oldValues := map[string]any{
 		"code": kavling.Code,
 		"name": kavling.Name,
@@ -207,6 +358,6 @@ func Destroy(r *web.Request) *web.Response {
 
 	_ = actions.RecordAudit(r, models.CurrentUser(r), "kavling.deleted", "kavling", &kavling.ID, oldValues, nil, nil)
 
-	inertia.Flash(r, "toast", "Data kavling berhasil dihapus.")
+	inertia.Flash(r, "toast", "Data kavling berhasil dihapus permanen.")
 	return web.Back()
 }

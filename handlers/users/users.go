@@ -108,7 +108,7 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	divisis, err := model.Query[models.Divisi]().OrderBy("code").OrderBy("id").Get(r)
+	divisis, err := model.Query[models.Divisi]().WhereEq("is_active", true).OrderBy("code").OrderBy("id").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -138,8 +138,15 @@ func Store(r *web.Request) *web.Response {
 		form.DivisiID = nil
 	}
 
-	if form.InstansiID == nil && form.DivisiID != nil {
-		if div, err := model.Find[models.Divisi](r, *form.DivisiID); err == nil {
+	if form.DivisiID != nil {
+		div, err := model.Find[models.Divisi](r, *form.DivisiID)
+		if err != nil {
+			return web.Invalid("divisi_id", "Divisi tidak ditemukan.")
+		}
+		if !div.IsActive {
+			return web.Invalid("divisi_id", "Divisi yang diarsipkan tidak dapat ditugaskan ke pengguna baru.")
+		}
+		if form.InstansiID == nil {
 			instID := div.InstansiID
 			form.InstansiID = &instID
 		}
@@ -206,8 +213,16 @@ func Update(r *web.Request) *web.Response {
 		form.DivisiID = nil
 	}
 
-	if form.InstansiID == nil && form.DivisiID != nil {
-		if div, err := model.Find[models.Divisi](r, *form.DivisiID); err == nil {
+	if form.DivisiID != nil {
+		div, err := model.Find[models.Divisi](r, *form.DivisiID)
+		if err != nil {
+			return web.Invalid("divisi_id", "Divisi tidak ditemukan.")
+		}
+		unchangedDivisi := target.DivisiID != nil && *target.DivisiID == *form.DivisiID
+		if !div.IsActive && !unchangedDivisi {
+			return web.Invalid("divisi_id", "Divisi yang diarsipkan tidak dapat dipilih sebagai penugasan baru.")
+		}
+		if form.InstansiID == nil {
 			instID := div.InstansiID
 			form.InstansiID = &instID
 		}

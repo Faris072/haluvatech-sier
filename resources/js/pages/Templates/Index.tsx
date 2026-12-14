@@ -25,7 +25,7 @@ import {
     useDataGridColumnVisibility,
 } from '@haluvatech/design-system/react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { Eye, Pencil, Plus, Power, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Eye, Lock, Pencil, Plus, Power, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
 
 import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
@@ -46,6 +46,7 @@ import { type DataDictionaryTemplate } from '@/types';
 
 interface TemplatesIndexProps {
     templates: DataDictionaryTemplate[];
+    lockedMap?: Record<number, boolean>;
 }
 
 const TEMPLATE_COLUMNS: DataGridColumnOption[] = [
@@ -70,7 +71,7 @@ function formatTemplateVersionTitle(name: string, version: number): string {
     return `${cleaned || name} (v${version})`;
 }
 
-export default function Index({ templates }: TemplatesIndexProps) {
+export default function Index({ templates, lockedMap = {} }: TemplatesIndexProps) {
     const initialParams = useMemo(() => {
         if (typeof window === 'undefined') return { tab: 'all' as const, q: '', page: 1 };
         const params = new URLSearchParams(window.location.search);
@@ -333,6 +334,8 @@ export default function Index({ templates }: TemplatesIndexProps) {
                 key: 'edit',
                 label: 'Edit templat',
                 icon: <Pencil className="size-3.5" />,
+                disabled: Boolean(lockedMap[tpl.id]),
+                disabledReason: lockedMap[tpl.id] ? 'Struktur templat terkunci karena sudah digunakan' : undefined,
                 onSelect: () => openEditTemplate(tpl),
             },
         ];
@@ -352,8 +355,12 @@ export default function Index({ templates }: TemplatesIndexProps) {
             icon: <Trash2 className="size-3.5" />,
             destructive: true,
             separatorBefore: true,
-            disabled: tpl.is_active,
-            disabledReason: tpl.is_active ? 'Versi aktif tidak dapat dihapus' : undefined,
+            disabled: tpl.is_active || Boolean(lockedMap[tpl.id]),
+            disabledReason: tpl.is_active
+                ? 'Versi aktif tidak dapat dihapus'
+                : lockedMap[tpl.id]
+                  ? 'Templat yang sudah digunakan tidak dapat dihapus'
+                  : undefined,
             onSelect: () => setDeletingTemplate(tpl),
         });
 
@@ -623,9 +630,17 @@ export default function Index({ templates }: TemplatesIndexProps) {
                                     )}
                                     {visibleSet.has('status') && (
                                         <td className="whitespace-nowrap">
-                                            <HaluvaBadge variant={tpl.is_active ? 'success' : 'neutral'}>
-                                                {tpl.is_active ? 'Aktif' : 'Arsip'}
-                                            </HaluvaBadge>
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                <HaluvaBadge variant={tpl.is_active ? 'success' : 'neutral'}>
+                                                    {tpl.is_active ? 'Aktif' : 'Arsip'}
+                                                </HaluvaBadge>
+                                                {lockedMap[tpl.id] && (
+                                                    <HaluvaBadge variant="warning">
+                                                        <Lock className="mr-1 size-3" />
+                                                        Terkunci
+                                                    </HaluvaBadge>
+                                                )}
+                                            </div>
                                         </td>
                                     )}
                                     {visibleSet.has('updated_at') && (
@@ -658,6 +673,15 @@ export default function Index({ templates }: TemplatesIndexProps) {
                         </DialogDescription>
                     </DialogHeader>
                     <form onSubmit={submitTemplate} className="space-y-4">
+                        {!editingTemplate && (
+                            <Alert className="border-amber-300 bg-amber-50 text-amber-950">
+                                <AlertDescription className="text-xs leading-relaxed">
+                                    Struktur templat akan terkunci setelah digunakan untuk mengunggah data. Jika
+                                    diperlukan perubahan, Anda dapat membuat versi baru tanpa memengaruhi data
+                                    sebelumnya.
+                                </AlertDescription>
+                            </Alert>
+                        )}
                         <HaluvaInput
                             id="tpl-name"
                             label="Nama Versi Templat"

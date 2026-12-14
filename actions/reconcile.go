@@ -946,9 +946,29 @@ func publishRowInTx(
 		if parentMasterID != nil {
 			finalParentID = parentMasterID
 		}
+		finalTenantID := existing.TenantID
+		if refRes.TenantID != nil {
+			finalTenantID = refRes.TenantID
+		} else if row.TenantID != nil {
+			finalTenantID = row.TenantID
+		}
+		finalKavlingID := existing.KavlingID
+		if refRes.KavlingID != nil {
+			finalKavlingID = refRes.KavlingID
+		} else if row.KavlingID != nil {
+			finalKavlingID = row.KavlingID
+		}
+		finalTemplateID := existing.TemplateID
+		if batch.TemplateID > 0 {
+			tid := batch.TemplateID
+			finalTemplateID = &tid
+		}
 
 		if err := model.Update(ctx, &existing, db.Values{
 			"owner_divisi_id":      &batch.DivisiID,
+			"template_id":          finalTemplateID,
+			"tenant_id":            finalTenantID,
+			"kavling_id":           finalKavlingID,
 			"name":                 finalName,
 			"attributes":           attrsJSON,
 			"sensitive_attributes": sensJSON,
@@ -971,9 +991,25 @@ func publishRowInTx(
 				sensJSON = &wrapped
 			}
 		}
+		var tplPtr *int64
+		if batch.TemplateID > 0 {
+			tid := batch.TemplateID
+			tplPtr = &tid
+		}
+		resolvedTenantID := refRes.TenantID
+		if resolvedTenantID == nil {
+			resolvedTenantID = row.TenantID
+		}
+		resolvedKavlingID := refRes.KavlingID
+		if resolvedKavlingID == nil {
+			resolvedKavlingID = row.KavlingID
+		}
 		master := models.MasterRecord{
 			InstansiID:          batch.InstansiID,
 			OwnerDivisiID:       &batch.DivisiID,
+			TemplateID:          tplPtr,
+			TenantID:            resolvedTenantID,
+			KavlingID:           resolvedKavlingID,
 			EntityType:          batch.EntityType,
 			MasterCode:          masterCode,
 			Name:                name,
@@ -1384,7 +1420,10 @@ func validateRowReferences(
 			}
 
 		case refTarget == "kavling" || colKey == "kavling" || colKey == "kode_kavling":
-			for _, k := range cache.kavlings {
+			var matchedKavling *models.Kavling
+			ambiguousKavling := false
+			for i := range cache.kavlings {
+				k := cache.kavlings[i]
 				if k.InstansiID != nil && *k.InstansiID != batch.InstansiID {
 					continue
 				}
@@ -1393,25 +1432,39 @@ func validateRowReferences(
 						foundInactive = true
 						continue
 					}
-					id := k.ID
-					res.KavlingID = &id
-					foundActive = true
-					if k.Name != nil && strings.TrimSpace(*k.Name) != "" {
-						if supplied := strings.TrimSpace(lookupRowValue(normData, sensData, "nama_kavling")); supplied != "" &&
-							normalizeForDistance(supplied) != normalizeForDistance(*k.Name) {
-							res.Valid = false
-							res.Status = "mismatch"
-							res.Message = fmt.Sprintf("Nama kavling pada pengajuan (%s) berbeda dengan Data Referensi (%s). Periksa perbedaan sebelum melanjutkan.", supplied, *k.Name)
-							res.Diffs = append(res.Diffs, models.FieldDiff{
-								ColumnKey: "nama_kavling",
-								Label:     "Nama Kavling (Data Referensi)",
-								OldValue:  *k.Name,
-								NewValue:  supplied,
-							})
-							return res
-						}
+					if matchedKavling != nil && matchedKavling.ID != k.ID {
+						ambiguousKavling = true
+						break
 					}
-					break
+					copyK := k
+					matchedKavling = &copyK
+				}
+			}
+			if ambiguousKavling {
+				res.Valid = false
+				res.Status = "ambiguous"
+				res.KavlingID = nil
+				res.Message = fmt.Sprintf("Ditemukan lebih dari satu kandidat Kavling untuk '%s'. Gunakan kode kavling yang unik.", val)
+				return res
+			}
+			if matchedKavling != nil {
+				id := matchedKavling.ID
+				res.KavlingID = &id
+				foundActive = true
+				if matchedKavling.Name != nil && strings.TrimSpace(*matchedKavling.Name) != "" {
+					if supplied := strings.TrimSpace(lookupRowValue(normData, sensData, "nama_kavling")); supplied != "" &&
+						normalizeForDistance(supplied) != normalizeForDistance(*matchedKavling.Name) {
+						res.Valid = false
+						res.Status = "mismatch"
+						res.Message = fmt.Sprintf("Nama kavling pada pengajuan (%s) berbeda dengan Data Referensi (%s). Periksa perbedaan sebelum melanjutkan.", supplied, *matchedKavling.Name)
+						res.Diffs = append(res.Diffs, models.FieldDiff{
+							ColumnKey: "nama_kavling",
+							Label:     "Nama Kavling (Data Referensi)",
+							OldValue:  *matchedKavling.Name,
+							NewValue:  supplied,
+						})
+						return res
+					}
 				}
 			}
 			if foundInactive && !foundActive {
@@ -1422,7 +1475,10 @@ func validateRowReferences(
 			}
 
 		case refTarget == "tenant" || colKey == "tenant" || colKey == "kode_tenant":
-			for _, t := range cache.tenants {
+			var matchedTenant *models.Tenant
+			ambiguousTenant := false
+			for i := range cache.tenants {
+				t := cache.tenants[i]
 				if t.InstansiID != nil && *t.InstansiID != batch.InstansiID {
 					continue
 				}
@@ -1431,23 +1487,37 @@ func validateRowReferences(
 						foundInactive = true
 						continue
 					}
-					id := t.ID
-					res.TenantID = &id
-					foundActive = true
-					if supplied := strings.TrimSpace(lookupRowValue(normData, sensData, "nama_tenant")); supplied != "" &&
-						normalizeForDistance(supplied) != normalizeForDistance(t.Name) {
-						res.Valid = false
-						res.Status = "mismatch"
-						res.Message = fmt.Sprintf("Nama tenant pada pengajuan (%s) berbeda dengan Data Referensi (%s). Periksa perbedaan sebelum melanjutkan.", supplied, t.Name)
-						res.Diffs = append(res.Diffs, models.FieldDiff{
-							ColumnKey: "nama_tenant",
-							Label:     "Nama Tenant (Data Referensi)",
-							OldValue:  t.Name,
-							NewValue:  supplied,
-						})
-						return res
+					if matchedTenant != nil && matchedTenant.ID != t.ID {
+						ambiguousTenant = true
+						break
 					}
-					break
+					copyT := t
+					matchedTenant = &copyT
+				}
+			}
+			if ambiguousTenant {
+				res.Valid = false
+				res.Status = "ambiguous"
+				res.TenantID = nil
+				res.Message = fmt.Sprintf("Ditemukan lebih dari satu kandidat Tenant untuk '%s'. Gunakan kode tenant yang unik.", val)
+				return res
+			}
+			if matchedTenant != nil {
+				id := matchedTenant.ID
+				res.TenantID = &id
+				foundActive = true
+				if supplied := strings.TrimSpace(lookupRowValue(normData, sensData, "nama_tenant")); supplied != "" &&
+					normalizeForDistance(supplied) != normalizeForDistance(matchedTenant.Name) {
+					res.Valid = false
+					res.Status = "mismatch"
+					res.Message = fmt.Sprintf("Nama tenant pada pengajuan (%s) berbeda dengan Data Referensi (%s). Periksa perbedaan sebelum melanjutkan.", supplied, matchedTenant.Name)
+					res.Diffs = append(res.Diffs, models.FieldDiff{
+						ColumnKey: "nama_tenant",
+						Label:     "Nama Tenant (Data Referensi)",
+						OldValue:  matchedTenant.Name,
+						NewValue:  supplied,
+					})
+					return res
 				}
 			}
 			if foundInactive && !foundActive {

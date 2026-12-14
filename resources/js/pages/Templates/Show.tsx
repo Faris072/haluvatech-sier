@@ -25,7 +25,7 @@ import {
     useDataGridColumnVisibility,
 } from '@haluvatech/design-system/react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { ArrowLeft, BookOpen, Copy, Pencil, Plus, Power, Search, Trash2 } from 'lucide-react';
+import { ArrowLeft, BookOpen, Copy, Lock, Pencil, Plus, Power, Search, Trash2 } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -55,6 +55,7 @@ import {
 
 interface TemplatesShowProps {
     template: DataDictionaryTemplate;
+    isLocked?: boolean;
     otherVersions: DataDictionaryTemplate[];
     catalogColumns?: DataDictionaryColumn[];
     instansis: Instansi[];
@@ -108,6 +109,7 @@ const SHOW_SORT_OPTIONS: DataGridSortOption[] = [
 
 export default function Show({
     template,
+    isLocked = false,
     otherVersions,
     catalogColumns = [],
     instansis: _instansis,
@@ -557,6 +559,12 @@ export default function Show({
                                     <HaluvaBadge variant={template.is_active ? 'success' : 'neutral'}>
                                         {template.is_active ? 'Aktif' : 'Arsip'}
                                     </HaluvaBadge>
+                                    {isLocked && (
+                                        <HaluvaBadge variant="warning">
+                                            <Lock className="mr-1 size-3" />
+                                            Terkunci
+                                        </HaluvaBadge>
+                                    )}
                                 </div>
                                 <HaluvaText as="p" variant="caption" muted>
                                     {template.description?.trim()
@@ -573,15 +581,17 @@ export default function Show({
                                         Aktifkan Versi Ini
                                     </HaluvaButton>
                                 )}
-                                <HaluvaButton variant="secondary" size="md" onClick={openCloneVersion}>
+                                <HaluvaButton variant={isLocked ? 'primary' : 'secondary'} size="md" onClick={openCloneVersion}>
                                     <Copy className="size-3.5" />
-                                    Salin ke Versi Baru
+                                    {isLocked ? 'Buat Versi Baru' : 'Salin ke Versi Baru'}
                                 </HaluvaButton>
-                                <HaluvaButton variant="secondary" size="md" onClick={openEditVersion}>
-                                    <Pencil className="size-3.5" />
-                                    Edit Versi
-                                </HaluvaButton>
-                                {!template.is_active && (
+                                {!isLocked && (
+                                    <HaluvaButton variant="secondary" size="md" onClick={openEditVersion}>
+                                        <Pencil className="size-3.5" />
+                                        Edit Versi
+                                    </HaluvaButton>
+                                )}
+                                {!template.is_active && !isLocked && (
                                     <HaluvaButton
                                         variant="destructive"
                                         size="md"
@@ -595,6 +605,20 @@ export default function Show({
                         </div>
                     }
                 >
+                    {isLocked && (
+                        <Alert className="mb-4 border-amber-300 bg-amber-50 text-amber-950">
+                            <AlertDescription className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <span>
+                                    Templat ini telah digunakan dalam pengajuan data. Buat versi baru untuk mengubah
+                                    struktur kolom tanpa memengaruhi data sebelumnya.
+                                </span>
+                                <HaluvaButton variant="secondary" size="sm" onClick={openCloneVersion}>
+                                    <Copy className="size-3.5" />
+                                    Buat Versi Baru
+                                </HaluvaButton>
+                            </AlertDescription>
+                        </Alert>
+                    )}
                     {columns.length > 0 ? (
                         <div>
                             <HaluvaText as="p" variant="caption" muted className="mb-2 font-medium">
@@ -702,7 +726,7 @@ export default function Show({
                                         clearLabel="Hapus pencarian"
                                     />
                                     <DataGridToolbarSeparator />
-                                    {catalogColumns.length > 0 && (
+                                    {!isLocked && catalogColumns.length > 0 && (
                                         <HaluvaButton
                                             variant="secondary"
                                             size="md"
@@ -715,10 +739,12 @@ export default function Show({
                                             Katalog Kolom
                                         </HaluvaButton>
                                     )}
-                                    <HaluvaButton variant="primary" size="md" onClick={openAddColumn}>
-                                        <Plus className="size-3.5" />
-                                        Tambah Kolom
-                                    </HaluvaButton>
+                                    {!isLocked && (
+                                        <HaluvaButton variant="primary" size="md" onClick={openAddColumn}>
+                                            <Plus className="size-3.5" />
+                                            Tambah Kolom
+                                        </HaluvaButton>
+                                    )}
                                 </>
                             }
                         />
@@ -911,26 +937,37 @@ export default function Show({
                                         </td>
                                     )}
                                     <td className="haluva-data-grid__actions">
-                                        <DataGridRowActions
-                                            label="Aksi"
-                                            ariaLabel={`Aksi kolom ${col.display_label}`}
-                                            items={[
-                                                {
-                                                    key: 'edit',
-                                                    label: 'Edit kolom',
-                                                    icon: <Pencil className="size-3.5" />,
-                                                    onSelect: () => openEditColumn(col),
-                                                },
-                                                {
-                                                    key: 'delete',
-                                                    label: 'Hapus kolom',
-                                                    icon: <Trash2 className="size-3.5" />,
-                                                    destructive: true,
-                                                    separatorBefore: true,
-                                                    onSelect: () => setDeletingColumn(col),
-                                                },
-                                            ]}
-                                        />
+                                        {isLocked ? (
+                                            <span className="inline-flex items-center gap-1 text-xs text-[var(--haluva-muted-text)]">
+                                                <Lock className="size-3" />
+                                                Terkunci
+                                            </span>
+                                        ) : (
+                                            <DataGridRowActions
+                                                label="Aksi"
+                                                ariaLabel={`Aksi kolom ${col.display_label}`}
+                                                items={[
+                                                    {
+                                                        key: 'edit',
+                                                        label: 'Edit kolom',
+                                                        icon: <Pencil className="size-3.5" />,
+                                                        onSelect: () => openEditColumn(col),
+                                                    },
+                                                    ...(!col.is_system_default
+                                                        ? [
+                                                              {
+                                                                  key: 'delete',
+                                                                  label: 'Hapus kolom',
+                                                                  icon: <Trash2 className="size-3.5" />,
+                                                                  destructive: true,
+                                                                  separatorBefore: true,
+                                                                  onSelect: () => setDeletingColumn(col),
+                                                              },
+                                                          ]
+                                                        : []),
+                                                ]}
+                                            />
+                                        )}
                                     </td>
                                 </tr>
                             ))
@@ -986,6 +1023,12 @@ export default function Show({
                         </DialogDescription>
                     </DialogHeader>
                     <form onSubmit={submitCloneVersion} className="space-y-4">
+                        <Alert className="border-amber-300 bg-amber-50 text-amber-950">
+                            <AlertDescription className="text-xs leading-relaxed">
+                                Struktur templat akan terkunci setelah digunakan untuk mengunggah data. Jika
+                                diperlukan perubahan, Anda dapat membuat versi baru tanpa memengaruhi data sebelumnya.
+                            </AlertDescription>
+                        </Alert>
                         <div className="space-y-2">
                             <Label htmlFor="clone-tpl-name">Nama Versi Baru</Label>
                             <Input

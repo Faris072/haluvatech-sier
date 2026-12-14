@@ -1005,6 +1005,9 @@ func UpdateMapping(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if len(cols) == 0 {
+		return web.Invalid("column_mapping", "Templat tidak memiliki definisi kolom.")
+	}
 
 	cleaned := make(map[string]string, len(form.ColumnMapping))
 	targetToSources := make(map[string][]string)
@@ -1015,6 +1018,9 @@ func UpdateMapping(r *web.Request) *web.Response {
 		}
 		cleaned[src] = t
 		targetToSources[t] = append(targetToSources[t], src)
+	}
+	if len(cleaned) == 0 {
+		return web.Invalid("column_mapping", "Minimal satu kolom sumber harus dipetakan ke kolom templat.")
 	}
 
 	colLabelByKey := make(map[string]string, len(cols))
@@ -1327,6 +1333,16 @@ func Submit(r *web.Request) *web.Response {
 	if batch.FlaggedRows > 0 {
 		return web.Invalid("status", "Perbaiki semua baris yang ditandai sebelum mengirim ke rekonsiliasi.")
 	}
+	cols, err := loadTemplateColumns(r, batch.TemplateID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if len(cols) == 0 {
+		return web.Invalid("status", "Templat tidak memiliki definisi kolom.")
+	}
+	if batch.ColumnMapping == nil || len(batch.ColumnMapping.V) == 0 {
+		return web.Invalid("status", "Minimal satu kolom harus dipetakan sebelum pengajuan dikirim.")
+	}
 
 	now := date.Now(r)
 	if err := model.Update(r, &batch, db.Values{
@@ -1394,6 +1410,13 @@ func resolveActorScope(ctx context.Context, user *models.User, reqInstansiID, re
 		if user.InstansiID == nil || user.DivisiID == nil {
 			return 0, 0, fmt.Errorf("akun pengguna belum terhubung ke instansi dan divisi")
 		}
+		div, err := model.Find[models.Divisi](ctx, *user.DivisiID)
+		if err != nil {
+			return 0, 0, fmt.Errorf("divisi akun tidak ditemukan")
+		}
+		if !div.IsActive {
+			return 0, 0, fmt.Errorf("divisi Anda sedang diarsipkan dan tidak dapat membuat pengajuan baru")
+		}
 		return *user.InstansiID, *user.DivisiID, nil
 	}
 
@@ -1402,14 +1425,19 @@ func resolveActorScope(ctx context.Context, user *models.User, reqInstansiID, re
 		if err != nil {
 			return 0, 0, fmt.Errorf("divisi tidak ditemukan")
 		}
+		if !div.IsActive {
+			return 0, 0, fmt.Errorf("divisi yang diarsipkan tidak dapat dipilih untuk pengajuan baru")
+		}
 		return div.InstansiID, div.ID, nil
 	}
 
 	if user != nil && user.InstansiID != nil && user.DivisiID != nil {
-		return *user.InstansiID, *user.DivisiID, nil
+		if div, err := model.Find[models.Divisi](ctx, *user.DivisiID); err == nil && div.IsActive {
+			return *user.InstansiID, *user.DivisiID, nil
+		}
 	}
 
-	q := model.Query[models.Divisi]().OrderBy("id")
+	q := model.Query[models.Divisi]().WhereEq("is_active", true).OrderBy("id")
 	if reqInstansiID != nil && *reqInstansiID > 0 {
 		q = q.WhereEq("instansi_id", *reqInstansiID)
 	}
@@ -1452,6 +1480,9 @@ func resolveActiveTemplateForSubmission(ctx context.Context, instansiID int64, h
 		if err != nil {
 			return models.DataDictionaryTemplate{}, nil, err
 		}
+		if len(cols) == 0 {
+			return models.DataDictionaryTemplate{}, nil, fmt.Errorf("templat aktif belum memiliki definisi kolom")
+		}
 		return selected, cols, nil
 	}
 
@@ -1461,7 +1492,7 @@ func resolveActiveTemplateForSubmission(ctx context.Context, instansiID int64, h
 
 	for _, t := range candidates {
 		cols, err := loadTemplateColumns(ctx, t.ID)
-		if err != nil {
+		if err != nil || len(cols) == 0 {
 			continue
 		}
 		score := len(actions.SuggestColumnMappingUnique(ctx, t.EntityType, &instansiID, headers, cols))
@@ -1478,6 +1509,9 @@ func resolveActiveTemplateForSubmission(ctx context.Context, instansiID int64, h
 			return models.DataDictionaryTemplate{}, nil, err
 		}
 		bestCols = cols
+	}
+	if len(bestCols) == 0 {
+		return models.DataDictionaryTemplate{}, nil, fmt.Errorf("templat aktif belum memiliki definisi kolom")
 	}
 
 	return bestTemplate, bestCols, nil

@@ -1,6 +1,7 @@
 package tenants
 
 import (
+	"fmt"
 	"strings"
 
 	"go.laravel.com/auth"
@@ -18,6 +19,7 @@ import (
 
 type TenantFilters struct {
 	Search string `json:"search"`
+	Status string `json:"status"`
 }
 
 type StoreTenant struct {
@@ -56,6 +58,53 @@ func (f *UpdateTenant) Rules() validation.Rules {
 	)
 }
 
+type ArchiveConfirmForm struct {
+	ConfirmUnderstood bool `json:"confirm_understood"`
+}
+
+type DeleteConfirmForm struct {
+	ConfirmCode string `json:"confirm_code"`
+}
+
+func normalizeCodeKey(s string) string {
+	return strings.ToLower(strings.Join(strings.Fields(s), " "))
+}
+
+func tenantUsageCount(r *web.Request, tenantID int64) (int64, error) {
+	rows, err := model.Query[models.SubmissionRow]().WhereEq("tenant_id", tenantID).Count(r)
+	if err != nil {
+		return 0, err
+	}
+	masters, err := model.Query[models.MasterRecord]().WhereEq("tenant_id", tenantID).Count(r)
+	if err != nil {
+		return 0, err
+	}
+	return int64(rows + masters), nil
+}
+
+func checkDuplicateTenantCode(r *web.Request, codePtr *string, ignoreID int64) *web.Response {
+	if codePtr == nil || strings.TrimSpace(*codePtr) == "" {
+		return nil
+	}
+	norm := normalizeCodeKey(*codePtr)
+	allTenants, err := model.Query[models.Tenant]().Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	for _, existing := range allTenants {
+		if ignoreID > 0 && existing.ID == ignoreID {
+			continue
+		}
+		if existing.Code != nil && normalizeCodeKey(*existing.Code) == norm {
+			if !existing.IsActive {
+				return web.Invalid("code", fmt.Sprintf("Kode '%s' sudah digunakan oleh tenant yang diarsipkan (%s). Aktifkan kembali data tersebut.", strings.TrimSpace(*codePtr), existing.Name))
+			}
+			return web.Invalid("code", "Kode tenant sudah digunakan.")
+		}
+	}
+	return nil
+}
+
 func defaultInstansiID(r *web.Request) (*int64, error) {
 	inst, err := model.Query[models.Instansi]().WhereEq("code", "SIER").First(r)
 	if err == nil {
@@ -81,6 +130,12 @@ func Index(r *web.Request) *web.Response {
 	}
 
 	query := model.Query[models.Tenant]().With("instansi")
+	switch filters.Status {
+	case "active":
+		query = query.WhereEq("is_active", true)
+	case "archived":
+		query = query.WhereEq("is_active", false)
+	}
 	if filters.Search != "" {
 		pattern := "%" + filters.Search + "%"
 		query = query.WhereGroup(func(q *model.Builder[models.Tenant]) *model.Builder[models.Tenant] {
@@ -88,14 +143,22 @@ func Index(r *web.Request) *web.Response {
 		})
 	}
 
-	tenants, err := query.OrderByDesc("id").Paginate(r, r.Page(15))
+	tenants, err := query.OrderBy("id").Paginate(r, r.Page(15))
 	if err != nil {
 		return web.Fail(err)
 	}
 
+	usageMap := make(map[int64]int64)
+	for _, t := range tenants.Items() {
+		if cnt, err := tenantUsageCount(r, t.ID); err == nil {
+			usageMap[t.ID] = cnt
+		}
+	}
+
 	return inertia.Render("Tenant/Index", inertia.Props{
-		"tenants": tenants,
-		"filters": filters,
+		"tenants":  tenants,
+		"usageMap": usageMap,
+		"filters":  filters,
 	})
 }
 
@@ -115,6 +178,9 @@ func Store(r *web.Request) *web.Response {
 	if form.Code != nil && strings.TrimSpace(*form.Code) != "" {
 		trimmed := strings.TrimSpace(*form.Code)
 		codePtr = &trimmed
+	}
+	if resp := checkDuplicateTenantCode(r, codePtr, 0); resp != nil {
+		return resp
 	}
 
 	tenant := models.Tenant{
@@ -158,6 +224,9 @@ func Update(r *web.Request) *web.Response {
 		trimmed := strings.TrimSpace(*form.Code)
 		codePtr = &trimmed
 	}
+	if resp := checkDuplicateTenantCode(r, codePtr, tenant.ID); resp != nil {
+		return resp
+	}
 
 	oldValues := map[string]any{
 		"code":      tenant.Code,
@@ -184,6 +253,67 @@ func Update(r *web.Request) *web.Response {
 	return web.Back()
 }
 
+func Archive(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, policies.ManageDivisi()); err != nil {
+		return web.Fail(err)
+	}
+
+	tenant, err := model.FromRoute[models.Tenant](r, "tenant")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	var form ArchiveConfirmForm
+	_ = r.BindInto(&form)
+	usageCount, err := tenantUsageCount(r, tenant.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if usageCount > 0 && !form.ConfirmUnderstood {
+		return web.Invalid("confirm_understood", "Centang konfirmasi pemahaman konsekuensi pengarsipan terlebih dahulu.")
+	}
+
+	oldActive := tenant.IsActive
+	if err := model.Update(r, &tenant, db.Values{"is_active": false}); err != nil {
+		return web.Fail(err)
+	}
+
+	_ = actions.RecordAudit(r, models.CurrentUser(r), "tenant.archived", "tenant", &tenant.ID, map[string]any{
+		"is_active": oldActive,
+	}, map[string]any{
+		"is_active":   false,
+		"usage_count": usageCount,
+	}, nil)
+
+	inertia.Flash(r, "toast", "Data tenant berhasil diarsipkan.")
+	return web.Back()
+}
+
+func Activate(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, policies.ManageDivisi()); err != nil {
+		return web.Fail(err)
+	}
+
+	tenant, err := model.FromRoute[models.Tenant](r, "tenant")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	oldActive := tenant.IsActive
+	if err := model.Update(r, &tenant, db.Values{"is_active": true}); err != nil {
+		return web.Fail(err)
+	}
+
+	_ = actions.RecordAudit(r, models.CurrentUser(r), "tenant.activated", "tenant", &tenant.ID, map[string]any{
+		"is_active": oldActive,
+	}, map[string]any{
+		"is_active": true,
+	}, nil)
+
+	inertia.Flash(r, "toast", "Data tenant berhasil diaktifkan kembali.")
+	return web.Back()
+}
+
 func Destroy(r *web.Request) *web.Response {
 	if err := auth.Authorize(r, policies.ManageDivisi()); err != nil {
 		return web.Fail(err)
@@ -192,6 +322,30 @@ func Destroy(r *web.Request) *web.Response {
 	tenant, err := model.FromRoute[models.Tenant](r, "tenant")
 	if err != nil {
 		return web.Fail(err)
+	}
+
+	usageCount, err := tenantUsageCount(r, tenant.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if usageCount > 0 {
+		return web.Invalid("delete", "Tenant sudah digunakan dalam pengajuan atau data terbit dan tidak dapat dihapus permanen. Gunakan Arsipkan Tenant.")
+	}
+
+	expectedConfirm := tenant.Name
+	if tenant.Code != nil && strings.TrimSpace(*tenant.Code) != "" {
+		expectedConfirm = strings.TrimSpace(*tenant.Code)
+	}
+	var form DeleteConfirmForm
+	_ = r.BindInto(&form)
+	confirmCode := strings.TrimSpace(form.ConfirmCode)
+	if confirmCode == "" && r.URL != nil {
+		confirmCode = strings.TrimSpace(r.URL.Query().Get("confirm_code"))
+	}
+	if r.Header.Get("X-Inertia") != "" || confirmCode != "" {
+		if confirmCode != expectedConfirm {
+			return web.Invalid("confirm_code", fmt.Sprintf("Ketik '%s' dengan tepat untuk mengonfirmasi penghapusan permanen.", expectedConfirm))
+		}
 	}
 
 	oldValues := map[string]any{
@@ -205,6 +359,6 @@ func Destroy(r *web.Request) *web.Response {
 
 	_ = actions.RecordAudit(r, models.CurrentUser(r), "tenant.deleted", "tenant", &tenant.ID, oldValues, nil, nil)
 
-	inertia.Flash(r, "toast", "Data tenant berhasil dihapus.")
+	inertia.Flash(r, "toast", "Data tenant berhasil dihapus permanen.")
 	return web.Back()
 }

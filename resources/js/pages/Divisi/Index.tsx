@@ -24,9 +24,10 @@ import {
     useDataGridColumnVisibility,
 } from '@haluvatech/design-system/react';
 import { Head, router, useForm } from '@inertiajs/react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Archive, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 
+import { DoubleConfirmDialog } from '@/components/DoubleConfirmDialog';
 import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import {
     Dialog,
@@ -59,23 +60,32 @@ const DIVISI_SORT_OPTIONS: DataGridSortOption[] = [
 interface DivisiIndexProps {
     divisis: Paginator<Divisi>;
     instansis: Instansi[];
+    usageMap?: Record<number, number>;
     filters?: {
         search?: string;
         instansi_id?: string;
+        status?: string;
     };
 }
 
-export default function Index({ divisis, instansis, filters }: DivisiIndexProps) {
+export default function Index({ divisis, instansis, usageMap = {}, filters }: DivisiIndexProps) {
     const [search, setSearch] = useState(filters?.search ?? '');
     const [instansiFilter, setInstansiFilter] = useState(filters?.instansi_id || 'all');
+    const [statusFilter, setStatusFilter] = useState(filters?.status || 'all');
     const [sort, setSort] = useState<DataGridSortState | null>(null);
     const [visibleCols, setVisibleCols] = useDataGridColumnVisibility('sier:divisi:cols', DIVISI_DEFAULT_COLS);
     const [dialogOpen, setDialogOpen] = useState(false);
     const [editing, setEditing] = useState<Divisi | null>(null);
+    const [archiving, setArchiving] = useState<Divisi | null>(null);
     const [deleting, setDeleting] = useState<Divisi | null>(null);
+    const [confirmBusy, setConfirmBusy] = useState(false);
 
     const visibleSet = useMemo(() => new Set(visibleCols), [visibleCols]);
-    const hasActiveFilters = Boolean(filters?.search || (filters?.instansi_id && filters.instansi_id !== 'all'));
+    const hasActiveFilters = Boolean(
+        filters?.search ||
+            (filters?.instansi_id && filters.instansi_id !== 'all') ||
+            (filters?.status && filters.status !== 'all'),
+    );
 
     const filterGroups = useMemo<DataGridFilterGroup[]>(
         () => [
@@ -115,19 +125,25 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
         });
     }, [divisis.data, sort]);
 
+    const defaultInstansiId = useMemo(() => {
+        const sier = instansis.find((i) => i.code.toUpperCase() === 'SIER') ?? instansis[0];
+        return sier ? String(sier.id) : '';
+    }, [instansis]);
+
     const form = useForm({
-        instansi_id: instansis[0] ? String(instansis[0].id) : '',
+        instansi_id: defaultInstansiId,
         code: '',
         name: '',
         is_active: true,
     });
 
-    const applyFilters = (nextSearch: string, nextInstansi: string, nextPage?: number) => {
+    const applyFilters = (nextSearch: string, nextInstansi: string, nextStatus: string, nextPage?: number) => {
         router.get(
             '/divisis',
             {
                 search: nextSearch || undefined,
                 instansi_id: nextInstansi !== 'all' ? nextInstansi : undefined,
+                status: nextStatus !== 'all' ? nextStatus : undefined,
                 page: nextPage && nextPage > 1 ? nextPage : undefined,
             },
             { preserveState: true, replace: true },
@@ -137,7 +153,7 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
     const openCreate = () => {
         setEditing(null);
         form.setData({
-            instansi_id: instansis[0] ? String(instansis[0].id) : '',
+            instansi_id: defaultInstansiId,
             code: '',
             name: '',
             is_active: true,
@@ -179,10 +195,27 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
         });
     };
 
-    const confirmDelete = () => {
-        if (!deleting) return;
-        router.delete(`/divisis/${deleting.id}`, {
+    const confirmArchive = (payload: { confirm_understood?: boolean }) => {
+        if (!archiving) return;
+        setConfirmBusy(true);
+        router.post(`/divisis/${archiving.id}/archive`, payload, {
             preserveScroll: true,
+            onFinish: () => setConfirmBusy(false),
+            onSuccess: () => setArchiving(null),
+        });
+    };
+
+    const handleActivate = (item: Divisi) => {
+        router.post(`/divisis/${item.id}/activate`, {}, { preserveScroll: true });
+    };
+
+    const confirmDelete = (payload: { confirm_code?: string }) => {
+        if (!deleting) return;
+        setConfirmBusy(true);
+        router.delete(`/divisis/${deleting.id}`, {
+            data: payload,
+            preserveScroll: true,
+            onFinish: () => setConfirmBusy(false),
             onSuccess: () => setDeleting(null),
         });
     };
@@ -195,6 +228,26 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
                 title="Data Referensi Divisi"
                 description="Kelola daftar divisi yang bertanggung jawab atas pengajuan data."
             />
+
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+                {[
+                    { key: 'all', label: 'Semua' },
+                    { key: 'active', label: 'Aktif' },
+                    { key: 'archived', label: 'Diarsipkan' },
+                ].map((tab) => (
+                    <HaluvaButton
+                        key={tab.key}
+                        size="sm"
+                        variant={statusFilter === tab.key ? 'primary' : 'secondary'}
+                        onClick={() => {
+                            setStatusFilter(tab.key);
+                            applyFilters(search, instansiFilter, tab.key);
+                        }}
+                    >
+                        {tab.label}
+                    </HaluvaButton>
+                ))}
+            </div>
 
             <HaluvaDataGrid
                 label="Daftar Divisi"
@@ -213,11 +266,11 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
                                                     ? next.instansi_id
                                                     : 'all';
                                             setInstansiFilter(v);
-                                            applyFilters(search, v);
+                                            applyFilters(search, v, statusFilter);
                                         }}
                                         onReset={() => {
                                             setInstansiFilter('all');
-                                            applyFilters(search, 'all');
+                                            applyFilters(search, 'all', statusFilter);
                                         }}
                                         labels={{
                                             tooltip: 'Filter data',
@@ -253,7 +306,7 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
                                     value={search}
                                     onChange={(val) => {
                                         setSearch(val);
-                                        applyFilters(val, instansiFilter);
+                                        applyFilters(val, instansiFilter, statusFilter);
                                     }}
                                     debounceMs={300}
                                     placeholder="Cari kode atau nama divisi..."
@@ -274,11 +327,11 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
                         chips={activeFilterChips}
                         onRemove={() => {
                             setInstansiFilter('all');
-                            applyFilters(search, 'all');
+                            applyFilters(search, 'all', statusFilter);
                         }}
                         onReset={() => {
                             setInstansiFilter('all');
-                            applyFilters(search, 'all');
+                            applyFilters(search, 'all', statusFilter);
                         }}
                         resetLabel="Hapus filter"
                     />
@@ -288,7 +341,7 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
                         page={divisis.current_page}
                         pageSize={divisis.per_page || 15}
                         totalItems={divisis.total}
-                        onPageChange={(p) => applyFilters(search, instansiFilter, p)}
+                        onPageChange={(p) => applyFilters(search, instansiFilter, statusFilter, p)}
                         labels={{
                             summary: ({ from, to, total }) =>
                                 total === 0
@@ -342,7 +395,7 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
                                         onClick={() => {
                                             setSearch('');
                                             setInstansiFilter('all');
-                                            applyFilters('', 'all');
+                                            applyFilters('', 'all', 'all');
                                         }}
                                     >
                                         Hapus filter
@@ -370,7 +423,7 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
                                 {visibleSet.has('status') && (
                                     <td>
                                         <HaluvaBadge variant={item.is_active ? 'success' : 'neutral'}>
-                                            {item.is_active ? 'Aktif' : 'Nonaktif'}
+                                            {item.is_active ? 'Aktif' : 'Diarsipkan'}
                                         </HaluvaBadge>
                                     </td>
                                 )}
@@ -385,14 +438,32 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
                                                 icon: <Pencil className="size-3.5" />,
                                                 onSelect: () => openEdit(item),
                                             },
-                                            {
-                                                key: 'delete',
-                                                label: 'Hapus divisi',
-                                                icon: <Trash2 className="size-3.5" />,
-                                                destructive: true,
-                                                separatorBefore: true,
-                                                onSelect: () => setDeleting(item),
-                                            },
+                                            item.is_active
+                                                ? {
+                                                      key: 'archive',
+                                                      label: 'Arsipkan divisi',
+                                                      icon: <Archive className="size-3.5" />,
+                                                      separatorBefore: true,
+                                                      onSelect: () => setArchiving(item),
+                                                  }
+                                                : {
+                                                      key: 'activate',
+                                                      label: 'Aktifkan kembali',
+                                                      icon: <RotateCcw className="size-3.5" />,
+                                                      separatorBefore: true,
+                                                      onSelect: () => handleActivate(item),
+                                                  },
+                                            ...((usageMap[item.id] ?? 0) === 0
+                                                ? [
+                                                      {
+                                                          key: 'delete',
+                                                          label: 'Hapus permanen',
+                                                          icon: <Trash2 className="size-3.5" />,
+                                                          destructive: true,
+                                                          onSelect: () => setDeleting(item),
+                                                      },
+                                                  ]
+                                                : []),
                                         ]}
                                     />
                                 </td>
@@ -407,27 +478,10 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
                     <DialogHeader>
                         <DialogTitle>{editing ? 'Edit Divisi' : 'Tambah Divisi'}</DialogTitle>
                         <DialogDescription>
-                            Pilih kawasan atau instansi induk dan masukkan kode serta nama divisi.
+                            Masukkan kode serta nama divisi yang bertanggung jawab atas pengajuan data.
                         </DialogDescription>
                     </DialogHeader>
                     <form onSubmit={submitForm} className="space-y-4">
-                        <div className="space-y-1.5">
-                            <Label>Kawasan / Instansi</Label>
-                            <SearchableSelect
-                                value={form.data.instansi_id}
-                                onValueChange={(value) => form.setData('instansi_id', value)}
-                                options={instansis.map((ins) => ({
-                                    value: String(ins.id),
-                                    label: `${ins.code} — ${ins.name}`,
-                                }))}
-                                searchEndpoint="/lookups/instansis"
-                                placeholder="Pilih kawasan / instansi"
-                            />
-                            {form.errors.instansi_id && (
-                                <p className="text-xs text-destructive">{form.errors.instansi_id}</p>
-                            )}
-                        </div>
-
                         <HaluvaInput
                             id="divisi-code"
                             label="Kode Divisi"
@@ -466,25 +520,31 @@ export default function Index({ divisis, instansis, filters }: DivisiIndexProps)
                 </DialogContent>
             </Dialog>
 
-            <Dialog open={Boolean(deleting)} onOpenChange={(open) => !open && setDeleting(null)}>
-                <DialogContent>
-                    <DialogHeader>
-                        <DialogTitle>Hapus Divisi</DialogTitle>
-                        <DialogDescription>
-                            Yakin ingin menghapus divisi <span className="font-semibold">{deleting?.name}</span> (
-                            <span className="font-mono">{deleting?.code}</span>)?
-                        </DialogDescription>
-                    </DialogHeader>
-                    <DialogFooter>
-                        <HaluvaButton variant="secondary" onClick={() => setDeleting(null)}>
-                            Batal
-                        </HaluvaButton>
-                        <HaluvaButton variant="destructive" onClick={confirmDelete}>
-                            Hapus
-                        </HaluvaButton>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
+            <DoubleConfirmDialog
+                open={Boolean(archiving)}
+                onOpenChange={(open) => !open && setArchiving(null)}
+                mode="archive"
+                title={`Arsipkan Divisi ${archiving?.name ?? ''}?`}
+                itemLabel={archiving ? `${archiving.name} (${archiving.code})` : ''}
+                warningMessage="Divisi ini tidak akan tersedia untuk pengajuan dan penugasan pengguna baru. Seluruh riwayat pengajuan dan data yang telah diterbitkan tetap tersimpan."
+                usageCount={archiving ? (usageMap[archiving.id] ?? 0) : 0}
+                confirmLabel="Arsipkan Divisi"
+                processing={confirmBusy}
+                onConfirm={confirmArchive}
+            />
+
+            <DoubleConfirmDialog
+                open={Boolean(deleting)}
+                onOpenChange={(open) => !open && setDeleting(null)}
+                mode="delete"
+                title="Hapus Divisi Secara Permanen?"
+                itemLabel={deleting ? `${deleting.name} (${deleting.code})` : ''}
+                warningMessage="Tindakan ini tidak dapat dibatalkan. Ketik kode divisi untuk mengonfirmasi penghapusan."
+                expectedText={deleting?.code ?? ''}
+                confirmLabel="Hapus Permanen"
+                processing={confirmBusy}
+                onConfirm={confirmDelete}
+            />
         </AppLayout>
     );
 }

@@ -54,16 +54,22 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Get("/divisis", divisis.Index).Name("divisis.index")
 		route.Post("/divisis", divisis.Store).Name("divisis.store")
 		route.Put("/divisis/{divisi}", divisis.Update).Name("divisis.update")
+		route.Post("/divisis/{divisi}/archive", divisis.Archive).Name("divisis.archive")
+		route.Post("/divisis/{divisi}/activate", divisis.Activate).Name("divisis.activate")
 		route.Delete("/divisis/{divisi}", divisis.Destroy).Name("divisis.destroy")
 
 		route.Get("/tenants", tenants.Index).Name("tenants.index")
 		route.Post("/tenants", tenants.Store).Name("tenants.store")
 		route.Put("/tenants/{tenant}", tenants.Update).Name("tenants.update")
+		route.Post("/tenants/{tenant}/archive", tenants.Archive).Name("tenants.archive")
+		route.Post("/tenants/{tenant}/activate", tenants.Activate).Name("tenants.activate")
 		route.Delete("/tenants/{tenant}", tenants.Destroy).Name("tenants.destroy")
 
 		route.Get("/kavlings", kavlings.Index).Name("kavlings.index")
 		route.Post("/kavlings", kavlings.Store).Name("kavlings.store")
 		route.Put("/kavlings/{kavling}", kavlings.Update).Name("kavlings.update")
+		route.Post("/kavlings/{kavling}/archive", kavlings.Archive).Name("kavlings.archive")
+		route.Post("/kavlings/{kavling}/activate", kavlings.Activate).Name("kavlings.activate")
 		route.Delete("/kavlings/{kavling}", kavlings.Destroy).Name("kavlings.destroy")
 
 		route.Get("/users", users.Index).Name("users.index")

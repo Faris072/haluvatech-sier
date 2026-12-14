@@ -77,7 +77,7 @@ func Divisis(r *web.Request) *web.Response {
 	limit := normalizeLimit(params.Limit)
 	q := strings.TrimSpace(params.Q)
 
-	query := model.Query[models.Divisi]()
+	query := model.Query[models.Divisi]().WhereEq("is_active", true)
 	if params.InstansiID > 0 {
 		query = query.WhereEq("instansi_id", params.InstansiID)
 	}

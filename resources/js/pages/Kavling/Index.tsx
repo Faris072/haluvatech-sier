@@ -20,9 +20,10 @@ import {
     useDataGridColumnVisibility,
 } from '@haluvatech/design-system/react';
 import { Head, router, useForm } from '@inertiajs/react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Archive, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 
+import { DoubleConfirmDialog } from '@/components/DoubleConfirmDialog';
 import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import {
     Dialog,
@@ -50,21 +51,26 @@ const KAVLING_SORT_OPTIONS: DataGridSortOption[] = [
 
 interface KavlingIndexProps {
     kavlings: Paginator<Kavling>;
+    usageMap?: Record<number, number>;
     filters?: {
         search?: string;
+        status?: string;
     };
 }
 
-export default function Index({ kavlings, filters }: KavlingIndexProps) {
+export default function Index({ kavlings, usageMap = {}, filters }: KavlingIndexProps) {
     const [search, setSearch] = useState(filters?.search ?? '');
+    const [statusFilter, setStatusFilter] = useState(filters?.status || 'all');
     const [sort, setSort] = useState<DataGridSortState | null>(null);
     const [visibleCols, setVisibleCols] = useDataGridColumnVisibility('sier:kavling:cols', KAVLING_DEFAULT_COLS);
     const [dialogOpen, setDialogOpen] = useState(false);
     const [editing, setEditing] = useState<Kavling | null>(null);
+    const [archiving, setArchiving] = useState<Kavling | null>(null);
     const [deleting, setDeleting] = useState<Kavling | null>(null);
+    const [confirmBusy, setConfirmBusy] = useState(false);
 
     const visibleSet = useMemo(() => new Set(visibleCols), [visibleCols]);
-    const hasSearch = Boolean(filters?.search);
+    const hasSearch = Boolean(filters?.search || (filters?.status && filters.status !== 'all'));
 
     const sortedRows = useMemo(() => {
         if (!sort) return kavlings.data;
@@ -82,11 +88,12 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
         is_active: true,
     });
 
-    const applySearch = (nextSearch: string, nextPage?: number) => {
+    const applySearch = (nextSearch: string, nextStatus: string, nextPage?: number) => {
         router.get(
             '/kavlings',
             {
                 search: nextSearch || undefined,
+                status: nextStatus !== 'all' ? nextStatus : undefined,
                 page: nextPage && nextPage > 1 ? nextPage : undefined,
             },
             { preserveState: true, replace: true },
@@ -128,10 +135,27 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
         }
     };
 
-    const confirmDelete = () => {
-        if (!deleting) return;
-        router.delete(`/kavlings/${deleting.id}`, {
+    const confirmArchive = (payload: { confirm_understood?: boolean }) => {
+        if (!archiving) return;
+        setConfirmBusy(true);
+        router.post(`/kavlings/${archiving.id}/archive`, payload, {
             preserveScroll: true,
+            onFinish: () => setConfirmBusy(false),
+            onSuccess: () => setArchiving(null),
+        });
+    };
+
+    const handleActivate = (item: Kavling) => {
+        router.post(`/kavlings/${item.id}/activate`, {}, { preserveScroll: true });
+    };
+
+    const confirmDelete = (payload: { confirm_code?: string }) => {
+        if (!deleting) return;
+        setConfirmBusy(true);
+        router.delete(`/kavlings/${deleting.id}`, {
+            data: payload,
+            preserveScroll: true,
+            onFinish: () => setConfirmBusy(false),
             onSuccess: () => setDeleting(null),
         });
     };
@@ -144,6 +168,26 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
                 title="Data Referensi Kavling"
                 description="Kelola daftar kavling dan lokasi sebagai acuan pemeriksaan data."
             />
+
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+                {[
+                    { key: 'all', label: 'Semua' },
+                    { key: 'active', label: 'Aktif' },
+                    { key: 'archived', label: 'Diarsipkan' },
+                ].map((tab) => (
+                    <HaluvaButton
+                        key={tab.key}
+                        size="sm"
+                        variant={statusFilter === tab.key ? 'primary' : 'secondary'}
+                        onClick={() => {
+                            setStatusFilter(tab.key);
+                            applySearch(search, tab.key);
+                        }}
+                    >
+                        {tab.label}
+                    </HaluvaButton>
+                ))}
+            </div>
 
             <HaluvaDataGrid
                 label="Daftar Kavling"
@@ -180,7 +224,7 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
                                     value={search}
                                     onChange={(val) => {
                                         setSearch(val);
-                                        applySearch(val);
+                                        applySearch(val, statusFilter);
                                     }}
                                     debounceMs={300}
                                     placeholder="Cari kode atau nama kavling..."
@@ -201,7 +245,7 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
                         page={kavlings.current_page}
                         pageSize={kavlings.per_page || 15}
                         totalItems={kavlings.total}
-                        onPageChange={(p) => applySearch(search, p)}
+                        onPageChange={(p) => applySearch(search, statusFilter, p)}
                         labels={{
                             summary: ({ from, to, total }) =>
                                 total === 0
@@ -253,7 +297,7 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
                                         size="sm"
                                         onClick={() => {
                                             setSearch('');
-                                            applySearch('');
+                                            applySearch('', 'all');
                                         }}
                                     >
                                         Hapus filter
@@ -276,7 +320,7 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
                                 {visibleSet.has('status') && (
                                     <td>
                                         <HaluvaBadge variant={item.is_active ? 'success' : 'neutral'}>
-                                            {item.is_active ? 'Aktif' : 'Nonaktif'}
+                                            {item.is_active ? 'Aktif' : 'Diarsipkan'}
                                         </HaluvaBadge>
                                     </td>
                                 )}
@@ -291,14 +335,32 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
                                                 icon: <Pencil className="size-3.5" />,
                                                 onSelect: () => openEdit(item),
                                             },
-                                            {
-                                                key: 'delete',
-                                                label: 'Hapus kavling',
-                                                icon: <Trash2 className="size-3.5" />,
-                                                destructive: true,
-                                                separatorBefore: true,
-                                                onSelect: () => setDeleting(item),
-                                            },
+                                            item.is_active
+                                                ? {
+                                                      key: 'archive',
+                                                      label: 'Arsipkan kavling',
+                                                      icon: <Archive className="size-3.5" />,
+                                                      separatorBefore: true,
+                                                      onSelect: () => setArchiving(item),
+                                                  }
+                                                : {
+                                                      key: 'activate',
+                                                      label: 'Aktifkan kembali',
+                                                      icon: <RotateCcw className="size-3.5" />,
+                                                      separatorBefore: true,
+                                                      onSelect: () => handleActivate(item),
+                                                  },
+                                            ...((usageMap[item.id] ?? 0) === 0
+                                                ? [
+                                                      {
+                                                          key: 'delete',
+                                                          label: 'Hapus permanen',
+                                                          icon: <Trash2 className="size-3.5" />,
+                                                          destructive: true,
+                                                          onSelect: () => setDeleting(item),
+                                                      },
+                                                  ]
+                                                : []),
                                         ]}
                                     />
                                 </td>
@@ -353,24 +415,31 @@ export default function Index({ kavlings, filters }: KavlingIndexProps) {
                 </DialogContent>
             </Dialog>
 
-            <Dialog open={Boolean(deleting)} onOpenChange={(open) => !open && setDeleting(null)}>
-                <DialogContent className="sm:max-w-sm">
-                    <DialogHeader>
-                        <DialogTitle>Hapus Kavling</DialogTitle>
-                        <DialogDescription>
-                            Yakin ingin menghapus kavling <strong>{deleting?.code}</strong>?
-                        </DialogDescription>
-                    </DialogHeader>
-                    <DialogFooter>
-                        <HaluvaButton variant="secondary" onClick={() => setDeleting(null)}>
-                            Batal
-                        </HaluvaButton>
-                        <HaluvaButton variant="destructive" onClick={confirmDelete}>
-                            Hapus
-                        </HaluvaButton>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
+            <DoubleConfirmDialog
+                open={Boolean(archiving)}
+                onOpenChange={(open) => !open && setArchiving(null)}
+                mode="archive"
+                title={`Arsipkan Kavling ${archiving?.code ?? ''}?`}
+                itemLabel={archiving ? `${archiving.code}${archiving.name ? ` — ${archiving.name}` : ''}` : ''}
+                warningMessage="Kavling ini tidak akan muncul pada pilihan data baru. Data historis dan data terbit yang sudah merujuk ke kavling ini tetap tersimpan dan dapat ditelusuri."
+                usageCount={archiving ? (usageMap[archiving.id] ?? 0) : 0}
+                confirmLabel="Arsipkan Kavling"
+                processing={confirmBusy}
+                onConfirm={confirmArchive}
+            />
+
+            <DoubleConfirmDialog
+                open={Boolean(deleting)}
+                onOpenChange={(open) => !open && setDeleting(null)}
+                mode="delete"
+                title="Hapus Kavling Secara Permanen?"
+                itemLabel={deleting ? `${deleting.code}${deleting.name ? ` — ${deleting.name}` : ''}` : ''}
+                warningMessage="Tindakan ini tidak dapat dibatalkan. Ketik kode kavling untuk mengonfirmasi penghapusan."
+                expectedText={deleting?.code ?? ''}
+                confirmLabel="Hapus Permanen"
+                processing={confirmBusy}
+                onConfirm={confirmDelete}
+            />
         </AppLayout>
     );
 }
