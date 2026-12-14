@@ -69,15 +69,16 @@ func TestUserManagementSIERDefaultWithPIERFirstAlphabetically(t *testing.T) {
 		}).
 		AssertInvalid("divisi_id")
 
-	// 1. Create Admin without instansi_id -> must default to SIER (not PIER!)
+	// 1. Create Admin even with tampered instansi_id=PIER -> backend must still assign SIER!
 	client.ActingAs(&ti).
 		From("/users").
 		Post("/users", url.Values{
-			"name":      {"Admin SIER"},
-			"email":     {"admin.sier.test@sier.id"},
-			"password":  {"password123"},
-			"role":      {string(models.RoleAdmin)},
-			"is_active": {"true"},
+			"name":        {"Admin SIER"},
+			"email":       {"admin.sier.test@sier.id"},
+			"password":    {"password123"},
+			"role":        {string(models.RoleAdmin)},
+			"instansi_id": {strconv.FormatInt(pier.ID, 10)},
+			"is_active":   {"true"},
 		}).
 		AssertRedirectBackWithoutErrors()
 
@@ -133,15 +134,16 @@ func TestUserManagementSIERDefaultWithPIERFirstAlphabetically(t *testing.T) {
 		}).
 		AssertInvalid("divisi_id")
 
-	// 4. Edit user name without instansi_id -> preserves SIER instansi_id
+	// 4. Edit user name even with tampered instansi_id=PIER -> preserves SIER instansi_id
 	client.ActingAs(&ti).
 		From("/users").
 		Put(fmt.Sprintf("/users/%d", divUser.ID), url.Values{
-			"name":      {"Divisi SIER Updated"},
-			"email":     {"divisi.sier.test@sier.id"},
-			"role":      {string(models.RolePicDivisi)},
-			"divisi_id": {strconv.FormatInt(divSIER.ID, 10)},
-			"is_active": {"true"},
+			"name":        {"Divisi SIER Updated"},
+			"email":       {"divisi.sier.test@sier.id"},
+			"role":        {string(models.RolePicDivisi)},
+			"instansi_id": {strconv.FormatInt(pier.ID, 10)},
+			"divisi_id":   {strconv.FormatInt(divSIER.ID, 10)},
+			"is_active":   {"true"},
 		}).
 		AssertRedirectBackWithoutErrors()
 

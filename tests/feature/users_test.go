@@ -47,7 +47,10 @@ func TestUsersIndexNeverExposesPasswordInInertiaProps(t *testing.T) {
 
 func TestAdminAndTICanCreateUpdateAndDeactivateUsers(t *testing.T) {
 	client := tests.New(t)
-	instansi := client.Create(factories.Instansi)
+	instansi := client.Create(factories.Instansi, func(i *models.Instansi) {
+		i.Code = "SIER"
+		i.IsActive = true
+	})
 	divisi := client.Create(factories.Divisi.For("instansi", instansi))
 
 	admin := client.Create(factories.User.State(factories.AsAdmin))
@@ -189,7 +192,10 @@ func TestUserCannotDeactivateSelf(t *testing.T) {
 func TestPicMasterCanBeCreatedWithoutDivisiWhilePicDivisiRequiresDivisi(t *testing.T) {
 	client := tests.New(t)
 	admin := client.Create(factories.User.State(factories.AsAdmin))
-	instansi := client.Create(factories.Instansi)
+	instansi := client.Create(factories.Instansi, func(i *models.Instansi) {
+		i.Code = "SIER"
+		i.IsActive = true
+	})
 
 	client.ActingAs(&admin).
 		From("/users").

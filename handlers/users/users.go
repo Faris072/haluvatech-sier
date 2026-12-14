@@ -225,28 +225,19 @@ func Store(r *web.Request) *web.Response {
 		form.DivisiID = nil
 	}
 
-	if form.InstansiID == nil || *form.InstansiID == 0 {
-		sierID, err := actions.DefaultSIERInstansiID(r)
-		if err != nil {
-			return web.Invalid("instansi_id", err.Error())
-		}
-		form.InstansiID = &sierID
-		if form.DivisiID != nil {
-			div, err := model.Find[models.Divisi](r, *form.DivisiID)
-			if err != nil {
-				return web.Invalid("divisi_id", "Divisi tidak ditemukan.")
-			}
-			if div.InstansiID != sierID {
-				return web.Invalid("divisi_id", "Divisi yang dipilih bukan bagian dari kawasan SIER aktif.")
-			}
-			if !div.IsActive {
-				return web.Invalid("divisi_id", "Divisi yang diarsipkan tidak dapat ditugaskan ke pengguna baru.")
-			}
-		}
-	} else if form.DivisiID != nil {
+	sierID, err := actions.DefaultSIERInstansiID(r)
+	if err != nil {
+		return web.Invalid("instansi_id", err.Error())
+	}
+	form.InstansiID = &sierID
+
+	if form.DivisiID != nil {
 		div, err := model.Find[models.Divisi](r, *form.DivisiID)
 		if err != nil {
 			return web.Invalid("divisi_id", "Divisi tidak ditemukan.")
+		}
+		if div.InstansiID != sierID {
+			return web.Invalid("divisi_id", "Divisi yang dipilih bukan bagian dari kawasan SIER aktif.")
 		}
 		if !div.IsActive {
 			return web.Invalid("divisi_id", "Divisi yang diarsipkan tidak dapat ditugaskan ke pengguna baru.")
@@ -327,9 +318,8 @@ func Update(r *web.Request) *web.Response {
 			}
 		}
 	}
-	if form.InstansiID == nil {
-		form.InstansiID = target.InstansiID
-	}
+	// Preserve existing instansi_id on user update so editing attributes never changes region unintentionally.
+	form.InstansiID = target.InstansiID
 
 	if resp := validateDivisiBelongsToInstansi(r, form.InstansiID, form.DivisiID); resp != nil {
 		return resp
@@ -340,7 +330,6 @@ func Update(r *web.Request) *web.Response {
 	target.Name = form.Name
 	target.Email = form.Email
 	target.Role = form.Role
-	target.InstansiID = form.InstansiID
 	target.DivisiID = form.DivisiID
 	target.CanViewSensitive = form.CanViewSensitive
 	target.IsActive = form.IsActive
