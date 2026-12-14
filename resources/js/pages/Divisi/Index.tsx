@@ -402,13 +402,6 @@ export default function Index({ divisis, instansis, usageMap = {}, filters }: Di
                     ) : (
                         sortedRows.map((item) => (
                             <tr key={item.id}>
-                                {visibleSet.has('instansi') && (
-                                    <td>
-                                        <HaluvaBadge variant="neutral">
-                                            {item.instansi?.code ?? `#${item.instansi_id}`}
-                                        </HaluvaBadge>
-                                    </td>
-                                )}
                                 {visibleSet.has('code') && <td className="font-semibold">{item.code}</td>}
                                 {visibleSet.has('name') && <td>{item.name}</td>}
                                 {visibleSet.has('status') && (

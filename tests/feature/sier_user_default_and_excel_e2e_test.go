@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/xuri/excelize/v2"
@@ -40,6 +41,33 @@ func TestUserManagementSIERDefaultWithPIERFirstAlphabetically(t *testing.T) {
 	ti := client.Create(factories.User.State(factories.AsTI), func(u *models.User) {
 		u.InstansiID = &sier.ID
 	})
+
+	// 0. /lookups/divisis?q=PIER-D must NOT return PIER divisions; /users must not include PIER-D.
+	pierLookup := client.ActingAs(&ti).Get("/lookups/divisis?q=PIER-D").AssertOK().Body
+	if strings.Contains(pierLookup, "PIER-D") {
+		t.Fatalf("expected /lookups/divisis?q=PIER-D to exclude PIER division, got %s", pierLookup)
+	}
+	sierLookup := client.ActingAs(&ti).Get("/lookups/divisis?q=SIER-D").AssertOK().Body
+	if !strings.Contains(sierLookup, "SIER-D") {
+		t.Fatalf("expected /lookups/divisis?q=SIER-D to include SIER division, got %s", sierLookup)
+	}
+	usersPageBody := client.ActingAs(&ti).Get("/users").AssertOK().Body
+	if strings.Contains(usersPageBody, "PIER-D") {
+		t.Fatalf("expected /users divisis prop to exclude PIER-D")
+	}
+
+	// 0b. Create PIC Divisi with PIER division via direct POST must be rejected!
+	client.ActingAs(&ti).
+		From("/users").
+		Post("/users", url.Values{
+			"name":      {"Illegal PIER Divisi"},
+			"email":     {"illegal.pier@sier.id"},
+			"password":  {"password123"},
+			"role":      {string(models.RolePicDivisi)},
+			"divisi_id": {strconv.FormatInt(divPIER.ID, 10)},
+			"is_active": {"true"},
+		}).
+		AssertInvalid("divisi_id")
 
 	// 1. Create Admin without instansi_id -> must default to SIER (not PIER!)
 	client.ActingAs(&ti).
@@ -93,6 +121,18 @@ func TestUserManagementSIERDefaultWithPIERFirstAlphabetically(t *testing.T) {
 		t.Fatalf("expected PIC Divisi instansi_id=%d divisi_id=%d, got instansi=%v divisi=%v", sier.ID, divSIER.ID, divUser.InstansiID, divUser.DivisiID)
 	}
 
+	// 3b. Edit PIC Divisi to PIER division via direct PUT must be rejected!
+	client.ActingAs(&ti).
+		From("/users").
+		Put(fmt.Sprintf("/users/%d", divUser.ID), url.Values{
+			"name":      {"Divisi SIER"},
+			"email":     {"divisi.sier.test@sier.id"},
+			"role":      {string(models.RolePicDivisi)},
+			"divisi_id": {strconv.FormatInt(divPIER.ID, 10)},
+			"is_active": {"true"},
+		}).
+		AssertInvalid("divisi_id")
+
 	// 4. Edit user name without instansi_id -> preserves SIER instansi_id
 	client.ActingAs(&ti).
 		From("/users").
@@ -136,8 +176,16 @@ func TestUserManagementSIERDefaultWithPIERFirstAlphabetically(t *testing.T) {
 		}).
 		AssertRedirectBackWithoutErrors()
 
-	// 6. Deactivate SIER -> creating new user without instansi_id MUST fail (no fallback to PIER!)
+	// 6. Deactivate SIER while PIER is active -> lookups/users return no PIER divisions, creating user fails without fallback!
 	_, _ = db.Exec(client.Context(), "UPDATE instansis SET is_active = FALSE WHERE id = ?", sier.ID)
+	noSierLookup := client.ActingAs(&ti).Get("/lookups/divisis").AssertOK().Body
+	if strings.Contains(noSierLookup, "PIER-D") || strings.Contains(noSierLookup, "SIER-D") {
+		t.Fatalf("expected empty lookup when SIER is inactive, got %s", noSierLookup)
+	}
+	noSierUsers := client.ActingAs(&ti).Get("/users").AssertOK().Body
+	if strings.Contains(noSierUsers, "PIER-D") || !strings.Contains(noSierUsers, "kawasan default SIER tidak ditemukan atau tidak aktif") {
+		t.Fatalf("expected /users to show SIER config error and no PIER fallback")
+	}
 	client.ActingAs(&ti).
 		From("/users").
 		Post("/users", url.Values{

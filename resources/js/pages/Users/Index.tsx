@@ -87,6 +87,7 @@ interface UsersIndexProps {
     stats?: UserStats;
     instansis: Instansi[];
     divisis: Divisi[];
+    sierConfigError?: string;
     filters?: {
         search?: string;
         role?: string;
@@ -98,7 +99,7 @@ interface UsersIndexProps {
 
 const ALL_ROLES: Role[] = ['pic_divisi', 'pic_master', 'admin', 'ti'];
 
-export default function Index({ users, stats, instansis, divisis, filters }: UsersIndexProps) {
+export default function Index({ users, stats, instansis, divisis, sierConfigError = '', filters }: UsersIndexProps) {
     const { props } = usePage<SharedProps>();
     const currentUser = props.auth?.user;
     const isTI = currentUser?.role === 'ti';
@@ -290,6 +291,12 @@ export default function Index({ users, stats, instansis, divisis, filters }: Use
                 title="Manajemen Pengguna"
                 description="Kelola akun pengguna, peran, dan hak akses sesuai tanggung jawab masing-masing."
             />
+
+            {sierConfigError && (
+                <div className="mb-4 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-900">
+                    {sierConfigError}
+                </div>
+            )}
 
             <HaluvaDataGrid
                 label="Daftar Pengguna"
@@ -520,10 +527,13 @@ export default function Index({ users, stats, instansis, divisis, filters }: Use
                                     )}
                                     {visibleSet.has('org') && (
                                         <td className="text-xs">
-                                            <div className="font-medium">{item.instansi?.code ?? '—'}</div>
-                                            <div className="text-[var(--haluva-muted-text)]">
-                                                {item.divisi ? `${item.divisi.code} — ${item.divisi.name}` : '—'}
-                                            </div>
+                                            {item.divisi ? (
+                                                <span className="font-medium text-[var(--haluva-text-color)]">
+                                                    {item.divisi.code} — {item.divisi.name}
+                                                </span>
+                                            ) : (
+                                                <span className="text-[var(--haluva-muted-text)]">—</span>
+                                            )}
                                         </td>
                                     )}
                                     {visibleSet.has('sensitive') && (

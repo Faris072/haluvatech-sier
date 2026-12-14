@@ -18,7 +18,10 @@ import (
 
 func TestDivisiDeletionArchiveReactivationAndCascadeProtection(t *testing.T) {
 	client := tests.New(t)
-	instansi := client.Create(factories.Instansi)
+	instansi := models.Instansi{Code: "SIER", Name: "PT SIER", Category: "kawasan", IsActive: true}
+	if err := model.Create(client.Context(), &instansi); err != nil {
+		t.Fatalf("create SIER instansi: %v", err)
+	}
 	admin := client.Create(factories.User.State(factories.AsAdmin))
 
 	// 1. Delete unused divisi (requires confirm_code when X-Inertia header is sent).

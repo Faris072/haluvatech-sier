@@ -9,6 +9,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
+	"app/actions"
 	"app/models"
 )
 
@@ -80,6 +81,12 @@ func Divisis(r *web.Request) *web.Response {
 	query := model.Query[models.Divisi]().WhereEq("is_active", true)
 	if params.InstansiID > 0 {
 		query = query.WhereEq("instansi_id", params.InstansiID)
+	} else {
+		sierID, err := actions.DefaultSIERInstansiID(r)
+		if err != nil {
+			return web.JSON(map[string]any{"items": []LookupItem{}})
+		}
+		query = query.WhereEq("instansi_id", sierID)
 	}
 	if q != "" {
 		pattern := "%" + q + "%"

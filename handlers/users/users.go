@@ -181,21 +181,30 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	divQuery := model.Query[models.Divisi]().WhereEq("is_active", true)
-	if sierID, err := actions.DefaultSIERInstansiID(r); err == nil {
-		divQuery = divQuery.WhereEq("instansi_id", sierID)
-	}
-	divisis, err := divQuery.OrderBy("code").OrderBy("id").Get(r)
-	if err != nil {
-		return web.Fail(err)
+	var divisis []models.Divisi
+	sierConfigError := ""
+	if sierID, sierErr := actions.DefaultSIERInstansiID(r); sierErr != nil {
+		divisis = []models.Divisi{}
+		sierConfigError = sierErr.Error()
+	} else {
+		divisis, err = model.Query[models.Divisi]().
+			WhereEq("is_active", true).
+			WhereEq("instansi_id", sierID).
+			OrderBy("code").
+			OrderBy("id").
+			Get(r)
+		if err != nil {
+			return web.Fail(err)
+		}
 	}
 
 	return inertia.Render("Users/Index", inertia.Props{
-		"users":     users,
-		"stats":     userStats,
-		"instansis": instansis,
-		"divisis":   divisis,
-		"filters":   filters,
+		"users":           users,
+		"stats":           userStats,
+		"instansis":       instansis,
+		"divisis":         divisis,
+		"sierConfigError": sierConfigError,
+		"filters":         filters,
 	})
 }
 
@@ -216,7 +225,25 @@ func Store(r *web.Request) *web.Response {
 		form.DivisiID = nil
 	}
 
-	if form.DivisiID != nil {
+	if form.InstansiID == nil || *form.InstansiID == 0 {
+		sierID, err := actions.DefaultSIERInstansiID(r)
+		if err != nil {
+			return web.Invalid("instansi_id", err.Error())
+		}
+		form.InstansiID = &sierID
+		if form.DivisiID != nil {
+			div, err := model.Find[models.Divisi](r, *form.DivisiID)
+			if err != nil {
+				return web.Invalid("divisi_id", "Divisi tidak ditemukan.")
+			}
+			if div.InstansiID != sierID {
+				return web.Invalid("divisi_id", "Divisi yang dipilih bukan bagian dari kawasan SIER aktif.")
+			}
+			if !div.IsActive {
+				return web.Invalid("divisi_id", "Divisi yang diarsipkan tidak dapat ditugaskan ke pengguna baru.")
+			}
+		}
+	} else if form.DivisiID != nil {
 		div, err := model.Find[models.Divisi](r, *form.DivisiID)
 		if err != nil {
 			return web.Invalid("divisi_id", "Divisi tidak ditemukan.")
@@ -224,17 +251,6 @@ func Store(r *web.Request) *web.Response {
 		if !div.IsActive {
 			return web.Invalid("divisi_id", "Divisi yang diarsipkan tidak dapat ditugaskan ke pengguna baru.")
 		}
-		if form.InstansiID == nil {
-			instID := div.InstansiID
-			form.InstansiID = &instID
-		}
-	}
-	if form.InstansiID == nil {
-		defaultID, err := actions.DefaultSIERInstansiID(r)
-		if err != nil {
-			return web.Invalid("instansi_id", err.Error())
-		}
-		form.InstansiID = &defaultID
 	}
 
 	if resp := validateDivisiBelongsToInstansi(r, form.InstansiID, form.DivisiID); resp != nil {
@@ -298,12 +314,17 @@ func Update(r *web.Request) *web.Response {
 			return web.Invalid("divisi_id", "Divisi tidak ditemukan.")
 		}
 		unchangedDivisi := target.DivisiID != nil && *target.DivisiID == *form.DivisiID
-		if !div.IsActive && !unchangedDivisi {
-			return web.Invalid("divisi_id", "Divisi yang diarsipkan tidak dapat dipilih sebagai penugasan baru.")
-		}
-		if form.InstansiID == nil {
-			instID := div.InstansiID
-			form.InstansiID = &instID
+		if !unchangedDivisi {
+			sierID, sierErr := actions.DefaultSIERInstansiID(r)
+			if sierErr != nil {
+				return web.Invalid("divisi_id", sierErr.Error())
+			}
+			if div.InstansiID != sierID {
+				return web.Invalid("divisi_id", "Divisi yang dipilih bukan bagian dari kawasan SIER aktif.")
+			}
+			if !div.IsActive {
+				return web.Invalid("divisi_id", "Divisi yang diarsipkan tidak dapat dipilih sebagai penugasan baru.")
+			}
 		}
 	}
 	if form.InstansiID == nil {
