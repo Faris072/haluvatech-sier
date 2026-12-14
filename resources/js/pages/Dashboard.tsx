@@ -302,7 +302,7 @@ export default function Dashboard({
                             Ringkasan Data
                         </HaluvaText>
                         <HaluvaText as="p" variant="body" muted className="mt-0.5">
-                            Pantau pengajuan, kelengkapan, dan penerbitan data setiap divisi.
+                            Pantau kelengkapan pengajuan, progres pemeriksaan, dan penerbitan data setiap divisi.
                         </HaluvaText>
                     </div>
 
@@ -387,7 +387,7 @@ export default function Dashboard({
                         >
                             <div className="flex items-center justify-between gap-2">
                                 <HaluvaText as="span" variant="caption" muted className="font-medium">
-                                    Konflik &amp; Menunggu Bukti
+                                    Konflik dan Menunggu Bukti
                                 </HaluvaText>
                                 <AlertTriangle
                                     className={`size-4 shrink-0 ${conflictCount > 0 ? 'text-orange-600' : 'text-[var(--haluva-muted-text)]'}`}
@@ -589,7 +589,9 @@ export default function Dashboard({
                                     Perlu Ditindaklanjuti
                                 </HaluvaText>
                                 <HaluvaBadge variant={actionItems.length > 0 ? 'neutral' : 'success'}>
-                                    {formatNumber(actionItems.length)} Item
+                                    {actionItems.length > 0
+                                        ? `${formatNumber(actionItems.length)} hal perlu ditindaklanjuti`
+                                        : 'Semua selesai'}
                                 </HaluvaBadge>
                             </div>
                         }
@@ -652,14 +654,14 @@ export default function Dashboard({
                     </HaluvaCard>
                 </div>
 
-                {/* Data Terbit per Kategori & Antrean Rekonsiliasi (vertical dividers, no card-in-card) */}
+                {/* Ringkasan Data Terbit & Antrean Rekonsiliasi (single-format summary, no technical categories) */}
                 <div className="grid gap-4 lg:grid-cols-2">
                     <HaluvaCard
                         className="min-w-0 overflow-hidden [&_.haluva-card__body]:p-0"
                         header={
                             <div className="flex items-center justify-between gap-2">
                                 <HaluvaText as="h3" variant="label" className="font-semibold">
-                                    Data Terbit per Kategori
+                                    Ringkasan Sistem
                                 </HaluvaText>
                                 <Link
                                     href="/master-data"
@@ -671,20 +673,50 @@ export default function Dashboard({
                         }
                     >
                         <div className="grid grid-cols-2 divide-x divide-y divide-[var(--haluva-border)] sm:grid-cols-4 sm:divide-y-0">
-                            {ENTITY_TYPES.map((type) => (
-                                <Link
-                                    key={type}
-                                    href={`/master-data?entity_type=${type}`}
-                                    className="block min-w-0 px-3.5 py-3.5 transition-colors hover:bg-[var(--haluva-hover-surface)]"
-                                >
-                                    <HaluvaText as="p" variant="caption" muted className="truncate">
-                                        {ENTITY_TYPE_LABELS[type]}
-                                    </HaluvaText>
-                                    <HaluvaText as="p" variant="title" className="mt-1 font-semibold">
-                                        {formatNumber(masterCounts?.[type] ?? 0)}
-                                    </HaluvaText>
-                                </Link>
-                            ))}
+                            <Link
+                                href="/master-data"
+                                className="block min-w-0 px-3.5 py-3.5 transition-colors hover:bg-[var(--haluva-hover-surface)]"
+                            >
+                                <HaluvaText as="p" variant="caption" muted className="truncate">
+                                    Total Terbit
+                                </HaluvaText>
+                                <HaluvaText as="p" variant="title" className="mt-1 font-semibold">
+                                    {formatNumber(totalPublishedMasters)}
+                                </HaluvaText>
+                            </Link>
+                            <Link
+                                href={recapHref}
+                                className="block min-w-0 px-3.5 py-3.5 transition-colors hover:bg-[var(--haluva-hover-surface)]"
+                            >
+                                <HaluvaText as="p" variant="caption" muted className="truncate">
+                                    Divisi Selesai
+                                </HaluvaText>
+                                <HaluvaText as="p" variant="title" className="mt-1 font-semibold">
+                                    {formatNumber(completedDivisions.length)} / {formatNumber(totalDivisions)}
+                                </HaluvaText>
+                            </Link>
+                            <Link
+                                href="/dictionary?tab=pending"
+                                className="block min-w-0 px-3.5 py-3.5 transition-colors hover:bg-[var(--haluva-hover-surface)]"
+                            >
+                                <HaluvaText as="p" variant="caption" muted className="truncate">
+                                    Usulan Kamus
+                                </HaluvaText>
+                                <HaluvaText as="p" variant="title" className="mt-1 font-semibold">
+                                    {formatNumber(pending_suggestions_count)}
+                                </HaluvaText>
+                            </Link>
+                            <Link
+                                href="/users"
+                                className="block min-w-0 px-3.5 py-3.5 transition-colors hover:bg-[var(--haluva-hover-surface)]"
+                            >
+                                <HaluvaText as="p" variant="caption" muted className="truncate">
+                                    Pengguna Aktif
+                                </HaluvaText>
+                                <HaluvaText as="p" variant="title" className="mt-1 font-semibold">
+                                    {formatNumber(stats?.active_users_count ?? 0)}
+                                </HaluvaText>
+                            </Link>
                         </div>
                     </HaluvaCard>
 

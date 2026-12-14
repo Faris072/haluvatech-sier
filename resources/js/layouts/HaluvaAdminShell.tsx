@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { type MouseEvent, type ReactNode, useEffect, useState } from 'react';
 
+import { AppNotificationStack } from '@/components/AppNotificationStack';
 import { BrandMark } from '@/components/BrandMark';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ROLE_LABELS, type SharedProps } from '@/types';
@@ -91,17 +92,6 @@ export default function HaluvaAdminShell({
 
     const user = props.auth?.user;
     const can = props.auth?.can;
-    const toastMessage = typeof flash?.toast === 'string' ? flash.toast : null;
-    const statusMessage = typeof props.status === 'string' ? props.status : null;
-    const errors = props.errors as Record<string, string | string[]> | undefined;
-    const firstErrorMessage = (() => {
-        if (!errors) return null;
-        for (const val of Object.values(errors)) {
-            if (typeof val === 'string' && val.trim()) return val;
-            if (Array.isArray(val) && val[0]) return String(val[0]);
-        }
-        return null;
-    })();
 
     const navGroups: { title: string; items: NavEntry[] }[] = [
         {
@@ -447,20 +437,9 @@ export default function HaluvaAdminShell({
                 workAreaMinWidth={workAreaMinWidth}
                 workAreaMaxWidth={workAreaMaxWidth}
             >
-                <div className="mx-auto max-w-6xl space-y-5">
-                    {firstErrorMessage && (
-                        <div className="rounded-lg border border-[var(--haluva-danger-text)]/20 bg-[var(--haluva-danger-surface)] px-3.5 py-2.5 text-sm text-[var(--haluva-danger-text)]">
-                            {firstErrorMessage}
-                        </div>
-                    )}
-                    {!firstErrorMessage && (toastMessage || statusMessage) && (
-                        <div className="rounded-lg border border-[var(--haluva-success-text)]/20 bg-[var(--haluva-success-surface)] px-3.5 py-2.5 text-sm text-[var(--haluva-success-text)]">
-                            {toastMessage ?? statusMessage}
-                        </div>
-                    )}
-                    {children}
-                </div>
+                <div className="mx-auto max-w-6xl space-y-5">{children}</div>
             </AppShell>
+            <AppNotificationStack />
         </div>
     );
 }

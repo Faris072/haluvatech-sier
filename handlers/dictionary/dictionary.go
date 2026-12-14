@@ -20,7 +20,10 @@ import (
 	"app/policies"
 )
 
-var errSuggestionConflict = errors.New("suggestion conflict")
+var (
+	errSuggestionConflict  = errors.New("suggestion conflict")
+	errSuggestionDuplicate = errors.New("suggestion duplicate")
+)
 
 type DictionaryCategoryOption struct {
 	ID             *int64 `json:"id,omitempty"`
@@ -81,6 +84,21 @@ type SuggestionStatusForm struct {
 	Status           string `json:"status"`
 	Reason           string `json:"reason"`
 	ReplaceConflicts bool   `json:"replace_conflicts"`
+}
+
+type MergeSuggestionsForm struct {
+	PrimaryID int64   `json:"primary_id"`
+	SourceIDs []int64 `json:"source_ids"`
+}
+
+func (MergeSuggestionsForm) Authorize(r *web.Request) error {
+	return auth.Authorize(r, policies.ManageDictionary())
+}
+
+func (f *MergeSuggestionsForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.PrimaryID, rule.Required),
+	)
 }
 
 func (SuggestionStatusForm) Authorize(r *web.Request) error {
@@ -200,9 +218,16 @@ func StoreSuggestion(r *web.Request) *web.Response {
 	}
 
 	var conflictMsg string
+	var duplicateMsg string
 	var replaced []models.SuggestionDictionary
 	err = db.Transaction(r, func(ctx context.Context) error {
 		if sug.Status == models.SuggestionApproved {
+			if dupMsg, err := findDuplicateCoveredSuggestion(ctx, sug, 0); err != nil {
+				return err
+			} else if dupMsg != "" {
+				duplicateMsg = dupMsg
+				return errSuggestionDuplicate
+			}
 			conflicts, err := findConflictingApprovedSuggestions(ctx, sug, 0)
 			if err != nil {
 				return err
@@ -220,6 +245,9 @@ func StoreSuggestion(r *web.Request) *web.Response {
 		}
 		return model.Create(ctx, &sug)
 	})
+	if errors.Is(err, errSuggestionDuplicate) {
+		return web.Invalid("raw_terms", duplicateMsg)
+	}
 	if errors.Is(err, errSuggestionConflict) {
 		return web.Invalid("conflict", conflictMsg)
 	}
@@ -300,9 +328,16 @@ func UpdateSuggestion(r *web.Request) *web.Response {
 	sug.ApprovedBy = approvedBy
 
 	var conflictMsg string
+	var duplicateMsg string
 	var replaced []models.SuggestionDictionary
 	err = db.Transaction(r, func(ctx context.Context) error {
 		if sug.Status == models.SuggestionApproved {
+			if dupMsg, err := findDuplicateCoveredSuggestion(ctx, sug, sug.ID); err != nil {
+				return err
+			} else if dupMsg != "" {
+				duplicateMsg = dupMsg
+				return errSuggestionDuplicate
+			}
 			conflicts, err := findConflictingApprovedSuggestions(ctx, sug, sug.ID)
 			if err != nil {
 				return err
@@ -320,6 +355,9 @@ func UpdateSuggestion(r *web.Request) *web.Response {
 		}
 		return model.Save(ctx, &sug)
 	})
+	if errors.Is(err, errSuggestionDuplicate) {
+		return web.Invalid("raw_terms", duplicateMsg)
+	}
 	if errors.Is(err, errSuggestionConflict) {
 		return web.Invalid("conflict", conflictMsg)
 	}
@@ -373,9 +411,16 @@ func ApproveSuggestion(r *web.Request) *web.Response {
 	sug.ApprovedBy = approvedBy
 
 	var conflictMsg string
+	var duplicateMsg string
 	var replaced []models.SuggestionDictionary
 	err = db.Transaction(r, func(ctx context.Context) error {
 		if nextStatus == models.SuggestionApproved {
+			if dupMsg, err := findDuplicateCoveredSuggestion(ctx, sug, sug.ID); err != nil {
+				return err
+			} else if dupMsg != "" {
+				duplicateMsg = dupMsg
+				return errSuggestionDuplicate
+			}
 			conflicts, err := findConflictingApprovedSuggestions(ctx, sug, sug.ID)
 			if err != nil {
 				return err
@@ -393,6 +438,9 @@ func ApproveSuggestion(r *web.Request) *web.Response {
 		}
 		return model.Save(ctx, &sug)
 	})
+	if errors.Is(err, errSuggestionDuplicate) {
+		return web.Invalid("raw_terms", duplicateMsg)
+	}
 	if errors.Is(err, errSuggestionConflict) {
 		return web.Invalid("conflict", conflictMsg)
 	}
@@ -502,6 +550,211 @@ func findConflictingApprovedSuggestions(ctx context.Context, candidate models.Su
 		}
 	}
 	return conflicts, nil
+}
+
+func findDuplicateCoveredSuggestion(ctx context.Context, candidate models.SuggestionDictionary, excludeID int64) (string, error) {
+	scope := candidate.Scope
+	if scope == "" {
+		scope = models.SuggestionScopeColumn
+	}
+
+	q := model.Query[models.SuggestionDictionary]().
+		WhereEq("entity_type", candidate.EntityType).
+		WhereEq("scope", scope).
+		WhereEq("status", models.SuggestionApproved).
+		WhereEq("target_column_key", candidate.TargetColumnKey)
+	if candidate.InstansiID == nil {
+		q = q.WhereNull("instansi_id")
+	} else {
+		q = q.WhereEq("instansi_id", *candidate.InstansiID)
+	}
+	if excludeID > 0 {
+		q = q.Where("id", "!=", excludeID)
+	}
+
+	existing, err := q.OrderBy("id").Get(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	candNorms := make(map[string]string)
+	for _, t := range candidate.EffectiveRawTerms() {
+		if norm := actions.NormalizeTerm(t); norm != "" {
+			candNorms[norm] = t
+		}
+	}
+	if len(candNorms) == 0 {
+		return "", nil
+	}
+
+	for _, ex := range existing {
+		if scope == models.SuggestionScopeValue &&
+			actions.NormalizeTerm(ex.SourceTerm) != actions.NormalizeTerm(candidate.SourceTerm) {
+			continue
+		}
+		exNorms := make(map[string]struct{})
+		for _, t := range ex.EffectiveRawTerms() {
+			if norm := actions.NormalizeTerm(t); norm != "" {
+				exNorms[norm] = struct{}{}
+			}
+		}
+		allCovered := true
+		overlapping := make([]string, 0)
+		for norm, orig := range candNorms {
+			if _, ok := exNorms[norm]; ok {
+				overlapping = append(overlapping, orig)
+			} else {
+				allCovered = false
+			}
+		}
+		if allCovered && len(overlapping) > 0 {
+			return fmt.Sprintf("Istilah %q sudah tersedia pada aturan aktif yang ada untuk tujuan yang sama. Tidak perlu membuat aturan duplikat.", strings.Join(overlapping, ", ")), nil
+		}
+	}
+	return "", nil
+}
+
+func MergeSuggestions(r *web.Request) *web.Response {
+	form, err := r.Validate[MergeSuggestionsForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	sourceIDs := make([]int64, 0, len(form.SourceIDs))
+	seenID := map[int64]bool{form.PrimaryID: true}
+	for _, id := range form.SourceIDs {
+		if id > 0 && !seenID[id] {
+			seenID[id] = true
+			sourceIDs = append(sourceIDs, id)
+		}
+	}
+	if len(sourceIDs) == 0 {
+		return web.Invalid("source_ids", "Pilih minimal satu aturan lain untuk digabungkan.")
+	}
+
+	actor := models.CurrentUser(r)
+	var primary models.SuggestionDictionary
+	var sources []models.SuggestionDictionary
+	var oldPrimarySnapshot map[string]any
+	var conflictMsg string
+
+	err = db.Transaction(r, func(ctx context.Context) error {
+		var err error
+		primary, err = model.Find[models.SuggestionDictionary](ctx, form.PrimaryID)
+		if err != nil {
+			return err
+		}
+		oldPrimarySnapshot = suggestionSnapshot(&primary)
+
+		primaryScope := primary.Scope
+		if primaryScope == "" {
+			primaryScope = models.SuggestionScopeColumn
+		}
+
+		sources = make([]models.SuggestionDictionary, 0, len(sourceIDs))
+		allTerms := append([]string{}, primary.EffectiveRawTerms()...)
+		for _, sid := range sourceIDs {
+			src, err := model.Find[models.SuggestionDictionary](ctx, sid)
+			if err != nil {
+				return err
+			}
+			srcScope := src.Scope
+			if srcScope == "" {
+				srcScope = models.SuggestionScopeColumn
+			}
+			if srcScope != primaryScope ||
+				normalizeKey(src.EntityType) != normalizeKey(primary.EntityType) ||
+				normalizeKey(src.TargetColumnKey) != normalizeKey(primary.TargetColumnKey) ||
+				!sameInstansiPtr(src.InstansiID, primary.InstansiID) {
+				return errors.New("aturan yang digabungkan harus memiliki cakupan dan istilah standar yang sama")
+			}
+			if primaryScope == models.SuggestionScopeValue &&
+				actions.NormalizeTerm(src.SourceTerm) != actions.NormalizeTerm(primary.SourceTerm) {
+				return errors.New("aturan nilai data harus memiliki nilai standar yang sama untuk digabungkan")
+			}
+			sources = append(sources, src)
+			allTerms = append(allTerms, src.EffectiveRawTerms()...)
+		}
+
+		mergedTerms := collectRawTerms(allTerms, "")
+		if len(mergedTerms) == 0 {
+			return errors.New("hasil penggabungan tidak memiliki istilah sumber")
+		}
+
+		rawJSON := db.NewJSON(mergedTerms)
+		primary.RawTerms = &rawJSON
+		if primaryScope == models.SuggestionScopeColumn {
+			primary.SourceTerm = strings.ToLower(mergedTerms[0])
+		}
+		primary.Status = models.SuggestionApproved
+		if primary.ApprovedBy == nil && actor != nil {
+			primary.ApprovedBy = &actor.ID
+		}
+
+		// Ensure merged terms do not conflict with other active rules (excluding the ones being merged).
+		conflicts, err := findConflictingApprovedSuggestions(ctx, primary, primary.ID)
+		if err != nil {
+			return err
+		}
+		filteredConflicts := make([]models.SuggestionDictionary, 0, len(conflicts))
+		for _, c := range conflicts {
+			if !seenID[c.ID] {
+				filteredConflicts = append(filteredConflicts, c)
+			}
+		}
+		if len(filteredConflicts) > 0 {
+			conflictMsg = formatConflictMessage(filteredConflicts)
+			return errSuggestionConflict
+		}
+
+		if err := model.Save(ctx, &primary); err != nil {
+			return err
+		}
+
+		for i := range sources {
+			src := sources[i]
+			src.Status = models.SuggestionDisabled
+			if err := model.Save(ctx, &src); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if errors.Is(err, errSuggestionConflict) {
+		return web.Invalid("conflict", conflictMsg)
+	}
+	if err != nil {
+		return web.Invalid("merge", err.Error())
+	}
+
+	mergedIDs := make([]int64, len(sources))
+	for i, src := range sources {
+		mergedIDs[i] = src.ID
+		reason := fmt.Sprintf("Digabungkan ke aturan #%d", primary.ID)
+		_ = actions.RecordAudit(r, actor, "suggestion.disabled", "suggestion_dictionary", &src.ID,
+			map[string]any{"status": src.Status, "raw_terms": src.EffectiveRawTerms(), "target_column_key": src.TargetColumnKey},
+			map[string]any{"status": models.SuggestionDisabled, "merged_into_id": primary.ID},
+			&reason,
+		)
+	}
+
+	mergeReason := fmt.Sprintf("Menggabungkan %d aturan serupa ke aturan #%d", len(sources), primary.ID)
+	afterSnapshot := suggestionSnapshot(&primary)
+	afterSnapshot["merged_source_ids"] = mergedIDs
+	_ = actions.RecordAudit(r, actor, "suggestion.merged", "suggestion_dictionary", &primary.ID, oldPrimarySnapshot, afterSnapshot, &mergeReason)
+
+	inertia.Flash(r, "toast", fmt.Sprintf("Berhasil menggabungkan %d aturan ke dalam satu aturan aktif.", len(sources)+1))
+	return web.Back()
+}
+
+func sameInstansiPtr(a, b *int64) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
 }
 
 func disableConflictingSuggestions(ctx context.Context, conflicts []models.SuggestionDictionary) error {
@@ -714,7 +967,10 @@ func collectRawTerms(rawTerms []string, sourceTerm string) []string {
 		if trimmed == "" {
 			return
 		}
-		key := strings.ToLower(trimmed)
+		key := actions.NormalizeTerm(trimmed)
+		if key == "" {
+			key = strings.ToLower(trimmed)
+		}
 		if seen[key] {
 			return
 		}

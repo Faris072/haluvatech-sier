@@ -255,7 +255,7 @@ export default function Index({ summary, instansis, filters, reminder_history = 
 
                 <HaluvaPageHeader
                     title={`Rekapitulasi ${formattedPeriod}`}
-                    description="Ringkasan data terbit dan kelengkapan pengajuan setiap divisi."
+                    description="Pantau kelengkapan laporan setiap divisi berdasarkan periode pengajuan."
                     actions={
                         <>
                             <a href={exportHref} className="no-underline">
@@ -299,7 +299,7 @@ export default function Index({ summary, instansis, filters, reminder_history = 
                             aria-label="Pilih periode bulan"
                         />
 
-                        {instansis.length > 0 && (
+                        {false && instansis.length > 1 && (
                             <SearchableSelect
                                 value={instansiId}
                                 onValueChange={(val) => {
@@ -703,7 +703,7 @@ export default function Index({ summary, instansis, filters, reminder_history = 
                             className="w-40"
                         />
 
-                        {instansis.length > 0 && (
+                        {false && instansis.length > 1 && (
                             <SearchableSelect
                                 value={instansiId}
                                 onValueChange={(val) => {

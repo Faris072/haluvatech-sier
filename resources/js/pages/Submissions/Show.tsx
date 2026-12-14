@@ -42,6 +42,7 @@ import { Label } from '@/components/ui/label';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Textarea } from '@/components/ui/textarea';
 import AppLayout from '@/layouts/AppLayout';
+import { formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import {
     BATCH_STATUS_META,
@@ -58,14 +59,35 @@ import {
     type SubmissionRow,
 } from '@/types';
 
+interface MappingConflictSample {
+    row_number: number;
+    values: Record<string, unknown>;
+    merged_value?: unknown;
+}
+
+interface MappingHeaderConflict {
+    column_key: string;
+    display_label: string;
+    headers: string[];
+    conflict_kind: 'differs' | 'partial_empty' | 'identical';
+    title: string;
+    description: string;
+    samples: MappingConflictSample[];
+}
+
 interface SubmissionsShowProps {
     batch: ImportBatch;
     columns: DataDictionaryColumn[];
     rows: SubmissionRow[];
     columnDetections?: ColumnDetection[] | null;
+    mappingConflicts?: MappingHeaderConflict[];
     mapping_warnings?: string[];
     template_mismatch?: boolean;
     refOptions?: Record<string, string[]>;
+    cancelWindowMinutes?: number;
+    cancelDeadline?: string | null;
+    canCancel?: boolean;
+    cancelDisabledReason?: string;
 }
 
 const DETECTION_BADGES: Record<
@@ -376,8 +398,13 @@ export default function Show({
     columns,
     rows,
     columnDetections,
+    mappingConflicts = [],
     template_mismatch = false,
     refOptions = {},
+    cancelWindowMinutes = 15,
+    cancelDeadline = null,
+    canCancel = false,
+    cancelDisabledReason = '',
 }: SubmissionsShowProps) {
     const { props } = usePage<SharedProps>();
     const canSubmit = Boolean(props.auth?.can?.submitData);
@@ -407,6 +434,7 @@ export default function Show({
     });
 
     const [mapping, setMapping] = useState<Record<string, string>>(batch.column_mapping ?? {});
+    const [mergeTargets, setMergeTargets] = useState<Record<string, string[]>>({});
     const [mappingSearch, setMappingSearch] = useState('');
     const [mappingFilter, setMappingFilter] = useState<'all' | 'unmatched'>('all');
     const [savingMapping, setSavingMapping] = useState(false);
@@ -426,6 +454,9 @@ export default function Show({
     const [appliedSuggestions, setAppliedSuggestions] = useState<Record<string, boolean>>({});
     const [applyAllDialogOpen, setApplyAllDialogOpen] = useState(false);
     const [submitDialogOpen, setSubmitDialogOpen] = useState(false);
+    const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
+    const [cancellingBatch, setCancellingBatch] = useState(false);
+    const [cancelReason, setCancelReason] = useState('');
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
     const [deletingBatch, setDeletingBatch] = useState(false);
     const [activeErrorIdx, setActiveErrorIdx] = useState(0);
@@ -817,7 +848,7 @@ export default function Show({
         runWithSkipPrompt(() => {
             router.put(
                 `/submissions/${batch.id}/mapping`,
-                { column_mapping: mapping, save_suggestions: learnToKamus },
+                { column_mapping: mapping, merge_targets: mergeTargets, save_suggestions: learnToKamus },
                 {
                     preserveScroll: true,
                     onSuccess: () => {
@@ -1065,10 +1096,13 @@ export default function Show({
         }
     };
 
-    const batchStatusMeta = BATCH_STATUS_META[batch.status] ?? {
-        label: 'Dalam Proses',
-        variant: 'secondary' as const,
-    };
+    const batchStatusMeta =
+        batch.status === 'submitted' && batch.review_started_at
+            ? { label: 'Dalam Pemeriksaan', variant: 'info' as const }
+            : (BATCH_STATUS_META[batch.status] ?? {
+                  label: 'Dalam Proses',
+                  variant: 'secondary' as const,
+              });
     const templateName = batch.template?.name ?? `Templat #${batch.template_id}`;
     const formattedPeriod = formatPeriodMonth(batch.period_month);
 
@@ -1107,8 +1141,37 @@ export default function Show({
                             Hapus Draf
                         </Button>
                     )}
+                    {canSubmit && canCancel && (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="border-amber-400 text-amber-800 hover:bg-amber-50"
+                            onClick={() => setCancelDialogOpen(true)}
+                        >
+                            Batalkan Pengajuan
+                        </Button>
+                    )}
                 </div>
             </div>
+
+            {batch.status === 'submitted' && (cancelDeadline || cancelDisabledReason) && (
+                <Alert
+                    className={`mb-4 ${canCancel ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-slate-200 bg-slate-50 text-slate-800'}`}
+                >
+                    <AlertDescription className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        {canCancel && cancelDeadline ? (
+                            <span>
+                                Pengajuan menunggu pemeriksaan PIC Master. Anda masih dapat membatalkan pengajuan ke
+                                Draf hingga <strong>{formatDateTime(cancelDeadline)}</strong> ({cancelWindowMinutes}{' '}
+                                menit sejak pengiriman), selama pemeriksaan belum dimulai.
+                            </span>
+                        ) : (
+                            <span>{cancelDisabledReason}</span>
+                        )}
+                    </AlertDescription>
+                </Alert>
+            )}
 
             {/* Bug 8: Published Banner (No active submission flow for published batches) */}
             {isPublished ? (
@@ -1414,6 +1477,156 @@ export default function Show({
                                             </div>
                                         )}
                                     </div>
+
+                                    {mappingConflicts.length > 0 && (
+                                        <div className="space-y-3 pt-2">
+                                            {mappingConflicts.map((conflict) => {
+                                                const chosenHeader = conflict.headers.find(
+                                                    (h) => mapping[h] === conflict.column_key,
+                                                );
+                                                return (
+                                                    <Alert
+                                                        key={conflict.column_key}
+                                                        className={
+                                                            conflict.conflict_kind === 'identical'
+                                                                ? 'border-blue-300 bg-blue-50 text-blue-950'
+                                                                : 'border-amber-300 bg-amber-50 text-amber-950'
+                                                        }
+                                                    >
+                                                        <AlertDescription className="space-y-2.5 text-xs">
+                                                            <div>
+                                                                <p className="font-semibold">{conflict.title}</p>
+                                                                <p className="mt-0.5">{conflict.description}</p>
+                                                            </div>
+                                                            {conflict.samples.length > 0 && (
+                                                                <div className="overflow-x-auto rounded border border-black/10 bg-white/80">
+                                                                    <table className="w-full text-left text-[11px]">
+                                                                        <thead className="bg-black/5">
+                                                                            <tr>
+                                                                                <th className="px-2 py-1 font-medium">
+                                                                                    Baris
+                                                                                </th>
+                                                                                {conflict.headers.map((h) => (
+                                                                                    <th
+                                                                                        key={h}
+                                                                                        className="px-2 py-1 font-medium"
+                                                                                    >
+                                                                                        {h}
+                                                                                    </th>
+                                                                                ))}
+                                                                                {conflict.conflict_kind ===
+                                                                                    'partial_empty' && (
+                                                                                    <th className="px-2 py-1 font-medium text-emerald-800">
+                                                                                        Hasil Gabungan
+                                                                                    </th>
+                                                                                )}
+                                                                            </tr>
+                                                                        </thead>
+                                                                        <tbody className="divide-y divide-black/5">
+                                                                            {conflict.samples.map((s) => (
+                                                                                <tr key={s.row_number}>
+                                                                                    <td className="px-2 py-1 font-mono">
+                                                                                        #{s.row_number}
+                                                                                    </td>
+                                                                                    {conflict.headers.map((h) => (
+                                                                                        <td
+                                                                                            key={h}
+                                                                                            className="px-2 py-1 font-mono"
+                                                                                        >
+                                                                                            {s.values[h] !== null &&
+                                                                                            s.values[h] !== undefined &&
+                                                                                            String(s.values[h]) !== ''
+                                                                                                ? String(s.values[h])
+                                                                                                : '—'}
+                                                                                        </td>
+                                                                                    ))}
+                                                                                    {conflict.conflict_kind ===
+                                                                                        'partial_empty' && (
+                                                                                        <td className="px-2 py-1 font-mono font-semibold text-emerald-800">
+                                                                                            {s.merged_value !== null &&
+                                                                                            s.merged_value !==
+                                                                                                undefined &&
+                                                                                            String(s.merged_value) !==
+                                                                                                ''
+                                                                                                ? String(s.merged_value)
+                                                                                                : '—'}
+                                                                                        </td>
+                                                                                    )}
+                                                                                </tr>
+                                                                            ))}
+                                                                        </tbody>
+                                                                    </table>
+                                                                </div>
+                                                            )}
+                                                            {isEditable && (
+                                                                <div className="flex flex-wrap items-center gap-2">
+                                                                    {conflict.conflict_kind === 'partial_empty' && (
+                                                                        <Button
+                                                                            type="button"
+                                                                            size="sm"
+                                                                            variant={
+                                                                                mergeTargets[conflict.column_key]
+                                                                                    ? 'default'
+                                                                                    : 'secondary'
+                                                                            }
+                                                                            onClick={() => {
+                                                                                const primary = conflict.headers[0];
+                                                                                setMergeTargets((prev) => ({
+                                                                                    ...prev,
+                                                                                    [conflict.column_key]:
+                                                                                        conflict.headers,
+                                                                                }));
+                                                                                setMapping((prev) => {
+                                                                                    const next = { ...prev };
+                                                                                    for (const other of conflict.headers) {
+                                                                                        delete next[other];
+                                                                                    }
+                                                                                    next[primary] = conflict.column_key;
+                                                                                    return next;
+                                                                                });
+                                                                            }}
+                                                                        >
+                                                                            Gabungkan Nilai yang Tersedia
+                                                                        </Button>
+                                                                    )}
+                                                                    {conflict.headers.map((h) => (
+                                                                        <Button
+                                                                            key={h}
+                                                                            type="button"
+                                                                            size="sm"
+                                                                            variant={
+                                                                                chosenHeader === h
+                                                                                    ? 'default'
+                                                                                    : 'outline'
+                                                                            }
+                                                                            onClick={() => {
+                                                                                setMapping((prev) => {
+                                                                                    const next = { ...prev };
+                                                                                    for (const other of conflict.headers) {
+                                                                                        if (
+                                                                                            other !== h &&
+                                                                                            next[other] ===
+                                                                                                conflict.column_key
+                                                                                        ) {
+                                                                                            delete next[other];
+                                                                                        }
+                                                                                    }
+                                                                                    next[h] = conflict.column_key;
+                                                                                    return next;
+                                                                                });
+                                                                            }}
+                                                                        >
+                                                                            Gunakan &quot;{h}&quot;
+                                                                        </Button>
+                                                                    ))}
+                                                                </div>
+                                                            )}
+                                                        </AlertDescription>
+                                                    </Alert>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
 
                                     <div className="flex flex-col gap-2 border-t pt-3 sm:flex-row sm:items-center sm:justify-between">
                                         <div className="relative flex-1 sm:max-w-xs">
@@ -2441,7 +2654,8 @@ export default function Show({
                         <DialogTitle>Kirim Pengajuan ke PIC Master?</DialogTitle>
                         <DialogDescription>
                             Sebanyak {formatNumberID(batch.valid_rows)} baris data valid untuk periode {formattedPeriod}{' '}
-                            akan dikirim ke PIC Master untuk diperiksa. Data tidak dapat diubah setelah dikirim.
+                            akan dikirim ke PIC Master untuk diperiksa. Data tidak dapat diubah setelah dikirim, dan
+                            pembatalan hanya tersedia dalam {cancelWindowMinutes} menit sebelum pemeriksaan dimulai.
                         </DialogDescription>
                     </DialogHeader>
                     <DialogFooter>
@@ -2451,6 +2665,54 @@ export default function Show({
                         <Button type="button" disabled={submittingBatch} onClick={submitToReconciliation}>
                             <Send className="size-4" />
                             {submittingBatch ? 'Mengirim...' : 'Ya, Kirim Sekarang'}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            {/* Confirmation Dialog: Batalkan Pengajuan */}
+            <Dialog open={cancelDialogOpen} onOpenChange={setCancelDialogOpen}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Batalkan Pengajuan dan Kembalikan ke Draf?</DialogTitle>
+                        <DialogDescription>
+                            Pengajuan akan dikembalikan ke status Draf tanpa menghapus data maupun riwayat pengiriman.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-2 py-2">
+                        <Label htmlFor="cancel-reason">Alasan Pembatalan (Opsional)</Label>
+                        <Input
+                            id="cancel-reason"
+                            value={cancelReason}
+                            onChange={(e) => setCancelReason(e.target.value)}
+                            placeholder="Contoh: Perlu melengkapi data tambahan sebelum pemeriksaan"
+                        />
+                    </div>
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={() => setCancelDialogOpen(false)}>
+                            Tutup
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="destructive"
+                            disabled={cancellingBatch}
+                            onClick={() => {
+                                setCancellingBatch(true);
+                                router.post(
+                                    `/submissions/${batch.id}/cancel`,
+                                    { reason: cancelReason },
+                                    {
+                                        preserveScroll: true,
+                                        onFinish: () => setCancellingBatch(false),
+                                        onSuccess: () => {
+                                            setCancelDialogOpen(false);
+                                            setCancelReason('');
+                                        },
+                                    },
+                                );
+                            }}
+                        >
+                            {cancellingBatch ? 'Membatalkan...' : 'Ya, Batalkan Pengajuan'}
                         </Button>
                     </DialogFooter>
                 </DialogContent>

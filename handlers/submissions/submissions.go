@@ -11,6 +11,7 @@ import (
 	"maps"
 	"math"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -161,8 +162,9 @@ func (f *ConfirmValuesForm) Rules() validation.Rules {
 }
 
 type UpdateMappingForm struct {
-	ColumnMapping   map[string]string `json:"column_mapping"`
-	SaveSuggestions bool              `json:"save_suggestions"`
+	ColumnMapping   map[string]string   `json:"column_mapping"`
+	MergeTargets    map[string][]string `json:"merge_targets"`
+	SaveSuggestions bool                `json:"save_suggestions"`
 
 	batch models.ImportBatch
 }
@@ -531,7 +533,7 @@ func ImportCSV(r *web.Request) *web.Response {
 		return web.Invalid("file", "Templat format aktif belum tersedia. Hubungi admin untuk mengaktifkan templat.")
 	}
 
-	suggestedMapping := actions.SuggestColumnMappingUnique(r, tmpl.EntityType, &instansiID, headers, cols)
+	suggestedMapping := actions.SuggestColumnMappingSafe(r, tmpl.EntityType, &instansiID, headers, cols, parsedRows)
 	headersJSON := db.NewJSON(headers)
 	mappingJSON := db.NewJSON(suggestedMapping)
 
@@ -567,9 +569,11 @@ func createBatchSubmissionRows(ctx context.Context, batchID int64, parsedRows []
 		for k, v := range rowMap {
 			rawMap[k] = v
 		}
+		orig := db.NewJSON(maps.Clone(rawMap))
 		row := models.SubmissionRow{
 			BatchID:              batchID,
 			RowNumber:            i + 1,
+			OriginalRawData:      &orig,
 			RawData:              db.NewJSON(rawMap),
 			OperationType:        "new",
 			ValidationStatus:     models.RowValid,
@@ -616,7 +620,7 @@ func Reupload(r *web.Request) *web.Response {
 		return web.Invalid("file", "Templat format aktif belum tersedia. Hubungi admin untuk mengaktifkan templat.")
 	}
 
-	suggestedMapping := actions.SuggestColumnMappingUnique(r, tmpl.EntityType, &batch.InstansiID, headers, cols)
+	suggestedMapping := actions.SuggestColumnMappingSafe(r, tmpl.EntityType, &batch.InstansiID, headers, cols, parsedRows)
 	headersJSON := db.NewJSON(headers)
 	mappingJSON := db.NewJSON(suggestedMapping)
 	fileName := form.File.Name
@@ -705,10 +709,16 @@ func StoreForm(r *web.Request) *web.Response {
 			return err
 		}
 
+		if err := lockTemplatePermanently(ctx, batch.TemplateID); err != nil {
+			return err
+		}
+
 		for idx, rawRow := range rowInputs {
+			orig := db.NewJSON(maps.Clone(rawRow))
 			row := models.SubmissionRow{
 				BatchID:              batch.ID,
 				RowNumber:            idx + 1,
+				OriginalRawData:      &orig,
 				RawData:              db.NewJSON(maps.Clone(rawRow)),
 				OperationType:        "new",
 				ValidationStatus:     models.RowValid,
@@ -855,14 +865,19 @@ func storeTabularBatch(
 		if err := model.Create(ctx, batch); err != nil {
 			return err
 		}
+		if err := lockTemplatePermanently(ctx, batch.TemplateID); err != nil {
+			return err
+		}
 		for i, rowMap := range rows {
 			raw := make(map[string]any, len(rowMap))
 			for k, v := range rowMap {
 				raw[k] = v
 			}
+			orig := db.NewJSON(maps.Clone(raw))
 			row := models.SubmissionRow{
 				BatchID:              batch.ID,
 				RowNumber:            i + 1,
+				OriginalRawData:      &orig,
 				RawData:              db.NewJSON(raw),
 				OperationType:        "new",
 				ValidationStatus:     models.RowValid,
@@ -932,10 +947,15 @@ func StoreIntegration(r *web.Request) *web.Response {
 		if err := model.Create(ctx, &batch); err != nil {
 			return err
 		}
+		if err := lockTemplatePermanently(ctx, batch.TemplateID); err != nil {
+			return err
+		}
 		for idx, rawRow := range form.Rows {
+			orig := db.NewJSON(maps.Clone(rawRow))
 			row := models.SubmissionRow{
 				BatchID:              batch.ID,
 				RowNumber:            idx + 1,
+				OriginalRawData:      &orig,
 				RawData:              db.NewJSON(maps.Clone(rawRow)),
 				OperationType:        "new",
 				ValidationStatus:     models.RowValid,
@@ -985,16 +1005,61 @@ func Show(r *web.Request) *web.Response {
 	}
 
 	user := models.CurrentUser(r)
-	for i := range rows {
-		actions.MaskSubmissionRowForUser(&rows[i], user)
-	}
-
 	mappingWarnings, templateMismatch := computeMappingWarnings(batch, cols)
 
 	var detections []actions.ColumnDetection
+	var mappingConflicts []actions.MappingHeaderConflict
 	if batch.Status == models.BatchDraft && batch.SourceHeaders != nil {
 		instansiID := batch.InstansiID
 		detections = actions.DetectColumns(r, batch.EntityType, &instansiID, batch.SourceHeaders.V, cols)
+		canViewSens := user != nil && user.CanViewSensitive
+		mappingConflicts = actions.DetectMappingHeaderConflicts(detections, cols, rows, canViewSens)
+	}
+
+	var curMapping map[string]string
+	if batch.ColumnMapping != nil {
+		curMapping = batch.ColumnMapping.V
+	}
+	for i := range rows {
+		actions.MaskSubmissionRowWithColumns(&rows[i], user, cols, curMapping)
+	}
+
+	cancelWin := SubmissionCancelWindow()
+	var cancelDeadline *time.Time
+	canCancel := false
+	cancelDisabledReason := ""
+	if batch.SubmittedAt != nil {
+		dl := batch.SubmittedAt.Add(cancelWin)
+		cancelDeadline = &dl
+		now := date.Now(r)
+		switch {
+		case batch.Status == models.BatchPublished || batch.Status == models.BatchPartiallyPublished || batch.PublishedRows > 0:
+			cancelDisabledReason = "Pengajuan yang sudah terbit sebagian atau seluruhnya tidak dapat dibatalkan."
+		case batch.Status != models.BatchSubmitted:
+			cancelDisabledReason = "Hanya pengajuan berstatus Menunggu Pemeriksaan yang dapat dibatalkan."
+		case batch.ReviewStartedAt != nil:
+			cancelDisabledReason = "Pemeriksaan sudah dimulai oleh PIC Master sehingga pembatalan terkunci."
+		case now.After(dl):
+			cancelDisabledReason = fmt.Sprintf("Batas waktu pembatalan (%d menit setelah pengiriman) telah berakhir.", int(cancelWin.Minutes()))
+		default:
+			hasDecision := false
+			for _, row := range rows {
+				if row.PublishedAt != nil ||
+					row.ReconciliationStatus == models.ReconcilePublished ||
+					row.ReconciliationStatus == models.ReconcileApproved ||
+					row.ReconciliationStatus == models.ReconcileRejected ||
+					row.ReconciliationStatus == models.ReconcileNeedsEvidence ||
+					(row.ReviewerNote != nil && strings.TrimSpace(*row.ReviewerNote) != "") {
+					hasDecision = true
+					break
+				}
+			}
+			if hasDecision {
+				cancelDisabledReason = "Sudah terdapat keputusan pemeriksaan atau permintaan bukti pada baris pengajuan."
+			} else {
+				canCancel = true
+			}
+		}
 	}
 
 	instansiID := batch.InstansiID
@@ -1004,13 +1069,18 @@ func Show(r *web.Request) *web.Response {
 	}
 
 	return inertia.Render("Submissions/Show", inertia.Props{
-		"batch":             batch,
-		"columns":           cols,
-		"rows":              rows,
-		"columnDetections":  detections,
-		"mapping_warnings":  mappingWarnings,
-		"template_mismatch": templateMismatch,
-		"refOptions":        refOptions,
+		"batch":                batch,
+		"columns":              cols,
+		"rows":                 rows,
+		"columnDetections":     detections,
+		"mappingConflicts":     mappingConflicts,
+		"mapping_warnings":     mappingWarnings,
+		"template_mismatch":    templateMismatch,
+		"refOptions":           refOptions,
+		"cancelWindowMinutes":  int(cancelWin.Minutes()),
+		"cancelDeadline":       cancelDeadline,
+		"canCancel":            canCancel,
+		"cancelDisabledReason": cancelDisabledReason,
 	})
 }
 
@@ -1029,29 +1099,105 @@ func UpdateMapping(r *web.Request) *web.Response {
 		return web.Invalid("column_mapping", "Hanya batch berstatus draf yang dapat diubah pemetaannya.")
 	}
 
+	cols, err := loadTemplateColumns(r, batch.TemplateID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if len(cols) == 0 {
+		return web.Invalid("column_mapping", "Templat tidak memiliki definisi kolom.")
+	}
+
 	cleaned := make(map[string]string, len(form.ColumnMapping))
-	usedTargets := make(map[string]string, len(form.ColumnMapping))
+	targetToSources := make(map[string][]string)
 	for src, target := range form.ColumnMapping {
 		t := strings.TrimSpace(target)
 		if t == "" || t == "__ignore__" {
 			continue
 		}
-		if prevSrc, exists := usedTargets[t]; exists {
-			return web.Invalid("mapping", fmt.Sprintf("Kolom target '%s' tidak boleh dipetakan lebih dari satu kali (duplikat pada '%s' dan '%s').", t, prevSrc, src))
-		}
-		usedTargets[t] = src
 		cleaned[src] = t
+		targetToSources[t] = append(targetToSources[t], src)
+	}
+	if len(cleaned) == 0 {
+		return web.Invalid("column_mapping", "Minimal satu kolom sumber harus dipetakan ke kolom templat.")
+	}
+
+	colLabelByKey := make(map[string]string, len(cols))
+	for _, col := range cols {
+		colLabelByKey[col.ColumnKey] = col.DisplayLabel
+	}
+	for target, srcs := range targetToSources {
+		if len(srcs) > 1 {
+			slices.Sort(srcs)
+			label := colLabelByKey[target]
+			if label == "" {
+				label = target
+			}
+			return web.Invalid(
+				"column_mapping",
+				fmt.Sprintf("Dua kolom (%s) mengarah ke %s. Pilih salah satu kolom yang akan digunakan.", strings.Join(srcs, ", "), label),
+			)
+		}
+	}
+
+	// Also enforce resolution when multiple headers in the file auto-match the same column with differing values.
+	if batch.SourceHeaders != nil && len(batch.SourceHeaders.V) > 0 {
+		rows, err := model.Query[models.SubmissionRow]().WhereEq("batch_id", batch.ID).OrderBy("row_number").Get(r)
+		if err == nil {
+			instansiID := batch.InstansiID
+			detections := actions.DetectColumns(r, batch.EntityType, &instansiID, batch.SourceHeaders.V, cols)
+			conflicts := actions.DetectMappingHeaderConflicts(detections, cols, rows, true)
+			for _, c := range conflicts {
+				if c.ConflictKind != "differs" {
+					continue
+				}
+				chosenCount := 0
+				for _, h := range c.Headers {
+					if cleaned[h] == c.ColumnKey {
+						chosenCount++
+					}
+				}
+				if chosenCount == 0 {
+					return web.Invalid("column_mapping", c.Description)
+				}
+			}
+		}
+	}
+
+	// Handle explicit merge_targets for partial_empty complementary columns.
+	if len(form.MergeTargets) > 0 {
+		actor := models.CurrentUser(r)
+		for targetKey, mergeHdrs := range form.MergeTargets {
+			if len(mergeHdrs) < 2 {
+				continue
+			}
+			primaryHdr := ""
+			for _, h := range mergeHdrs {
+				if cleaned[h] == targetKey {
+					primaryHdr = h
+					break
+				}
+			}
+			if primaryHdr == "" {
+				primaryHdr = mergeHdrs[0]
+				cleaned[primaryHdr] = targetKey
+				for _, h := range mergeHdrs[1:] {
+					delete(cleaned, h)
+				}
+			}
+			lbl := colLabelByKey[targetKey]
+			if lbl == "" {
+				lbl = targetKey
+			}
+			if err := actions.MergeConflictingHeadersIntoBatch(r, actor, &batch, targetKey, lbl, primaryHdr, mergeHdrs); err != nil {
+				return web.Invalid("column_mapping", err.Error())
+			}
+		}
 	}
 
 	mappingJSON := db.NewJSON(cleaned)
 	if err := model.Update(r, &batch, db.Values{
 		"column_mapping": &mappingJSON,
 	}); err != nil {
-		return web.Fail(err)
-	}
-
-	cols, err := loadTemplateColumns(r, batch.TemplateID)
-	if err != nil {
 		return web.Fail(err)
 	}
 
@@ -1108,6 +1254,14 @@ func ConfirmValues(r *web.Request) *web.Response {
 	}
 	var learnedPairs []learnedRowPair
 
+	actor := models.CurrentUser(r)
+	colLabelByKey := make(map[string]string, len(cols))
+	colSensByKey := make(map[string]bool, len(cols))
+	for _, c := range cols {
+		colLabelByKey[c.ColumnKey] = c.DisplayLabel
+		colSensByKey[c.ColumnKey] = c.IsSensitive
+	}
+
 	err = db.Transaction(r, func(ctx context.Context) error {
 		for _, item := range form.Rows {
 			row, findErr := model.Query[models.SubmissionRow]().
@@ -1127,7 +1281,22 @@ func ConfirmValues(r *web.Request) *web.Response {
 			if len(payload) == 0 && len(item.RawData) > 0 {
 				payload = item.RawData
 			}
+			var fieldChanges []map[string]any
 			for k, v := range payload {
+				oldVal := raw[k]
+				if fmt.Sprint(oldVal) != fmt.Sprint(v) {
+					lbl := colLabelByKey[k]
+					if lbl == "" {
+						lbl = k
+					}
+					fieldChanges = append(fieldChanges, map[string]any{
+						"column_key":   k,
+						"label":        lbl,
+						"old_value":    oldVal,
+						"new_value":    v,
+						"is_sensitive": colSensByKey[k],
+					})
+				}
 				raw[k] = v
 			}
 			rawJSON := db.NewJSON(raw)
@@ -1138,6 +1307,15 @@ func ConfirmValues(r *web.Request) *web.Response {
 				return err
 			}
 			learnedPairs = append(learnedPairs, learnedRowPair{before: beforeRaw, after: raw})
+			if len(fieldChanges) > 0 {
+				note := "Penyesuaian nilai oleh PIC Divisi pada tahap draf"
+				if err := actions.RecordAudit(ctx, actor, "submission_row.division_updated", "submission_row", &row.ID, nil, map[string]any{
+					"field_changes": fieldChanges,
+					"stage":         "Penyesuaian PIC Divisi (Draf)",
+				}, &note); err != nil {
+					return err
+				}
+			}
 		}
 		return nil
 	})
@@ -1145,7 +1323,6 @@ func ConfirmValues(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	actor := models.CurrentUser(r)
 	for _, pair := range learnedPairs {
 		_ = actions.LearnValueSuggestions(r, actor, batch, pair.before, pair.after, cols)
 	}
@@ -1313,15 +1490,46 @@ func UpdateRow(r *web.Request) *web.Response {
 	}
 
 	beforeRaw := maps.Clone(row.RawData.V)
+
+	cols, err := loadTemplateColumns(r, batch.TemplateID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	var fieldChanges []map[string]any
+	colLabelByKey := make(map[string]string, len(cols))
+	colSensByKey := make(map[string]bool, len(cols))
+	for _, c := range cols {
+		colLabelByKey[c.ColumnKey] = c.DisplayLabel
+		colSensByKey[c.ColumnKey] = c.IsSensitive
+	}
+	for k, newV := range form.RawData {
+		oldV := row.RawData.V[k]
+		if fmt.Sprint(oldV) != fmt.Sprint(newV) {
+			lbl := colLabelByKey[k]
+			if lbl == "" {
+				lbl = k
+			}
+			fieldChanges = append(fieldChanges, map[string]any{
+				"column_key":   k,
+				"label":        lbl,
+				"old_value":    oldV,
+				"new_value":    newV,
+				"is_sensitive": colSensByKey[k],
+			})
+		}
+	}
 	if err := model.Update(r, &row, db.Values{
 		"raw_data": db.NewJSON(maps.Clone(form.RawData)),
 	}); err != nil {
 		return web.Fail(err)
 	}
-
-	cols, err := loadTemplateColumns(r, batch.TemplateID)
-	if err != nil {
-		return web.Fail(err)
+	if len(fieldChanges) > 0 {
+		note := "Penyesuaian baris oleh PIC Divisi pada tahap draf"
+		_ = actions.RecordAudit(r, models.CurrentUser(r), "submission_row.division_updated", "submission_row", &row.ID, nil, map[string]any{
+			"field_changes": fieldChanges,
+			"stage":         "Penyesuaian PIC Divisi (Draf)",
+		}, &note)
 	}
 
 	_ = actions.LearnValueSuggestions(r, models.CurrentUser(r), batch, beforeRaw, form.RawData, cols)
@@ -1355,6 +1563,16 @@ func Submit(r *web.Request) *web.Response {
 	}
 	if batch.FlaggedRows > 0 {
 		return web.Invalid("status", "Perbaiki semua baris yang ditandai sebelum mengirim ke rekonsiliasi.")
+	}
+	cols, err := loadTemplateColumns(r, batch.TemplateID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if len(cols) == 0 {
+		return web.Invalid("status", "Templat tidak memiliki definisi kolom.")
+	}
+	if batch.ColumnMapping == nil || len(batch.ColumnMapping.V) == 0 {
+		return web.Invalid("status", "Minimal satu kolom harus dipetakan sebelum pengajuan dikirim.")
 	}
 
 	now := date.Now(r)
@@ -1397,6 +1615,109 @@ func Submit(r *web.Request) *web.Response {
 	return web.Back()
 }
 
+func SubmissionCancelWindow() time.Duration {
+	if raw := strings.TrimSpace(os.Getenv("SUBMISSION_CANCEL_WINDOW_MINUTES")); raw != "" {
+		if mins, err := strconv.Atoi(raw); err == nil && mins > 0 {
+			return time.Duration(mins) * time.Minute
+		}
+	}
+	return 15 * time.Minute
+}
+
+type CancelForm struct {
+	Reason string `json:"reason"`
+}
+
+func Cancel(r *web.Request) *web.Response {
+	batch, err := model.FromRoute[models.ImportBatch](r, "batch")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.Authorize(r, policies.SubmitData()); err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.Authorize(r, policies.AccessBatch(batch)); err != nil {
+		return web.Fail(err)
+	}
+
+	var form CancelForm
+	_ = r.BindInto(&form)
+	reason := strings.TrimSpace(form.Reason)
+	actor := models.CurrentUser(r)
+	window := SubmissionCancelWindow()
+
+	err = db.Transaction(r, func(ctx context.Context) error {
+		lockedBatch, err := model.Query[models.ImportBatch]().
+			WhereEq("id", batch.ID).
+			LockForUpdate().
+			First(ctx)
+		if err != nil {
+			return err
+		}
+		if lockedBatch.Status == models.BatchPublished || lockedBatch.Status == models.BatchPartiallyPublished || lockedBatch.PublishedRows > 0 {
+			return errors.New("pengajuan yang sudah diterbitkan sebagian atau seluruhnya tidak dapat dibatalkan")
+		}
+		if lockedBatch.Status != models.BatchSubmitted {
+			return errors.New("hanya pengajuan berstatus Menunggu Pemeriksaan yang dapat dibatalkan")
+		}
+		if lockedBatch.ReviewStartedAt != nil {
+			return errors.New("pemeriksaan sudah dimulai oleh PIC Master sehingga pengajuan tidak dapat dibatalkan")
+		}
+		if lockedBatch.SubmittedAt == nil || date.Now(ctx).Sub(*lockedBatch.SubmittedAt) > window {
+			return fmt.Errorf("batas waktu pembatalan (%d menit setelah pengiriman) telah berakhir", int(window.Minutes()))
+		}
+
+		rows, err := model.Query[models.SubmissionRow]().WhereEq("batch_id", lockedBatch.ID).Get(ctx)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if row.PublishedAt != nil ||
+				row.ReconciliationStatus == models.ReconcilePublished ||
+				row.ReconciliationStatus == models.ReconcileApproved ||
+				row.ReconciliationStatus == models.ReconcileRejected ||
+				row.ReconciliationStatus == models.ReconcileNeedsEvidence ||
+				(row.ReviewerNote != nil && strings.TrimSpace(*row.ReviewerNote) != "") {
+				return errors.New("pembatalan terkunci karena sudah ada keputusan pemeriksaan, permintaan bukti, koreksi, atau penerbitan")
+			}
+		}
+
+		now := date.Now(ctx)
+		var actorID *int64
+		if actor != nil {
+			actorID = &actor.ID
+		}
+		var reasonPtr *string
+		if reason != "" {
+			reasonPtr = &reason
+		}
+
+		if err := model.Update(ctx, &lockedBatch, db.Values{
+			"status":        models.BatchDraft,
+			"cancelled_at":  &now,
+			"cancelled_by":  actorID,
+			"cancel_reason": reasonPtr,
+		}); err != nil {
+			return err
+		}
+
+		return actions.RecordAudit(ctx, actor, "import_batch.cancelled", "import_batch", &lockedBatch.ID, map[string]any{
+			"status":       models.BatchSubmitted,
+			"submitted_at": lockedBatch.SubmittedAt,
+		}, map[string]any{
+			"status":       models.BatchDraft,
+			"cancelled_at": now,
+			"reason":       reason,
+		}, reasonPtr)
+	})
+	if err != nil {
+		return web.Invalid("status", err.Error())
+	}
+
+	inertia.Flash(r, "toast", "Pengajuan berhasil dibatalkan dan dikembalikan ke Draf.")
+	return web.Back()
+}
+
 func Destroy(r *web.Request) *web.Response {
 	batch, err := model.FromRoute[models.ImportBatch](r, "batch")
 	if err != nil {
@@ -1409,8 +1730,8 @@ func Destroy(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if batch.Status != models.BatchDraft && batch.Status != models.BatchRejected {
-		return web.Invalid("batch", "Hanya pengajuan berstatus draf atau ditolak yang dapat dihapus.")
+	if batch.PublishedRows > 0 || (batch.Status != models.BatchDraft && batch.Status != models.BatchRejected) {
+		return web.Invalid("batch", "Hanya pengajuan berstatus draf atau ditolak yang belum terbit yang dapat dihapus.")
 	}
 
 	err = db.Transaction(r, func(ctx context.Context) error {
@@ -1439,6 +1760,13 @@ func resolveActorScope(ctx context.Context, user *models.User, reqInstansiID, re
 		if user.InstansiID == nil || user.DivisiID == nil {
 			return 0, 0, fmt.Errorf("akun pengguna belum terhubung ke instansi dan divisi")
 		}
+		div, err := model.Find[models.Divisi](ctx, *user.DivisiID)
+		if err != nil {
+			return 0, 0, fmt.Errorf("divisi akun tidak ditemukan")
+		}
+		if !div.IsActive {
+			return 0, 0, fmt.Errorf("divisi Anda sedang diarsipkan dan tidak dapat membuat pengajuan baru")
+		}
 		return *user.InstansiID, *user.DivisiID, nil
 	}
 
@@ -1447,14 +1775,19 @@ func resolveActorScope(ctx context.Context, user *models.User, reqInstansiID, re
 		if err != nil {
 			return 0, 0, fmt.Errorf("divisi tidak ditemukan")
 		}
+		if !div.IsActive {
+			return 0, 0, fmt.Errorf("divisi yang diarsipkan tidak dapat dipilih untuk pengajuan baru")
+		}
 		return div.InstansiID, div.ID, nil
 	}
 
 	if user != nil && user.InstansiID != nil && user.DivisiID != nil {
-		return *user.InstansiID, *user.DivisiID, nil
+		if div, err := model.Find[models.Divisi](ctx, *user.DivisiID); err == nil && div.IsActive {
+			return *user.InstansiID, *user.DivisiID, nil
+		}
 	}
 
-	q := model.Query[models.Divisi]().OrderBy("id")
+	q := model.Query[models.Divisi]().WhereEq("is_active", true).OrderBy("id")
 	if reqInstansiID != nil && *reqInstansiID > 0 {
 		q = q.WhereEq("instansi_id", *reqInstansiID)
 	}
@@ -1497,6 +1830,9 @@ func resolveActiveTemplateForSubmission(ctx context.Context, instansiID int64, h
 		if err != nil {
 			return models.DataDictionaryTemplate{}, nil, err
 		}
+		if len(cols) == 0 {
+			return models.DataDictionaryTemplate{}, nil, fmt.Errorf("templat aktif belum memiliki definisi kolom")
+		}
 		return selected, cols, nil
 	}
 
@@ -1506,7 +1842,7 @@ func resolveActiveTemplateForSubmission(ctx context.Context, instansiID int64, h
 
 	for _, t := range candidates {
 		cols, err := loadTemplateColumns(ctx, t.ID)
-		if err != nil {
+		if err != nil || len(cols) == 0 {
 			continue
 		}
 		score := len(actions.SuggestColumnMappingUnique(ctx, t.EntityType, &instansiID, headers, cols))
@@ -1523,6 +1859,9 @@ func resolveActiveTemplateForSubmission(ctx context.Context, instansiID int64, h
 			return models.DataDictionaryTemplate{}, nil, err
 		}
 		bestCols = cols
+	}
+	if len(bestCols) == 0 {
+		return models.DataDictionaryTemplate{}, nil, fmt.Errorf("templat aktif belum memiliki definisi kolom")
 	}
 
 	return bestTemplate, bestCols, nil
@@ -1564,6 +1903,11 @@ func extractOCRHeaderHints(text string) []string {
 	return headers
 }
 
+func lockTemplatePermanently(ctx context.Context, templateID int64) error {
+	_, err := db.Exec(ctx, "UPDATE data_dictionary_templates SET locked_at = COALESCE(locked_at, NOW()) WHERE id = ?", templateID)
+	return err
+}
+
 func loadTemplateColumns(ctx context.Context, templateID int64) ([]models.DataDictionaryColumn, error) {
 	return model.Query[models.DataDictionaryColumn]().
 		WhereEq("template_id", templateID).
@@ -1601,19 +1945,34 @@ func proposeKamusEntries(ctx context.Context, batch models.ImportBatch, mapping 
 				continue
 			}
 
-			exists, err := model.Query[models.SuggestionDictionary]().
+			existingRules, err := model.Query[models.SuggestionDictionary]().
 				WhereEq("entity_type", batch.EntityType).
-				WhereEq("source_term", term).
 				WhereEq("target_column_key", target).
 				WhereEq("scope", models.SuggestionScopeColumn).
 				WhereGroup(func(b *model.Builder[models.SuggestionDictionary]) *model.Builder[models.SuggestionDictionary] {
 					return b.WhereEq("instansi_id", batch.InstansiID).OrWhereRaw("instansi_id IS NULL")
 				}).
-				Exists(ctx)
+				Get(ctx)
 			if err != nil {
 				return err
 			}
-			if exists {
+			alreadyCovered := false
+			for _, ex := range existingRules {
+				if actions.NormalizeTerm(ex.SourceTerm) == term {
+					alreadyCovered = true
+					break
+				}
+				for _, rt := range ex.EffectiveRawTerms() {
+					if actions.NormalizeTerm(rt) == term {
+						alreadyCovered = true
+						break
+					}
+				}
+				if alreadyCovered {
+					break
+				}
+			}
+			if alreadyCovered {
 				continue
 			}
 

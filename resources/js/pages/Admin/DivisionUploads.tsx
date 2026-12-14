@@ -33,7 +33,7 @@ import { type Divisi, formatEntityTypeLabel, type ImportBatch, type Instansi, ty
 
 const UPLOAD_COLUMNS: DataGridColumnOption[] = [
     { id: 'period', label: 'Periode', hideable: false },
-    { id: 'org', label: 'Kawasan & divisi', hideable: false },
+    { id: 'org', label: 'Divisi', hideable: false },
     { id: 'template', label: 'Templat', hideable: true },
     { id: 'file', label: 'Berkas', hideable: true },
     { id: 'uploader', label: 'Pengunggah', hideable: true },
@@ -61,17 +61,18 @@ interface DivisionUploadsProps {
 
 const STATUS_OPTIONS = [
     { value: 'draft', label: 'Draf' },
-    { value: 'submitted', label: 'Menunggu Pemeriksaan' },
-    { value: 'partially_published', label: 'Dalam Pemeriksaan' },
+    { value: 'submitted', label: 'Menunggu / Dalam Pemeriksaan' },
+    { value: 'partially_published', label: 'Terbit Sebagian' },
     { value: 'published', label: 'Terbit' },
 ];
 
 function mapBatchBadgeVariant(status: string): {
-    variant: 'neutral' | 'info' | 'success' | 'danger';
+    variant: 'neutral' | 'info' | 'warning' | 'success' | 'danger';
     appearance?: 'soft' | 'solid' | 'outline';
 } {
     if (status === 'published') return { variant: 'success', appearance: 'solid' };
-    if (status === 'submitted' || status === 'partially_published') return { variant: 'info' };
+    if (status === 'partially_published') return { variant: 'warning' };
+    if (status === 'submitted') return { variant: 'info' };
     if (status === 'rejected') return { variant: 'danger' };
     return { variant: 'neutral' };
 }
@@ -124,14 +125,6 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
 
     const filterGroups = useMemo<DataGridFilterGroup[]>(() => {
         const groups: DataGridFilterGroup[] = [];
-        if (instansis.length > 0) {
-            groups.push({
-                key: 'instansi_id',
-                label: 'Kawasan / Instansi',
-                searchable: instansis.length > 6,
-                options: instansis.map((ins) => ({ value: String(ins.id), label: `${ins.code} — ${ins.name}` })),
-            });
-        }
         if (filteredDivisis.length > 0) {
             groups.push({
                 key: 'divisi_id',
@@ -208,7 +201,7 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
 
             <HaluvaPageHeader
                 title="Riwayat Unggahan Divisi"
-                description="Pantau seluruh riwayat pengajuan dan unggahan berkas dari setiap divisi lintas periode. Klik berkas untuk membuka isinya di panel samping."
+                description="Telusuri berkas yang diunggah setiap divisi beserta hasil pemeriksaannya."
             />
 
             <HaluvaDataGrid
@@ -344,7 +337,7 @@ export default function DivisionUploads({ batches, instansis = [], divisis = [],
                                 Periode
                             </DataGridSortHeader>
                         )}
-                        {visibleSet.has('org') && <th scope="col">Kawasan &amp; divisi</th>}
+                        {visibleSet.has('org') && <th scope="col">Divisi</th>}
                         {visibleSet.has('template') && <th scope="col">Templat</th>}
                         {visibleSet.has('file') && <th scope="col">Berkas</th>}
                         {visibleSet.has('uploader') && <th scope="col">Pengunggah</th>}

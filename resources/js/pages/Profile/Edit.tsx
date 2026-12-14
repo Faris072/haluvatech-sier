@@ -79,16 +79,6 @@ export default function Edit() {
                                 </HaluvaBadge>
                             </div>
                         </div>
-                        <div className="border-[var(--haluva-border)] p-4 sm:border-l lg:border-l-0">
-                            <HaluvaText as="p" variant="caption" muted>
-                                Kawasan / Instansi
-                            </HaluvaText>
-                            <HaluvaText as="p" variant="body" className="mt-1 font-medium">
-                                {user?.instansi
-                                    ? `${user.instansi.code} — ${user.instansi.name}`
-                                    : 'Semua / Lintas Instansi'}
-                            </HaluvaText>
-                        </div>
                         <div className="border-[var(--haluva-border)] p-4 sm:border-t lg:border-t-0">
                             <HaluvaText as="p" variant="caption" muted>
                                 Divisi

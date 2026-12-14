@@ -491,9 +491,10 @@ export default function Index({ batches, templates, view }: SubmissionsIndexProp
         return counts;
     }, [batches.data]);
 
-    const mapBatchBadgeVariant = (status: string): 'neutral' | 'info' | 'success' | 'danger' => {
+    const mapBatchBadgeVariant = (status: string): 'neutral' | 'info' | 'warning' | 'success' | 'danger' => {
         if (status === 'published') return 'success';
-        if (status === 'submitted' || status === 'partially_published') return 'info';
+        if (status === 'partially_published') return 'warning';
+        if (status === 'submitted') return 'info';
         if (status === 'rejected') return 'danger';
         return 'neutral';
     };
@@ -658,7 +659,7 @@ export default function Index({ batches, templates, view }: SubmissionsIndexProp
                                             },
                                             {
                                                 value: 'partially_published',
-                                                label: 'Dalam Pemeriksaan',
+                                                label: 'Terbit Sebagian',
                                                 count: adminStatusCounts.partially_published,
                                             },
                                             { value: 'published', label: 'Terbit', count: adminStatusCounts.published },

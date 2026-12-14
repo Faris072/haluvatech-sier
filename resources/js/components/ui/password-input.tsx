@@ -16,7 +16,7 @@ function PasswordInput({ className, ...props }: Omit<React.ComponentProps<'input
                 variant="ghost"
                 size="icon"
                 onClick={() => setVisible((prev) => !prev)}
-                aria-label={visible ? 'Sembunyikan password' : 'Tampilkan password'}
+                aria-label={visible ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
                 className="text-muted-foreground hover:text-foreground absolute inset-y-0 right-0 h-full px-3 hover:bg-transparent"
             >
                 {visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}

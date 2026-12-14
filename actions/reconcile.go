@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.laravel.com/date"
@@ -174,7 +176,8 @@ func isAutoUnregisteredRefNote(note *string) bool {
 		return false
 	}
 	s := strings.TrimSpace(*note)
-	return strings.HasPrefix(s, "Kolom ") && strings.Contains(s, " tidak ditemukan di ")
+	return (strings.HasPrefix(s, "Kolom ") && strings.Contains(s, " tidak ditemukan di ")) ||
+		strings.Contains(s, "Data Referensi")
 }
 
 // ReconcileBatch compares valid rows in batch against published master_records,
@@ -200,49 +203,9 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 		return err
 	}
 
-	allPublishedMasters, err := model.Query[models.MasterRecord]().
-		WhereEq("instansi_id", batch.InstansiID).
-		WhereEq("status", models.MasterPublished).
-		Get(ctx)
+	refCache, err := loadReferenceValidationCache(ctx, batch.InstansiID)
 	if err != nil {
 		return err
-	}
-
-	divisis, err := model.Query[models.Divisi]().WhereEq("is_active", true).Get(ctx)
-	if err != nil {
-		return err
-	}
-	kavlings, err := model.Query[models.Kavling]().WhereEq("is_active", true).Get(ctx)
-	if err != nil {
-		return err
-	}
-	tenants, err := model.Query[models.Tenant]().WhereEq("is_active", true).Get(ctx)
-	if err != nil {
-		return err
-	}
-
-	refs := batchReferenceTables{
-		divisis:  divisis,
-		kavlings: kavlings,
-		tenants:  tenants,
-	}
-	for _, col := range cols {
-		if col.RelationTarget == nil || strings.TrimSpace(*col.RelationTarget) == "" {
-			continue
-		}
-		relField := RelationField(col)
-		if relField != "" && relField != "id" && relField != "code" && relField != "name" {
-			refOpts := LoadReferenceTableColumns(ctx)
-			refs.allowedColumns = make(map[string]map[string]bool, len(refOpts))
-			for target, opts := range refOpts {
-				colSet := make(map[string]bool, len(opts))
-				for _, opt := range opts {
-					colSet[opt.Value] = true
-				}
-				refs.allowedColumns[target] = colSet
-			}
-			break
-		}
 	}
 
 	byCode := make(map[string]models.MasterRecord, len(masters))
@@ -301,18 +264,17 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 		codeKey := strings.ToLower(masterCode)
 
 		var (
-			opType           = "new"
-			matchedID        *int64
-			conflictID       *int64
-			conflictRowID    *int64
-			anomalyType      *string
-			recStatus        = models.ReconcileClean
-			simScore         float64
-			diffs            []models.FieldDiff
-			tenantID         *int64
-			divisiID         *int64
-			kavlingID        *int64
-			unregisteredNote string
+			opType        = "new"
+			matchedID     *int64
+			conflictID    *int64
+			conflictRowID *int64
+			anomalyType   *string
+			recStatus     = models.ReconcileClean
+			simScore      float64
+			diffs         []models.FieldDiff
+			tenantID      *int64
+			divisiID      *int64
+			kavlingID     *int64
 		)
 
 		if existing, ok := byCode[codeKey]; id.hasRealCode && ok {
@@ -398,22 +360,31 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 			if id.hasRealCode {
 				if other, ok := pendingByCode[codeKey]; ok {
 					rowDiffs := buildRowFieldDiffs(cols, other.row, *row)
-					recStatus = models.ReconcileConflict
-					conflictRowID = &other.row.ID
-					simScore = 1.0
-					if len(diffs) == 0 {
-						diffs = rowDiffs
-					}
-					at := models.AnomalyInterDuplicate
 					if len(rowDiffs) > 0 {
-						at = models.AnomalyValueAnomaly
+						recStatus = models.ReconcileConflict
+						conflictRowID = &other.row.ID
+						simScore = 1.0
+						if len(diffs) == 0 {
+							diffs = rowDiffs
+						}
+						at := models.AnomalyValueAnomaly
+						anomalyType = &at
+					} else if other.divisiID == batch.DivisiID {
+						recStatus = models.ReconcileConflict
+						conflictRowID = &other.row.ID
+						simScore = 1.0
+						at := models.AnomalyInterDuplicate
+						anomalyType = &at
 					}
-					anomalyType = &at
+					// Different division with zero conflicting values = complementary partial data (allowed).
 				} else if id.hasRealName {
 					var bestOther *models.SubmissionRow
 					var bestScore float64
 					for j := range otherPendingRows {
 						if !otherPendingRows[j].hasRealName {
+							continue
+						}
+						if otherPendingRows[j].divisiID != batch.DivisiID && otherPendingRows[j].code != codeKey {
 							continue
 						}
 						score := NormalizedLevenshtein(name, otherPendingRows[j].name)
@@ -446,99 +417,23 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 			}
 		}
 
-		// Unregistered reference check (divisi, kavling, tenant, lokasi, or RelationTarget).
-		if anomalyType == nil {
-			var normData, sensData map[string]any
-			if row.NormalizedData != nil {
-				normData = row.NormalizedData.V
+		// Unified Data Referensi check (divisi, kavling, tenant, or RelationTarget).
+		var refNote *string
+		refRes := validateRowReferences(batch, row, cols, refCache)
+		tenantID = refRes.TenantID
+		divisiID = refRes.DivisiID
+		kavlingID = refRes.KavlingID
+		if !refRes.Valid && anomalyType == nil {
+			at := models.AnomalyUnregisteredRef
+			anomalyType = &at
+			recStatus = models.ReconcileConflict
+			if len(refRes.Diffs) > 0 && len(diffs) == 0 {
+				diffs = append(diffs, refRes.Diffs...)
 			}
-			if row.SensitiveData != nil {
-				sensData = row.SensitiveData.V
+			if refRes.Message != "" {
+				msg := refRes.Message
+				refNote = &msg
 			}
-			for _, col := range cols {
-				if !isReferenceColumn(col) {
-					continue
-				}
-				colKey := strings.ToLower(strings.TrimSpace(col.ColumnKey))
-				// Skip self-identifying unique key when submitting new master records of that same entity type.
-				if col.IsUniqueKey && (colKey == "kode_tenant" && batch.EntityType == models.EntityTenant) {
-					continue
-				}
-				val := strings.TrimSpace(lookupRowValue(normData, sensData, col.ColumnKey))
-				if val == "" {
-					continue
-				}
-				lVal := strings.ToLower(val)
-				found := false
-
-				refTarget := ""
-				if col.RelationTarget != nil {
-					refTarget = strings.ToLower(strings.TrimSpace(*col.RelationTarget))
-				}
-
-				relField := RelationField(col)
-				var refErrMsg string
-				switch {
-				case refTarget == "divisi" || (refTarget == "" && (colKey == "divisi" || colKey == "kode_divisi")):
-					if id, ok := MatchDivisi(divisis, batch.InstansiID, relField, val); ok {
-						divisiID = &id
-						found = true
-					}
-				case refTarget == "kavling" || (refTarget == "" && (colKey == "kavling" || colKey == "kode_kavling")):
-					if id, ok := MatchKavling(kavlings, batch.InstansiID, relField, val); ok {
-						kavlingID = &id
-						found = true
-					}
-				case refTarget == "tenant" || (refTarget == "" && (colKey == "tenant" || colKey == "kode_tenant")):
-					if id, ok := MatchTenant(tenants, batch.InstansiID, relField, val); ok {
-						tenantID = &id
-						found = true
-					}
-				}
-
-				if refTarget != "" {
-					if errStr := validateReferenceValue(ctx, refs, batch.InstansiID, col, val); errStr == "" {
-						if _, isRef := ReferenceTableName(refTarget); isRef {
-							found = true
-						}
-					} else {
-						refErrMsg = errStr
-					}
-				}
-
-				if !found && (relField == "" || relField == "id" || relField == "code" || relField == "name") {
-					for _, m := range allPublishedMasters {
-						if refTarget != "" && m.EntityType != refTarget {
-							continue
-						}
-						if strings.ToLower(m.MasterCode) == lVal || strings.ToLower(m.Name) == lVal {
-							found = true
-							break
-						}
-					}
-				}
-
-				if !found {
-					at := models.AnomalyUnregisteredRef
-					anomalyType = &at
-					if _, isRef := ReferenceTableName(refTarget); isRef || refTarget == "" {
-						recStatus = models.ReconcileConflict
-					}
-					if refErrMsg == "" {
-						refErrMsg = formatUnregisteredRefNote(col, colKey, refTarget, relField, val)
-					}
-					unregisteredNote = refErrMsg
-					break
-				}
-			}
-		}
-
-		reviewerNote := row.ReviewerNote
-		if unregisteredNote != "" {
-			note := unregisteredNote
-			reviewerNote = &note
-		} else if isAutoUnregisteredRefNote(reviewerNote) {
-			reviewerNote = nil
 		}
 
 		var diffJSON *db.JSON[[]models.FieldDiff]
@@ -547,7 +442,7 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 			diffJSON = &wrapped
 		}
 
-		if err := model.Update(ctx, row, db.Values{
+		updateVals := db.Values{
 			"operation_type":        opType,
 			"matched_master_id":     matchedID,
 			"reconciliation_status": recStatus,
@@ -561,8 +456,13 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 			"tenant_id":             tenantID,
 			"divisi_id":             divisiID,
 			"kavling_id":            kavlingID,
-			"reviewer_note":         reviewerNote,
-		}); err != nil {
+		}
+		if refNote != nil {
+			updateVals["reviewer_note"] = refNote
+		} else if isAutoUnregisteredRefNote(row.ReviewerNote) {
+			updateVals["reviewer_note"] = nil
+		}
+		if err := model.Update(ctx, row, updateVals); err != nil {
 			return err
 		}
 
@@ -591,6 +491,7 @@ func ReconcileBatch(ctx context.Context, batch *models.ImportBatch) error {
 
 type pendingRowEntry struct {
 	row         models.SubmissionRow
+	divisiID    int64
 	code        string
 	name        string
 	hasRealCode bool
@@ -610,8 +511,10 @@ func loadOtherPendingRows(ctx context.Context, batch *models.ImportBatch, cols [
 	}
 
 	batchIDs := make([]int64, len(otherBatches))
+	divisiByBatch := make(map[int64]int64, len(otherBatches))
 	for i, b := range otherBatches {
 		batchIDs[i] = b.ID
+		divisiByBatch[b.ID] = b.DivisiID
 	}
 
 	otherRows, err := model.Query[models.SubmissionRow]().
@@ -635,6 +538,7 @@ func loadOtherPendingRows(ctx context.Context, batch *models.ImportBatch, cols [
 		id := extractRowIdentity(otherRows[i].BatchID, &otherRows[i], cols)
 		entries = append(entries, pendingRowEntry{
 			row:         otherRows[i],
+			divisiID:    divisiByBatch[otherRows[i].BatchID],
 			code:        id.code,
 			name:        id.displayName,
 			hasRealCode: id.hasRealCode,
@@ -664,6 +568,9 @@ func CorrectRowValues(
 		row, err := model.Find[models.SubmissionRow](ctx, rowID)
 		if err != nil {
 			return err
+		}
+		if row.ReconciliationStatus == models.ReconcilePublished {
+			return errors.New("data sudah diterbitkan dan tidak dapat dikoreksi ulang")
 		}
 		batch, err := model.Find[models.ImportBatch](ctx, row.BatchID)
 		if err != nil {
@@ -698,35 +605,71 @@ func CorrectRowValues(
 		for _, c := range cols {
 			colsByKey[c.ColumnKey] = c
 		}
+
+		fieldChanges := make([]TraceFieldChange, 0, len(updates))
 		for k, v := range updates {
 			col, ok := colsByKey[k]
 			if !ok {
 				continue
 			}
-			strVal := ""
-			if v != nil {
-				strVal = strings.TrimSpace(fmt.Sprint(v))
+			var oldVal any
+			if col.IsSensitive {
+				oldVal = sensData[k]
+			} else {
+				oldVal = normData[k]
 			}
-			if strVal == "" {
-				if col.IsRequired {
-					return fmt.Errorf("Kolom %s wajib diisi", col.DisplayLabel)
-				}
-				if col.IsSensitive {
-					sensData[k] = ""
-				} else {
-					normData[k] = ""
-				}
+			// Skip no-op changes (business-equal or both empty)
+			if (isEmptyAttrValue(oldVal) && isEmptyAttrValue(v)) ||
+				(!isEmptyAttrValue(oldVal) && !isEmptyAttrValue(v) && valuesBusinessEqual(col, oldVal, v)) {
 				continue
+			}
+			// Do not overwrite an existing non-empty value with blank whitespace
+			if isEmptyAttrValue(v) && !isEmptyAttrValue(oldVal) {
+				continue
+			}
+			strVal := ""
+			isNumericInput := false
+			switch n := v.(type) {
+			case float64:
+				strVal = strconv.FormatFloat(n, 'f', -1, 64)
+				isNumericInput = true
+			case float32:
+				strVal = strconv.FormatFloat(float64(n), 'f', -1, 32)
+				isNumericInput = true
+			case int:
+				strVal = strconv.Itoa(n)
+				isNumericInput = true
+			case int64:
+				strVal = strconv.FormatInt(n, 10)
+				isNumericInput = true
+			default:
+				if v != nil {
+					strVal = strings.TrimSpace(fmt.Sprint(v))
+				}
 			}
 			parsed, valErr := validateColumnValue(col, strVal)
 			if valErr != "" {
 				return errors.New(valErr)
+			}
+			if isNumericInput && col.DataType != models.ColumnTypeNumber && col.DataType != models.ColumnTypeBoolean {
+				parsed = v
 			}
 			if col.IsSensitive {
 				sensData[k] = parsed
 			} else {
 				normData[k] = parsed
 			}
+			fieldChanges = append(fieldChanges, TraceFieldChange{
+				ColumnKey:   col.ColumnKey,
+				Label:       col.DisplayLabel,
+				OldValue:    oldVal,
+				NewValue:    v,
+				IsSensitive: col.IsSensitive,
+			})
+		}
+
+		if len(fieldChanges) == 0 {
+			return errors.New("tidak ada perubahan nilai untuk disimpan")
 		}
 
 		normJSON := db.NewJSON(normData)
@@ -736,39 +679,74 @@ func CorrectRowValues(
 			sensJSON = &wrapped
 		}
 
-		preview := row
-		preview.NormalizedData = &normJSON
-		preview.SensitiveData = sensJSON
+		// Evaluate derived code/name/diffs/references on a copy so model.Update sees the real diff on &row.
+		evalRow := row
+		evalRow.NormalizedData = &normJSON
+		evalRow.SensitiveData = sensJSON
 
-		masterCode, displayName := extractCodeAndName(batch.ID, &preview, cols)
+		masterCode, displayName := extractCodeAndName(batch.ID, &evalRow, cols)
 
 		var diffs []models.FieldDiff
 		if row.ConflictMasterID != nil {
 			if m, mErr := model.Find[models.MasterRecord](ctx, *row.ConflictMasterID); mErr == nil {
-				diffs = buildFieldDiffs(cols, m, preview)
+				diffs = buildFieldDiffs(cols, m, evalRow)
 			}
 		} else if row.ConflictRowID != nil {
 			if cr, crErr := model.Find[models.SubmissionRow](ctx, *row.ConflictRowID); crErr == nil {
-				diffs = buildRowFieldDiffs(cols, cr, preview)
+				diffs = buildRowFieldDiffs(cols, cr, evalRow)
 			}
 		}
+
+		// Re-run Data Referensi validation after manual correction (without auto-publishing or clearing needs_evidence)
+		updateVals := db.Values{
+			"normalized_data": &normJSON,
+			"sensitive_data":  sensJSON,
+			"master_code":     &masterCode,
+			"display_name":    &displayName,
+		}
+		if refCache, refErr := loadReferenceValidationCache(ctx, batch.InstansiID); refErr == nil {
+			refRes := validateRowReferences(&batch, &evalRow, cols, refCache)
+			updateVals["tenant_id"] = refRes.TenantID
+			updateVals["divisi_id"] = refRes.DivisiID
+			updateVals["kavling_id"] = refRes.KavlingID
+			if !refRes.Valid {
+				at := models.AnomalyUnregisteredRef
+				updateVals["anomaly_type"] = &at
+				if row.ReconciliationStatus != models.ReconcileNeedsEvidence && row.ReconciliationStatus != models.ReconcilePublished {
+					updateVals["reconciliation_status"] = models.ReconcileConflict
+				}
+				if len(diffs) == 0 && len(refRes.Diffs) > 0 {
+					diffs = append(diffs, refRes.Diffs...)
+				}
+			} else if row.AnomalyType != nil && *row.AnomalyType == models.AnomalyUnregisteredRef {
+				if len(diffs) > 0 {
+					at := models.AnomalyValueAnomaly
+					updateVals["anomaly_type"] = &at
+				} else {
+					updateVals["anomaly_type"] = nil
+					if row.ReconciliationStatus == models.ReconcileConflict {
+						updateVals["reconciliation_status"] = models.ReconcileClean
+					}
+				}
+			}
+		}
+
 		var diffJSON *db.JSON[[]models.FieldDiff]
 		if len(diffs) > 0 {
 			wrapped := db.NewJSON(diffs)
 			diffJSON = &wrapped
 		}
+		updateVals["diff_summary"] = diffJSON
 
-		if err := model.Update(ctx, &row, db.Values{
-			"normalized_data": &normJSON,
-			"sensitive_data":  sensJSON,
-			"master_code":     &masterCode,
-			"display_name":    &displayName,
-			"diff_summary":    diffJSON,
-		}); err != nil {
+		if err := model.Update(ctx, &row, updateVals); err != nil {
 			return err
 		}
 
 		afterAudit := map[string]any{
+			"batch_id":        batch.ID,
+			"divisi_id":       batch.DivisiID,
+			"row_number":      row.RowNumber,
+			"field_changes":   fieldChanges,
 			"normalized_data": normData,
 			"sensitive_data":  sensData,
 			"master_code":     masterCode,
@@ -795,22 +773,86 @@ func CorrectRowValues(
 
 // MaskSubmissionRowForUser hides sensitive fields and diff values unless user.CanViewSensitive is true.
 func MaskSubmissionRowForUser(row *models.SubmissionRow, user *models.User) {
-	hasSens := row.SensitiveData != nil && len(row.SensitiveData.V) > 0
+	MaskSubmissionRowWithColumns(row, user, nil, nil)
+}
+
+// MaskSubmissionRowWithColumns hides sensitive fields across original_raw_data, raw_data,
+// normalized_data, sensitive_data, suggested_data, OCR text, and diff_summary unless authorized.
+func MaskSubmissionRowWithColumns(
+	row *models.SubmissionRow,
+	user *models.User,
+	cols []models.DataDictionaryColumn,
+	mapping map[string]string,
+) {
+	sensKeys := make(map[string]bool)
+	if row.SensitiveData != nil {
+		for k := range row.SensitiveData.V {
+			sensKeys[strings.ToLower(strings.TrimSpace(k))] = true
+		}
+	}
 	if row.DiffSummary != nil {
 		for _, d := range row.DiffSummary.V {
 			if d.IsSensitive {
-				hasSens = true
-				break
+				sensKeys[strings.ToLower(strings.TrimSpace(d.ColumnKey))] = true
 			}
 		}
 	}
+	sensColKeys := make(map[string]bool)
+	for _, c := range cols {
+		if c.IsSensitive {
+			sensColKeys[c.ColumnKey] = true
+			sensKeys[strings.ToLower(strings.TrimSpace(c.ColumnKey))] = true
+			sensKeys[strings.ToLower(strings.TrimSpace(c.DisplayLabel))] = true
+		}
+	}
+	for rawH, targetK := range mapping {
+		if sensColKeys[targetK] {
+			sensKeys[strings.ToLower(strings.TrimSpace(rawH))] = true
+		}
+	}
+
+	hasSens := len(sensKeys) > 0
 	row.HasSensitive = hasSens
 
 	if user != nil && user.CanViewSensitive {
 		return
 	}
 
+	maskMapInPlace := func(src map[string]any) map[string]any {
+		if len(src) == 0 || len(sensKeys) == 0 {
+			return src
+		}
+		cloned := maps.Clone(src)
+		for k, v := range cloned {
+			if sensKeys[strings.ToLower(strings.TrimSpace(k))] && !isEmptyAttrValue(v) {
+				cloned[k] = sensitiveMaskLabel
+			}
+		}
+		return cloned
+	}
+
 	row.SensitiveData = nil
+	if row.OriginalRawData != nil && len(row.OriginalRawData.V) > 0 {
+		wrapped := db.NewJSON(maskMapInPlace(row.OriginalRawData.V))
+		row.OriginalRawData = &wrapped
+	}
+	if len(row.RawData.V) > 0 {
+		row.RawData = db.NewJSON(maskMapInPlace(row.RawData.V))
+	}
+	if row.NormalizedData != nil && len(row.NormalizedData.V) > 0 {
+		wrapped := db.NewJSON(maskMapInPlace(row.NormalizedData.V))
+		row.NormalizedData = &wrapped
+	}
+	if row.SuggestedData != nil && len(row.SuggestedData.V) > 0 && len(sensKeys) > 0 {
+		clonedSug := maps.Clone(row.SuggestedData.V)
+		for k, v := range clonedSug {
+			if sensKeys[strings.ToLower(strings.TrimSpace(k))] && strings.TrimSpace(v) != "" {
+				clonedSug[k] = sensitiveMaskLabel
+			}
+		}
+		wrapped := db.NewJSON(clonedSug)
+		row.SuggestedData = &wrapped
+	}
 	if row.HasSensitive && row.OCRExtractedText != nil {
 		maskedText := sensitiveMaskLabel
 		row.OCRExtractedText = &maskedText
@@ -896,7 +938,7 @@ func PublishCleanBatchRows(ctx context.Context, actor *models.User, batchID int6
 
 		rows, err := model.Query[models.SubmissionRow]().
 			WhereEq("batch_id", batch.ID).
-			WhereIn("reconciliation_status", []string{models.ReconcileClean, models.ReconcileApproved}).
+			WhereIn("reconciliation_status", []string{models.ReconcileClean, models.ReconcileApproved, models.ReconcileConflict}).
 			OrderBy("row_number").
 			Get(ctx)
 		if err != nil {
@@ -904,6 +946,10 @@ func PublishCleanBatchRows(ctx context.Context, actor *models.User, batchID int6
 		}
 
 		for i := range rows {
+			if rows[i].ReconciliationStatus == models.ReconcileConflict &&
+				(rows[i].AnomalyType == nil || *rows[i].AnomalyType != models.AnomalyUnregisteredRef) {
+				continue
+			}
 			skipped, err := publishRowInTx(ctx, actor, &rows[i], &batch, cols)
 			if err != nil {
 				return err
@@ -928,7 +974,11 @@ func publishRowInTx(
 	batch *models.ImportBatch,
 	cols []models.DataDictionaryColumn,
 ) (string, error) {
-	if row.ReconciliationStatus != models.ReconcileClean && row.ReconciliationStatus != models.ReconcileApproved {
+	isRefOnlyConflict := row.ReconciliationStatus == models.ReconcileConflict &&
+		row.AnomalyType != nil && *row.AnomalyType == models.AnomalyUnregisteredRef
+	if row.ReconciliationStatus != models.ReconcileClean &&
+		row.ReconciliationStatus != models.ReconcileApproved &&
+		!isRefOnlyConflict {
 		return fmt.Sprintf("Baris #%d belum berstatus clean atau approved.", row.RowNumber), nil
 	}
 
@@ -941,65 +991,65 @@ func publishRowInTx(
 		sensData = maps.Clone(row.SensitiveData.V)
 	}
 
-	type pendingRelation struct {
-		targetID     int64
-		relationType string
+	// Unified Data Referensi + parent MasterRecord dependency check.
+	refCache, err := loadReferenceValidationCache(ctx, batch.InstansiID)
+	if err != nil {
+		return "", err
 	}
-	var relations []pendingRelation
-	var parentMasterID *int64
+	refRes := validateRowReferences(batch, row, cols, refCache)
+	if !refRes.Valid {
+		return fmt.Sprintf("Baris #%d: %s", row.RowNumber, refRes.Message), nil
+	}
+	relations := refRes.Relations
+	parentMasterID := refRes.ParentMasterID
 
-	var refs *batchReferenceTables
-	// Dependency-safe check (C.4): ensure referenced parent master_records are already published.
-	for _, col := range cols {
-		if col.RelationTarget == nil || *col.RelationTarget == "" {
-			continue
-		}
-		val := lookupRowValue(normData, nil, col.ColumnKey)
-		if val == "" {
-			continue
-		}
-		target, err := model.Query[models.MasterRecord]().
-			WhereEq("instansi_id", batch.InstansiID).
-			WhereEq("entity_type", *col.RelationTarget).
-			WhereEq("master_code", val).
-			WhereEq("status", models.MasterPublished).
-			First(ctx)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				if _, isRef := ReferenceTableName(*col.RelationTarget); isRef {
-					if refs == nil {
-						loaded, refErr := loadBatchReferenceTables(ctx, cols)
-						if refErr != nil {
-							return "", refErr
-						}
-						refs = &loaded
-					}
-					if validateReferenceValue(ctx, *refs, batch.InstansiID, col, val) == "" {
-						continue
-					}
-				}
-				return fmt.Sprintf("Baris #%d: Menunggu data induk %s (%s) dipublikasikan terlebih dahulu.", row.RowNumber, *col.RelationTarget, val), nil
+	// Dependency-safe check (C.4): when a row declares RelationTarget to another MasterRecord entity_type,
+	// ensure the parent MasterRecord is published first.
+	if parentMasterID == nil {
+		for _, col := range cols {
+			if col.RelationTarget == nil || strings.TrimSpace(*col.RelationTarget) == "" {
+				continue
 			}
-			return "", err
-		}
-		if parentMasterID == nil {
-			pid := target.ID
+			targetType := strings.TrimSpace(*col.RelationTarget)
+			if targetType == batch.EntityType {
+				continue
+			}
+			if _, isRef := ReferenceTableName(targetType); isRef {
+				continue
+			}
+			val := strings.TrimSpace(lookupRowValue(normData, sensData, col.ColumnKey))
+			if val == "" {
+				continue
+			}
+			var foundParent *models.MasterRecord
+			for i := range refCache.masters {
+				m := &refCache.masters[i]
+				if m.EntityType == targetType && strings.EqualFold(m.MasterCode, val) {
+					foundParent = m
+					break
+				}
+			}
+			if foundParent == nil {
+				return fmt.Sprintf("Baris #%d: Menunggu data induk %s (%s) dipublikasikan terlebih dahulu.", row.RowNumber, targetType, val), nil
+			}
+			pid := foundParent.ID
 			parentMasterID = &pid
+			relations = append(relations, pendingRelation{
+				targetID:     foundParent.ID,
+				relationType: "relates_to_" + targetType,
+			})
 		}
-		relations = append(relations, pendingRelation{
-			targetID:     target.ID,
-			relationType: "relates_to_" + *col.RelationTarget,
-		})
 	}
 
-	masterCode, name := extractCodeAndName(batch.ID, row, cols)
+	masterCode, explicitName, name := extractCodeAndNames(batch.ID, row, cols)
 	now := date.Now(ctx)
 	var actorID *int64
 	if actor != nil {
 		actorID = &actor.ID
 	}
 
-	// Freshness re-check (C.4): avoid duplicate/stale overwrite on concurrent publishes.
+	// Freshness re-check (C.4): avoid duplicate/stale overwrite on concurrent publishes,
+	// while allowing complementary non-conflicting partial data from another division.
 	existing, err := model.Query[models.MasterRecord]().
 		WhereEq("instansi_id", batch.InstansiID).
 		WhereEq("entity_type", batch.EntityType).
@@ -1012,41 +1062,75 @@ func publishRowInTx(
 	var masterID int64
 	if err == nil {
 		if row.OperationType == "new" && row.ReconciliationStatus != models.ReconcileApproved {
-			note := "Konflik terdeteksi saat publikasi: kode master sudah ada"
-			if err := model.Update(ctx, row, db.Values{
-				"reconciliation_status": models.ReconcileConflict,
-				"conflict_master_id":    &existing.ID,
-				"reviewer_note":         &note,
-			}); err != nil {
-				return "", err
+			liveDiffs := buildFieldDiffs(cols, existing, *row)
+			if len(liveDiffs) > 0 {
+				note := "Konflik terdeteksi saat publikasi: nilai berbeda dengan data terbit yang sudah ada"
+				diffWrapped := db.NewJSON(liveDiffs)
+				if err := model.Update(ctx, row, db.Values{
+					"reconciliation_status": models.ReconcileConflict,
+					"conflict_master_id":    &existing.ID,
+					"diff_summary":          &diffWrapped,
+					"reviewer_note":         &note,
+				}); err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("Baris #%d: Konflik nilai terdeteksi terhadap data terbit %s (ditandai konflik).", row.RowNumber, masterCode), nil
 			}
-			return fmt.Sprintf("Baris #%d: Kode master %s sudah ada di master data (ditandai konflik).", row.RowNumber, masterCode), nil
 		}
 
-		mergedAttrs := maps.Clone(existing.Attributes.V)
-		if mergedAttrs == nil {
-			mergedAttrs = make(map[string]any, len(normData))
-		}
-		maps.Copy(mergedAttrs, normData)
+		mergedAttrs := mergeNonEmptyAttrs(existing.Attributes.V, normData)
 		attrsJSON := db.NewJSON(mergedAttrs)
 
 		var sensJSON *db.JSON[map[string]any]
 		if existing.SensitiveAttributes != nil || len(sensData) > 0 {
-			mergedSens := map[string]any{}
+			var existingSens map[string]any
 			if existing.SensitiveAttributes != nil {
-				maps.Copy(mergedSens, existing.SensitiveAttributes.V)
+				existingSens = existing.SensitiveAttributes.V
 			}
-			maps.Copy(mergedSens, sensData)
+			mergedSens := mergeNonEmptyAttrs(existingSens, sensData)
 			wrapped := db.NewJSON(mergedSens)
 			sensJSON = &wrapped
 		}
 
+		// Preserve existing name if the incoming partial row did not provide an explicit name.
+		finalName := existing.Name
+		if explicitName != "" {
+			finalName = explicitName
+		} else if strings.TrimSpace(finalName) == "" {
+			finalName = name
+		}
+
+		finalParentID := existing.ParentMasterID
+		if parentMasterID != nil {
+			finalParentID = parentMasterID
+		}
+		finalTenantID := existing.TenantID
+		if refRes.TenantID != nil {
+			finalTenantID = refRes.TenantID
+		} else if row.TenantID != nil {
+			finalTenantID = row.TenantID
+		}
+		finalKavlingID := existing.KavlingID
+		if refRes.KavlingID != nil {
+			finalKavlingID = refRes.KavlingID
+		} else if row.KavlingID != nil {
+			finalKavlingID = row.KavlingID
+		}
+		finalTemplateID := existing.TemplateID
+		if batch.TemplateID > 0 {
+			tid := batch.TemplateID
+			finalTemplateID = &tid
+		}
+
 		if err := model.Update(ctx, &existing, db.Values{
 			"owner_divisi_id":      &batch.DivisiID,
-			"name":                 name,
+			"template_id":          finalTemplateID,
+			"tenant_id":            finalTenantID,
+			"kavling_id":           finalKavlingID,
+			"name":                 finalName,
 			"attributes":           attrsJSON,
 			"sensitive_attributes": sensJSON,
-			"parent_master_id":     parentMasterID,
+			"parent_master_id":     finalParentID,
 			"status":               models.MasterPublished,
 			"source_submission_id": &row.ID,
 			"published_by":         actorID,
@@ -1056,18 +1140,38 @@ func publishRowInTx(
 		}
 		masterID = existing.ID
 	} else {
+		cleanNorm := mergeNonEmptyAttrs(nil, normData)
 		var sensJSON *db.JSON[map[string]any]
 		if len(sensData) > 0 {
-			wrapped := db.NewJSON(sensData)
-			sensJSON = &wrapped
+			cleanSens := mergeNonEmptyAttrs(nil, sensData)
+			if len(cleanSens) > 0 {
+				wrapped := db.NewJSON(cleanSens)
+				sensJSON = &wrapped
+			}
+		}
+		var tplPtr *int64
+		if batch.TemplateID > 0 {
+			tid := batch.TemplateID
+			tplPtr = &tid
+		}
+		resolvedTenantID := refRes.TenantID
+		if resolvedTenantID == nil {
+			resolvedTenantID = row.TenantID
+		}
+		resolvedKavlingID := refRes.KavlingID
+		if resolvedKavlingID == nil {
+			resolvedKavlingID = row.KavlingID
 		}
 		master := models.MasterRecord{
 			InstansiID:          batch.InstansiID,
 			OwnerDivisiID:       &batch.DivisiID,
+			TemplateID:          tplPtr,
+			TenantID:            resolvedTenantID,
+			KavlingID:           resolvedKavlingID,
 			EntityType:          batch.EntityType,
 			MasterCode:          masterCode,
 			Name:                name,
-			Attributes:          db.NewJSON(normData),
+			Attributes:          db.NewJSON(cleanNorm),
 			SensitiveAttributes: sensJSON,
 			ParentMasterID:      parentMasterID,
 			Status:              models.MasterPublished,
@@ -1138,11 +1242,12 @@ func refreshBatchPublishStats(ctx context.Context, batch *models.ImportBatch) er
 }
 
 type rowIdentity struct {
-	code        string
-	displayName string
-	hasRealCode bool
-	hasRealName bool
-	rowSig      string
+	code         string
+	explicitName string
+	displayName  string
+	hasRealCode  bool
+	hasRealName  bool
+	rowSig       string
 }
 
 func extractRowIdentity(batchID int64, row *models.SubmissionRow, cols []models.DataDictionaryColumn) rowIdentity {
@@ -1160,12 +1265,14 @@ func extractRowIdentity(batchID int64, row *models.SubmissionRow, cols []models.
 		code = fmt.Sprintf("ROW-%d-%d", batchID, row.RowNumber)
 	}
 
+	var explicitName string
 	var displayName string
 	var hasRealName bool
 	for _, col := range cols {
 		key := strings.ToLower(col.ColumnKey)
 		if strings.HasPrefix(key, "nama") || key == "name" {
 			if v := lookupRowValue(normData, sensData, col.ColumnKey); v != "" {
+				explicitName = v
 				displayName = v
 				hasRealName = true
 				break
@@ -1198,11 +1305,12 @@ func extractRowIdentity(batchID int64, row *models.SubmissionRow, cols []models.
 	}
 
 	return rowIdentity{
-		code:        code,
-		displayName: displayName,
-		hasRealCode: hasRealCode,
-		hasRealName: hasRealName,
-		rowSig:      rowSig,
+		code:         code,
+		explicitName: explicitName,
+		displayName:  displayName,
+		hasRealCode:  hasRealCode,
+		hasRealName:  hasRealName,
+		rowSig:       rowSig,
 	}
 }
 
@@ -1222,6 +1330,11 @@ func canonicalRowSignature(normData, sensData map[string]any, cols []models.Data
 func extractCodeAndName(batchID int64, row *models.SubmissionRow, cols []models.DataDictionaryColumn) (code string, name string) {
 	id := extractRowIdentity(batchID, row, cols)
 	return id.code, id.displayName
+}
+
+func extractCodeAndNames(batchID int64, row *models.SubmissionRow, cols []models.DataDictionaryColumn) (code string, explicitName string, displayName string) {
+	id := extractRowIdentity(batchID, row, cols)
+	return id.code, id.explicitName, id.displayName
 }
 
 func buildFieldDiffs(cols []models.DataDictionaryColumn, existing models.MasterRecord, row models.SubmissionRow) []models.FieldDiff {
@@ -1268,10 +1381,12 @@ func buildDiffsFromMaps(cols []models.DataDictionaryColumn, oldNorm, oldSens, ne
 			newVal = newNorm[col.ColumnKey]
 		}
 
-		if fmt.Sprint(oldVal) == fmt.Sprint(newVal) {
+		// Partial data rules (A, B, E, H, I): empty/missing value on either side is NOT a conflict.
+		if isEmptyAttrValue(oldVal) || isEmptyAttrValue(newVal) {
 			continue
 		}
-		if oldVal == nil && newVal == nil {
+		// Rule C: business-equivalent values (e.g. 40000000 vs 40000000.0, bool, trimmed strings) are NOT a conflict.
+		if valuesBusinessEqual(col, oldVal, newVal) {
 			continue
 		}
 
@@ -1284,4 +1399,483 @@ func buildDiffsFromMaps(cols []models.DataDictionaryColumn, oldNorm, oldSens, ne
 		})
 	}
 	return diffs
+}
+
+// isEmptyAttrValue returns true only for nil or blank/whitespace strings.
+// Numeric 0 and boolean false are treated as valid non-empty values.
+func isEmptyAttrValue(v any) bool {
+	if v == nil {
+		return true
+	}
+	switch val := v.(type) {
+	case string:
+		return strings.TrimSpace(val) == ""
+	case bool:
+		return false
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+		return false
+	default:
+		return strings.TrimSpace(fmt.Sprint(v)) == ""
+	}
+}
+
+func mergeNonEmptyAttrs(existing, incoming map[string]any) map[string]any {
+	merged := make(map[string]any, len(existing)+len(incoming))
+	for k, v := range existing {
+		if !isEmptyAttrValue(v) {
+			merged[k] = v
+		}
+	}
+	for k, v := range incoming {
+		if !isEmptyAttrValue(v) {
+			merged[k] = v
+		}
+	}
+	return merged
+}
+
+func valuesBusinessEqual(col models.DataDictionaryColumn, a, b any) bool {
+	dt := strings.ToLower(strings.TrimSpace(col.DataType))
+	switch dt {
+	case "integer", "int", "float", "decimal", "number", "currency":
+		fa, okA := parseNumericAttr(a)
+		fb, okB := parseNumericAttr(b)
+		if okA && okB {
+			return math.Abs(fa-fb) < 1e-9
+		}
+	case "boolean", "bool":
+		ba, okA := parseBoolAttr(a)
+		bb, okB := parseBoolAttr(b)
+		if okA && okB {
+			return ba == bb
+		}
+	}
+	return strings.TrimSpace(fmt.Sprint(a)) == strings.TrimSpace(fmt.Sprint(b))
+}
+
+func parseNumericAttr(v any) (float64, bool) {
+	switch n := v.(type) {
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case string:
+		cleaned := strings.TrimSpace(n)
+		cleaned = strings.TrimPrefix(cleaned, "Rp")
+		cleaned = strings.TrimPrefix(cleaned, "rp")
+		cleaned = strings.TrimSpace(cleaned)
+		cleaned = strings.ReplaceAll(cleaned, " ", "")
+		if f, err := strconv.ParseFloat(cleaned, 64); err == nil {
+			return f, true
+		}
+		// Indonesian format: 40.000.000 or 2.500,5
+		if strings.Contains(cleaned, ".") && strings.Count(cleaned, ".") >= 1 && !strings.Contains(cleaned, ",") {
+			parts := strings.Split(cleaned, ".")
+			if len(parts) >= 2 && len(parts[len(parts)-1]) == 3 {
+				if f, err := strconv.ParseFloat(strings.ReplaceAll(cleaned, ".", ""), 64); err == nil {
+					return f, true
+				}
+			}
+		}
+		if strings.Contains(cleaned, ",") {
+			indo := strings.ReplaceAll(strings.ReplaceAll(cleaned, ".", ""), ",", ".")
+			if f, err := strconv.ParseFloat(indo, 64); err == nil {
+				return f, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func parseBoolAttr(v any) (bool, bool) {
+	switch b := v.(type) {
+	case bool:
+		return b, true
+	case string:
+		switch strings.ToLower(strings.TrimSpace(b)) {
+		case "true", "1", "ya", "yes":
+			return true, true
+		case "false", "0", "tidak", "no":
+			return false, true
+		}
+	case int:
+		return b != 0, true
+	case float64:
+		return b != 0, true
+	}
+	return false, false
+}
+
+type pendingRelation struct {
+	targetID     int64
+	relationType string
+}
+
+type referenceValidationCache struct {
+	divisis  []models.Divisi
+	kavlings []models.Kavling
+	tenants  []models.Tenant
+	masters  []models.MasterRecord
+}
+
+type referenceCheckResult struct {
+	Valid          bool
+	Status         string // "valid", "unregistered", "mismatch", "inactive"
+	Message        string
+	Diffs          []models.FieldDiff
+	TenantID       *int64
+	DivisiID       *int64
+	KavlingID      *int64
+	ParentMasterID *int64
+	Relations      []pendingRelation
+}
+
+func loadReferenceValidationCache(ctx context.Context, instansiID int64) (referenceValidationCache, error) {
+	divisis, err := model.Query[models.Divisi]().Get(ctx)
+	if err != nil {
+		return referenceValidationCache{}, err
+	}
+	kavlings, err := model.Query[models.Kavling]().Get(ctx)
+	if err != nil {
+		return referenceValidationCache{}, err
+	}
+	tenants, err := model.Query[models.Tenant]().Get(ctx)
+	if err != nil {
+		return referenceValidationCache{}, err
+	}
+	masters, err := model.Query[models.MasterRecord]().
+		WhereEq("instansi_id", instansiID).
+		WhereEq("status", models.MasterPublished).
+		Get(ctx)
+	if err != nil {
+		return referenceValidationCache{}, err
+	}
+	return referenceValidationCache{
+		divisis:  divisis,
+		kavlings: kavlings,
+		tenants:  tenants,
+		masters:  masters,
+	}, nil
+}
+
+func validateRowReferences(
+	batch *models.ImportBatch,
+	row *models.SubmissionRow,
+	cols []models.DataDictionaryColumn,
+	cache referenceValidationCache,
+) referenceCheckResult {
+	res := referenceCheckResult{Valid: true, Status: "valid"}
+
+	var normData, sensData map[string]any
+	if row.NormalizedData != nil {
+		normData = row.NormalizedData.V
+	}
+	if row.SensitiveData != nil {
+		sensData = row.SensitiveData.V
+	}
+
+	for _, col := range cols {
+		if !isReferenceColumn(col) {
+			continue
+		}
+		colKey := strings.ToLower(strings.TrimSpace(col.ColumnKey))
+		// Skip self-identifying unique key when submitting new Tenant master records.
+		if col.IsUniqueKey && colKey == "kode_tenant" && batch.EntityType == models.EntityTenant {
+			continue
+		}
+		val := strings.TrimSpace(lookupRowValue(normData, sensData, col.ColumnKey))
+		if val == "" {
+			continue
+		}
+		lVal := strings.ToLower(val)
+		refTarget := ""
+		if col.RelationTarget != nil {
+			refTarget = strings.ToLower(strings.TrimSpace(*col.RelationTarget))
+		}
+
+		foundActive := false
+		foundInactive := false
+
+		switch {
+		case refTarget == "divisi" || colKey == "divisi" || colKey == "kode_divisi":
+			for _, d := range cache.divisis {
+				if d.InstansiID != batch.InstansiID {
+					continue
+				}
+				if strings.ToLower(d.Code) == lVal || strings.ToLower(d.Name) == lVal {
+					if !d.IsActive {
+						foundInactive = true
+						continue
+					}
+					id := d.ID
+					res.DivisiID = &id
+					foundActive = true
+					if supplied := strings.TrimSpace(lookupRowValue(normData, sensData, "nama_divisi")); supplied != "" &&
+						normalizeForDistance(supplied) != normalizeForDistance(d.Name) {
+						res.Valid = false
+						res.Status = "mismatch"
+						res.Message = fmt.Sprintf("Nama divisi pada pengajuan (%s) berbeda dengan Data Referensi (%s). Periksa perbedaan sebelum melanjutkan.", supplied, d.Name)
+						res.Diffs = append(res.Diffs, models.FieldDiff{
+							ColumnKey: "nama_divisi",
+							Label:     "Nama Divisi (Data Referensi)",
+							OldValue:  d.Name,
+							NewValue:  supplied,
+						})
+						return res
+					}
+					break
+				}
+			}
+			if foundInactive && !foundActive {
+				res.Valid = false
+				res.Status = "inactive"
+				res.Message = fmt.Sprintf("Divisi %s berstatus tidak aktif dalam Data Referensi. Hubungi Admin untuk memeriksa statusnya.", val)
+				return res
+			}
+
+		case refTarget == "kavling" || colKey == "kavling" || colKey == "kode_kavling":
+			var matchedKavling *models.Kavling
+			ambiguousKavling := false
+			for i := range cache.kavlings {
+				k := cache.kavlings[i]
+				if k.InstansiID != nil && *k.InstansiID != batch.InstansiID {
+					continue
+				}
+				if strings.ToLower(k.Code) == lVal || (k.Name != nil && strings.ToLower(*k.Name) == lVal) {
+					if !k.IsActive {
+						foundInactive = true
+						continue
+					}
+					if matchedKavling != nil && matchedKavling.ID != k.ID {
+						ambiguousKavling = true
+						break
+					}
+					copyK := k
+					matchedKavling = &copyK
+				}
+			}
+			if ambiguousKavling {
+				res.Valid = false
+				res.Status = "ambiguous"
+				res.KavlingID = nil
+				res.Message = fmt.Sprintf("Ditemukan lebih dari satu kandidat Kavling untuk '%s'. Gunakan kode kavling yang unik.", val)
+				return res
+			}
+			if matchedKavling != nil {
+				id := matchedKavling.ID
+				res.KavlingID = &id
+				foundActive = true
+				if matchedKavling.Name != nil && strings.TrimSpace(*matchedKavling.Name) != "" {
+					if supplied := strings.TrimSpace(lookupRowValue(normData, sensData, "nama_kavling")); supplied != "" &&
+						normalizeForDistance(supplied) != normalizeForDistance(*matchedKavling.Name) {
+						res.Valid = false
+						res.Status = "mismatch"
+						res.Message = fmt.Sprintf("Nama kavling pada pengajuan (%s) berbeda dengan Data Referensi (%s). Periksa perbedaan sebelum melanjutkan.", supplied, *matchedKavling.Name)
+						res.Diffs = append(res.Diffs, models.FieldDiff{
+							ColumnKey: "nama_kavling",
+							Label:     "Nama Kavling (Data Referensi)",
+							OldValue:  *matchedKavling.Name,
+							NewValue:  supplied,
+						})
+						return res
+					}
+				}
+			}
+			if foundInactive && !foundActive {
+				res.Valid = false
+				res.Status = "inactive"
+				res.Message = fmt.Sprintf("Kavling %s berstatus tidak aktif dalam Data Referensi. Hubungi Admin untuk memeriksa statusnya.", val)
+				return res
+			}
+
+		case refTarget == "tenant" || colKey == "tenant" || colKey == "kode_tenant":
+			var matchedTenant *models.Tenant
+			ambiguousTenant := false
+			for i := range cache.tenants {
+				t := cache.tenants[i]
+				if t.InstansiID != nil && *t.InstansiID != batch.InstansiID {
+					continue
+				}
+				if (t.Code != nil && strings.ToLower(*t.Code) == lVal) || strings.ToLower(t.Name) == lVal {
+					if !t.IsActive {
+						foundInactive = true
+						continue
+					}
+					if matchedTenant != nil && matchedTenant.ID != t.ID {
+						ambiguousTenant = true
+						break
+					}
+					copyT := t
+					matchedTenant = &copyT
+				}
+			}
+			if ambiguousTenant {
+				res.Valid = false
+				res.Status = "ambiguous"
+				res.TenantID = nil
+				res.Message = fmt.Sprintf("Ditemukan lebih dari satu kandidat Tenant untuk '%s'. Gunakan kode tenant yang unik.", val)
+				return res
+			}
+			if matchedTenant != nil {
+				id := matchedTenant.ID
+				res.TenantID = &id
+				foundActive = true
+				if supplied := strings.TrimSpace(lookupRowValue(normData, sensData, "nama_tenant")); supplied != "" &&
+					normalizeForDistance(supplied) != normalizeForDistance(matchedTenant.Name) {
+					res.Valid = false
+					res.Status = "mismatch"
+					res.Message = fmt.Sprintf("Nama tenant pada pengajuan (%s) berbeda dengan Data Referensi (%s). Periksa perbedaan sebelum melanjutkan.", supplied, matchedTenant.Name)
+					res.Diffs = append(res.Diffs, models.FieldDiff{
+						ColumnKey: "nama_tenant",
+						Label:     "Nama Tenant (Data Referensi)",
+						OldValue:  matchedTenant.Name,
+						NewValue:  supplied,
+					})
+					return res
+				}
+			}
+			if foundInactive && !foundActive {
+				res.Valid = false
+				res.Status = "inactive"
+				res.Message = fmt.Sprintf("Tenant %s berstatus tidak aktif dalam Data Referensi. Hubungi Admin untuk memeriksa statusnya.", val)
+				return res
+			}
+		}
+
+		// Also check published MasterRecords (for parent MasterRecord relations or legacy references).
+		for _, m := range cache.masters {
+			if refTarget != "" && m.EntityType != refTarget {
+				continue
+			}
+			if strings.ToLower(m.MasterCode) == lVal || strings.ToLower(m.Name) == lVal {
+				foundActive = true
+				if refTarget != "" {
+					if res.ParentMasterID == nil {
+						pid := m.ID
+						res.ParentMasterID = &pid
+					}
+					res.Relations = append(res.Relations, pendingRelation{
+						targetID:     m.ID,
+						relationType: "relates_to_" + refTarget,
+					})
+				}
+				break
+			}
+		}
+
+		if !foundActive {
+			res.Valid = false
+			res.Status = "unregistered"
+			label := col.DisplayLabel
+			if label == "" {
+				label = col.ColumnKey
+			}
+			res.Message = fmt.Sprintf("%s %s belum terdaftar dalam Data Referensi. Periksa kembali kode atau mintalah konfirmasi kepada divisi pengirim.", label, val)
+			return res
+		}
+	}
+
+	return res
+}
+
+// ReverifyRowReferences re-runs Data Referensi validation for a single row after Admin updates
+// reference tables, without requiring re-upload or losing notes/evidence/corrections.
+func ReverifyRowReferences(ctx context.Context, actor *models.User, rowID int64) (valid bool, message string, err error) {
+	err = db.Transaction(ctx, func(ctx context.Context) error {
+		row, err := model.Find[models.SubmissionRow](ctx, rowID)
+		if err != nil {
+			return err
+		}
+		if row.ReconciliationStatus == models.ReconcilePublished {
+			return errors.New("data sudah diterbitkan dan tidak dapat dikoreksi ulang")
+		}
+		batch, err := model.Find[models.ImportBatch](ctx, row.BatchID)
+		if err != nil {
+			return err
+		}
+		cols, err := model.Query[models.DataDictionaryColumn]().
+			WhereEq("template_id", batch.TemplateID).
+			OrderBy("sort_order").
+			OrderBy("id").
+			Get(ctx)
+		if err != nil {
+			return err
+		}
+		refCache, err := loadReferenceValidationCache(ctx, batch.InstansiID)
+		if err != nil {
+			return err
+		}
+
+		oldStatus := row.ReconciliationStatus
+		refRes := validateRowReferences(&batch, &row, cols, refCache)
+		valid = refRes.Valid
+
+		updateVals := db.Values{
+			"tenant_id":  refRes.TenantID,
+			"divisi_id":  refRes.DivisiID,
+			"kavling_id": refRes.KavlingID,
+		}
+
+		if !refRes.Valid {
+			at := models.AnomalyUnregisteredRef
+			updateVals["anomaly_type"] = &at
+			updateVals["reconciliation_status"] = models.ReconcileConflict
+			updateVals["reviewer_note"] = refRes.Message
+			if len(refRes.Diffs) > 0 {
+				wrapped := db.NewJSON(refRes.Diffs)
+				updateVals["diff_summary"] = &wrapped
+			} else {
+				updateVals["diff_summary"] = nil
+			}
+			message = refRes.Message
+		} else {
+			// Reference is now valid. Re-check if any value conflict against an existing published master remains.
+			masterCode, _ := extractCodeAndName(batch.ID, &row, cols)
+			var remainingDiffs []models.FieldDiff
+			if existing, findErr := model.Query[models.MasterRecord]().
+				WhereEq("instansi_id", batch.InstansiID).
+				WhereEq("entity_type", batch.EntityType).
+				WhereEq("master_code", masterCode).
+				WhereEq("status", models.MasterPublished).
+				First(ctx); findErr == nil {
+				remainingDiffs = buildFieldDiffs(cols, existing, row)
+			}
+
+			if len(remainingDiffs) > 0 {
+				at := models.AnomalyValueAnomaly
+				wrapped := db.NewJSON(remainingDiffs)
+				updateVals["anomaly_type"] = &at
+				updateVals["reconciliation_status"] = models.ReconcileConflict
+				updateVals["diff_summary"] = &wrapped
+				message = "Data Referensi sudah sesuai, namun masih terdapat perbedaan nilai yang perlu diputuskan PIC Master."
+			} else {
+				updateVals["anomaly_type"] = nil
+				updateVals["diff_summary"] = nil
+				if row.ReconciliationStatus == models.ReconcileNeedsEvidence {
+					// Keep active evidence request until explicitly resolved by PIC Master.
+					message = "Data Referensi sudah sesuai. Permintaan bukti tetap aktif hingga diselesaikan oleh PIC Master."
+				} else {
+					if row.ReconciliationStatus != models.ReconcilePublished && row.ReconciliationStatus != models.ReconcileApproved {
+						updateVals["reconciliation_status"] = models.ReconcileClean
+					}
+					message = "Data sudah sesuai dengan referensi terbaru dan dapat dilanjutkan ke tahap berikutnya."
+				}
+			}
+		}
+
+		if err := model.Update(ctx, &row, updateVals); err != nil {
+			return err
+		}
+
+		return RecordAudit(ctx, actor, "submission_row.references_reverified", "submission_row", &row.ID,
+			map[string]any{"reconciliation_status": oldStatus},
+			map[string]any{"reconciliation_status": updateVals["reconciliation_status"], "valid": valid},
+			&message,
+		)
+	})
+	return valid, message, err
 }

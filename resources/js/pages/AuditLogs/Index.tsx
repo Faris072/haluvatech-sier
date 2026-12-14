@@ -117,7 +117,7 @@ export default function Index({ audit_logs, filters }: AuditLogsIndexProps) {
 
             <HaluvaPageHeader
                 title="Log Aktivitas Sistem"
-                description="Telusuri jejak perubahan data, persetujuan, dan aktivitas pengguna pada sistem."
+                description="Telusuri perubahan data dan aktivitas pengguna dalam sistem."
             />
 
             <HaluvaDataGrid

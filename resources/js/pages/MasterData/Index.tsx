@@ -14,6 +14,7 @@ import { Head, router, usePage } from '@inertiajs/react';
 import { Lock, Search } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 
+import { DataTraceabilitySection } from '@/components/DataTraceabilitySection';
 import { HaluvaPageHeader } from '@/components/HaluvaPageHeader';
 import { Pagination } from '@/components/Pagination';
 import { Badge } from '@/components/ui/badge';
@@ -339,6 +340,7 @@ export default function Index({
                                 </dl>
                             </div>
                         )}
+                        <DataTraceabilitySection endpoint={`/master-data/${selected.id}/trace`} defaultTab="original" />
                     </div>
                 )}
 

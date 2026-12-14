@@ -54,7 +54,7 @@ import {
 const USER_COLUMNS: DataGridColumnOption[] = [
     { id: 'name', label: 'Nama & email', hideable: false },
     { id: 'role', label: 'Peran', hideable: true },
-    { id: 'org', label: 'Kawasan & divisi', hideable: true },
+    { id: 'org', label: 'Divisi', hideable: true },
     { id: 'sensitive', label: 'Data sensitif', hideable: true },
     { id: 'status', label: 'Status', hideable: true },
 ];
@@ -72,20 +72,34 @@ const ROLE_DESCRIPTIONS: Record<Role, string> = {
     ti: 'Akses penuh seluruh fitur sistem termasuk konfigurasi templat, manajemen pengguna TI, pengajuan, dan rekonsiliasi.',
 };
 
+interface UserStats {
+    all: number;
+    admin: number;
+    ti: number;
+    pic_divisi: number;
+    pic_master: number;
+    active: number;
+    inactive: number;
+}
+
 interface UsersIndexProps {
     users: Paginator<User>;
+    stats?: UserStats;
     instansis: Instansi[];
     divisis: Divisi[];
+    sierConfigError?: string;
     filters?: {
         search?: string;
         role?: string;
         instansi_id?: string;
+        sort?: string;
+        dir?: string;
     };
 }
 
 const ALL_ROLES: Role[] = ['pic_divisi', 'pic_master', 'admin', 'ti'];
 
-export default function Index({ users, instansis, divisis, filters }: UsersIndexProps) {
+export default function Index({ users, stats, instansis, divisis, sierConfigError = '', filters }: UsersIndexProps) {
     const { props } = usePage<SharedProps>();
     const currentUser = props.auth?.user;
     const isTI = currentUser?.role === 'ti';
@@ -94,7 +108,9 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
     const [roleFilter, setRoleFilter] = useState(filters?.role || 'all');
     const [instansiFilter, setInstansiFilter] = useState(filters?.instansi_id || 'all');
     const [viewTab, setViewTab] = useState<'all' | 'admin'>('all');
-    const [sort, setSort] = useState<DataGridSortState | null>(null);
+    const [sort, setSort] = useState<DataGridSortState | null>(() =>
+        filters?.sort ? { key: filters.sort, direction: filters.dir === 'desc' ? 'desc' : 'asc' } : null,
+    );
     const [visibleCols, setVisibleCols] = useDataGridColumnVisibility('sier:users:cols', USER_DEFAULT_COLS);
     const [dialogOpen, setDialogOpen] = useState(false);
     const [editing, setEditing] = useState<User | null>(null);
@@ -119,17 +135,30 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
         is_active: true,
     });
 
-    const applyFilters = (nextSearch: string, nextRole: string, nextInstansi: string, nextPage?: number) => {
+    const applyFilters = (
+        nextSearch: string,
+        nextRole: string,
+        nextInstansi: string,
+        nextPage?: number,
+        nextSort: DataGridSortState | null = sort,
+    ) => {
         router.get(
             '/users',
             {
                 search: nextSearch || undefined,
                 role: nextRole !== 'all' ? nextRole : undefined,
                 instansi_id: nextInstansi !== 'all' ? nextInstansi : undefined,
+                sort: nextSort?.key || undefined,
+                dir: nextSort?.direction || undefined,
                 page: nextPage && nextPage > 1 ? nextPage : undefined,
             },
             { preserveState: true, replace: true },
         );
+    };
+
+    const handleSortChange = (nextSort: DataGridSortState | null) => {
+        setSort(nextSort);
+        applyFilters(search, roleFilter, instansiFilter, 1, nextSort);
     };
 
     const openCreate = () => {
@@ -164,19 +193,17 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
 
     const submitForm = (e: FormEvent) => {
         e.preventDefault();
-        const hasDivisi = Boolean(form.data.divisi_id && form.data.divisi_id !== 'none');
-        if (form.data.role === 'pic_divisi' && !hasDivisi) {
+        const isPicDivisi = form.data.role === 'pic_divisi';
+        if (isPicDivisi && (!form.data.divisi_id || form.data.divisi_id === 'none')) {
             form.setError('divisi_id', 'Divisi wajib dipilih.');
             return;
         }
-        const selectedDivisi = hasDivisi ? divisis.find((d) => String(d.id) === form.data.divisi_id) : undefined;
         const payload = {
             name: form.data.name,
             email: form.data.email,
             password: form.data.password || undefined,
             role: form.data.role,
-            instansi_id: selectedDivisi ? selectedDivisi.instansi_id : (editing?.instansi_id ?? null),
-            divisi_id: hasDivisi ? Number(form.data.divisi_id) : null,
+            divisi_id: isPicDivisi && form.data.divisi_id ? Number(form.data.divisi_id) : null,
             can_view_sensitive: form.data.can_view_sensitive,
             is_active: form.data.is_active,
         };
@@ -207,8 +234,8 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
 
     const availableRoles = isTI ? ALL_ROLES : ALL_ROLES.filter((r) => r !== 'ti');
     const adminCount = useMemo(
-        () => users.data.filter((u) => u.role === 'admin' || u.role === 'ti').length,
-        [users.data],
+        () => (stats ? stats.admin + stats.ti : users.data.filter((u) => u.role === 'admin' || u.role === 'ti').length),
+        [stats, users.data],
     );
 
     const displayedUsers = useMemo(() => {
@@ -223,24 +250,16 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
         });
     }, [users.data, viewTab, sort]);
 
-    const filterGroups = useMemo<DataGridFilterGroup[]>(() => {
-        const groups: DataGridFilterGroup[] = [
+    const filterGroups = useMemo<DataGridFilterGroup[]>(
+        () => [
             {
                 key: 'role',
                 label: 'Peran',
                 options: ALL_ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] })),
             },
-        ];
-        if (instansis.length > 0) {
-            groups.push({
-                key: 'instansi_id',
-                label: 'Kawasan / Instansi',
-                searchable: instansis.length > 6,
-                options: instansis.map((ins) => ({ value: String(ins.id), label: `${ins.code} — ${ins.name}` })),
-            });
-        }
-        return groups;
-    }, [instansis]);
+        ],
+        [],
+    );
 
     const activeFilterChips = useMemo<DataGridActiveFilterChip[]>(() => {
         const chips: DataGridActiveFilterChip[] = [];
@@ -270,8 +289,14 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
 
             <HaluvaPageHeader
                 title="Manajemen Pengguna"
-                description="Kelola akun pengguna, peran dan hak akses, izin data sensitif, serta unit organisasi."
+                description="Kelola akun pengguna, peran, dan hak akses sesuai tanggung jawab masing-masing."
             />
+
+            {sierConfigError && (
+                <div className="mb-4 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-900">
+                    {sierConfigError}
+                </div>
+            )}
 
             <HaluvaDataGrid
                 label="Daftar Pengguna"
@@ -295,7 +320,7 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                                     }
                                 }}
                                 tabs={[
-                                    { value: 'all', label: 'Semua Pengguna', count: users.total },
+                                    { value: 'all', label: 'Semua Pengguna', count: stats ? stats.all : users.total },
                                     { value: 'admin', label: 'Admin & TI', count: adminCount },
                                 ]}
                             />
@@ -345,7 +370,7 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                                 <DataGridSort
                                     options={USER_SORT_OPTIONS}
                                     value={sort}
-                                    onChange={setSort}
+                                    onChange={handleSortChange}
                                     labels={{
                                         tooltip: 'Urutkan data',
                                         title: 'Urutkan berdasarkan',
@@ -413,19 +438,24 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                 <thead>
                     <tr>
                         {visibleSet.has('name') && (
-                            <DataGridSortHeader sortKey="name" sort={sort} onSortChange={setSort}>
+                            <DataGridSortHeader sortKey="name" sort={sort} onSortChange={handleSortChange}>
                                 Nama &amp; email
                             </DataGridSortHeader>
                         )}
                         {visibleSet.has('role') && (
-                            <DataGridSortHeader sortKey="role" sort={sort} onSortChange={setSort}>
+                            <DataGridSortHeader sortKey="role" sort={sort} onSortChange={handleSortChange}>
                                 Peran
                             </DataGridSortHeader>
                         )}
-                        {visibleSet.has('org') && <th scope="col">Kawasan &amp; divisi</th>}
+                        {visibleSet.has('org') && <th scope="col">Divisi</th>}
                         {visibleSet.has('sensitive') && <th scope="col">Data sensitif</th>}
                         {visibleSet.has('status') && (
-                            <DataGridSortHeader sortKey="status" sort={sort} onSortChange={setSort} className="w-28">
+                            <DataGridSortHeader
+                                sortKey="status"
+                                sort={sort}
+                                onSortChange={handleSortChange}
+                                className="w-28"
+                            >
                                 Status
                             </DataGridSortHeader>
                         )}
@@ -497,10 +527,13 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                                     )}
                                     {visibleSet.has('org') && (
                                         <td className="text-xs">
-                                            <div className="font-medium">{item.instansi?.code ?? '—'}</div>
-                                            <div className="text-[var(--haluva-muted-text)]">
-                                                {item.divisi ? `${item.divisi.code} — ${item.divisi.name}` : '—'}
-                                            </div>
+                                            {item.divisi ? (
+                                                <span className="font-medium text-[var(--haluva-text-color)]">
+                                                    {item.divisi.code} — {item.divisi.name}
+                                                </span>
+                                            ) : (
+                                                <span className="text-[var(--haluva-muted-text)]">—</span>
+                                            )}
                                         </td>
                                     )}
                                     {visibleSet.has('sensitive') && (
@@ -588,6 +621,7 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                                 </Label>
                                 <PasswordInput
                                     id="user-password"
+                                    autoComplete="new-password"
                                     value={form.data.password}
                                     onChange={(e) => form.setData('password', e.target.value)}
                                     required={!editing}
@@ -603,7 +637,17 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                                 <Label required>Peran dan Hak Akses</Label>
                                 <SearchableSelect
                                     value={form.data.role}
-                                    onValueChange={(value) => form.setData('role', value as Role)}
+                                    onValueChange={(value) => {
+                                        const nextRole = value as Role;
+                                        form.setData((prev) => ({
+                                            ...prev,
+                                            role: nextRole,
+                                            divisi_id: nextRole === 'pic_divisi' ? prev.divisi_id : '',
+                                        }));
+                                        if (nextRole !== 'pic_divisi') {
+                                            form.clearErrors('divisi_id');
+                                        }
+                                    }}
                                     options={availableRoles.map((role) => ({ value: role, label: ROLE_LABELS[role] }))}
                                     placeholder="Pilih peran"
                                 />
@@ -620,32 +664,27 @@ export default function Index({ users, instansis, divisis, filters }: UsersIndex
                             </div>
                         )}
 
-                        <div className="space-y-1.5">
-                            <Label required={form.data.role === 'pic_divisi'}>
-                                Divisi{form.data.role !== 'pic_divisi' ? ' (Opsional)' : ''}
-                            </Label>
-                            <SearchableSelect
-                                value={form.data.divisi_id}
-                                onValueChange={(value) => {
-                                    form.setData('divisi_id', value);
-                                    form.clearErrors('divisi_id');
-                                }}
-                                pinnedOptions={
-                                    form.data.role !== 'pic_divisi'
-                                        ? [{ value: 'none', label: 'Tanpa Divisi (Lintas Divisi)' }]
-                                        : undefined
-                                }
-                                options={divisis.map((div) => ({
-                                    value: String(div.id),
-                                    label: `${div.code} — ${div.name}`,
-                                }))}
-                                searchEndpoint="/lookups/divisis"
-                                placeholder="Pilih divisi dari Master Data Divisi"
-                            />
-                            {form.errors.divisi_id && (
-                                <p className="text-xs text-destructive">{form.errors.divisi_id}</p>
-                            )}
-                        </div>
+                        {form.data.role === 'pic_divisi' && (
+                            <div className="space-y-1.5">
+                                <Label required>Divisi</Label>
+                                <SearchableSelect
+                                    value={form.data.divisi_id}
+                                    onValueChange={(value) => {
+                                        form.setData('divisi_id', value);
+                                        form.clearErrors('divisi_id');
+                                    }}
+                                    options={divisis.map((div) => ({
+                                        value: String(div.id),
+                                        label: `${div.code} — ${div.name}`,
+                                    }))}
+                                    searchEndpoint="/lookups/divisis"
+                                    placeholder="Pilih divisi dari Master Data Divisi"
+                                />
+                                {form.errors.divisi_id && (
+                                    <p className="text-xs text-destructive">{form.errors.divisi_id}</p>
+                                )}
+                            </div>
+                        )}
 
                         <div className="space-y-2.5">
                             <HaluvaCheckbox

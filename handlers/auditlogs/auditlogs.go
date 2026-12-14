@@ -1,11 +1,14 @@
 package auditlogs
 
 import (
+	"strings"
+
 	"go.laravel.com/auth"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
+	"app/actions"
 	"app/models"
 	"app/policies"
 )
@@ -15,6 +18,8 @@ type AuditLogFilters struct {
 	TargetType string `json:"target_type"`
 	ActorID    *int64 `json:"actor_id"`
 	Search     string `json:"search"`
+	Sort       string `json:"sort"`
+	Dir        string `json:"dir"`
 }
 
 func Index(r *web.Request) *web.Response {
@@ -46,9 +51,38 @@ func Index(r *web.Request) *web.Response {
 		})
 	}
 
-	auditLogs, err := query.Latest("created_at").Latest("id").Paginate(r, r.Page(20))
+	switch filters.Sort {
+	case "action":
+		if strings.EqualFold(filters.Dir, "asc") {
+			query = query.OrderBy("action")
+		} else {
+			query = query.OrderByDesc("action")
+		}
+	case "target_type":
+		if strings.EqualFold(filters.Dir, "asc") {
+			query = query.OrderBy("target_type")
+		} else {
+			query = query.OrderByDesc("target_type")
+		}
+	case "created_at":
+		if strings.EqualFold(filters.Dir, "asc") {
+			query = query.OrderBy("created_at").OrderBy("id")
+		} else {
+			query = query.OrderByDesc("created_at").OrderByDesc("id")
+		}
+	default:
+		query = query.Latest("created_at").Latest("id")
+	}
+
+	auditLogs, err := query.Paginate(r, r.Page(20))
 	if err != nil {
 		return web.Fail(err)
+	}
+
+	viewer := models.CurrentUser(r)
+	items := auditLogs.Items()
+	for i := range items {
+		actions.MaskAuditLogForUser(&items[i], viewer)
 	}
 
 	return inertia.Render("AuditLogs/Index", inertia.Props{

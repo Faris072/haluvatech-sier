@@ -102,8 +102,14 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	lockedMap := make(map[int64]bool, len(templates))
 	for i := range templates {
 		sortColumns(templates[i].Columns)
+		locked, err := isTemplateLocked(r, templates[i].ID)
+		if err != nil {
+			return web.Fail(err)
+		}
+		lockedMap[templates[i].ID] = locked
 	}
 
 	instansis, err := model.Query[models.Instansi]().OrderBy("code").OrderBy("id").Get(r)
@@ -130,6 +136,7 @@ func Index(r *web.Request) *web.Response {
 		"templates":      templates,
 		"activeTemplate": activeTemplate,
 		"columns":        columns,
+		"lockedMap":      lockedMap,
 		"instansis":      instansis,
 		"divisis":        divisis,
 		"entityTypes":    entityTypes,
@@ -203,8 +210,14 @@ func Show(r *web.Request) *web.Response {
 		catalogColumns = append(catalogColumns, c)
 	}
 
+	locked, err := isTemplateLocked(r, tpl.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	return inertia.Render("Templates/Show", inertia.Props{
 		"template":             tpl,
+		"isLocked":             locked,
 		"otherVersions":        otherVersions,
 		"catalogColumns":       catalogColumns,
 		"instansis":            instansis,
@@ -237,12 +250,21 @@ func StoreTemplate(r *web.Request) *web.Response {
 		createdBy = &actor.ID
 	}
 
+	instansiID := form.InstansiID
+	if instansiID == nil {
+		defaultID, err := actions.DefaultSIERInstansiID(r)
+		if err != nil {
+			return web.Invalid("instansi_id", err.Error())
+		}
+		instansiID = &defaultID
+	}
+
 	tpl := models.DataDictionaryTemplate{
 		EntityType:  entityType,
 		Version:     nextVersion,
 		Name:        strings.TrimSpace(form.Name),
 		Description: form.Description,
-		InstansiID:  form.InstansiID,
+		InstansiID:  instansiID,
 		IsActive:    false,
 		CreatedBy:   createdBy,
 	}
@@ -342,12 +364,22 @@ func ActivateTemplate(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	colCount, err := model.Query[models.DataDictionaryColumn]().WhereEq("template_id", tpl.ID).Count(r)
+	cols, err := model.Query[models.DataDictionaryColumn]().WhereEq("template_id", tpl.ID).Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	if colCount == 0 {
+	if len(cols) == 0 {
 		return web.Invalid("template", "Templat belum memiliki kolom. Tambahkan minimal satu kolom sebelum mengaktifkan templat.")
+	}
+	hasIdentity := false
+	for _, c := range cols {
+		if c.IsUniqueKey || c.IsSystemDefault {
+			hasIdentity = true
+			break
+		}
+	}
+	if !hasIdentity {
+		return web.Invalid("template", "Templat harus memiliki minimal satu kolom identitas atau kunci unik sebelum diaktifkan.")
 	}
 
 	err = db.Transaction(r, func(ctx context.Context) error {
@@ -381,6 +413,14 @@ func UpdateTemplate(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	locked, err := isTemplateLocked(r, tpl.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if locked {
+		return web.Invalid("template", "Struktur templat terkunci karena sudah digunakan dalam pengajuan atau data terbit. Buat versi baru untuk melakukan perubahan.")
+	}
+
 	form, err := r.Validate[StoreTemplateForm]()
 	if err != nil {
 		return web.Fail(err)
@@ -396,7 +436,9 @@ func UpdateTemplate(r *web.Request) *web.Response {
 	tpl.EntityType = normalizeKey(form.EntityType)
 	tpl.Name = strings.TrimSpace(form.Name)
 	tpl.Description = form.Description
-	tpl.InstansiID = form.InstansiID
+	if form.InstansiID != nil {
+		tpl.InstansiID = form.InstansiID
+	}
 	if err := model.Save(r, &tpl); err != nil {
 		return web.Fail(err)
 	}
@@ -431,8 +473,12 @@ func DestroyTemplate(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	if usedByBatch {
-		return web.Invalid("template", "Templat dokumen tidak dapat dihapus karena sudah digunakan pada pengajuan data.")
+	usedByMaster, err := model.Query[models.MasterRecord]().WhereEq("template_id", tpl.ID).Exists(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if tpl.LockedAt != nil || usedByBatch || usedByMaster {
+		return web.Invalid("template", "Templat dokumen tidak dapat dihapus karena sudah digunakan pada pengajuan atau data terbit.")
 	}
 
 	oldValues := map[string]any{
@@ -459,12 +505,23 @@ func StoreColumn(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	locked, err := isTemplateLocked(r, tpl.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if locked {
+		return web.Invalid("template", "Struktur templat terkunci karena sudah digunakan dalam pengajuan data. Buat versi baru untuk menambah kolom.")
+	}
+
 	form, err := r.Validate[ColumnForm]()
 	if err != nil {
 		return web.Fail(err)
 	}
 
 	columnKey := normalizeKey(form.ColumnKey)
+	if columnKey == "" {
+		return web.Invalid("column_key", "Kode kolom tidak valid.")
+	}
 	if resp := validateColumnExtras(r, tpl.ID, 0, columnKey, form.RelationTarget, form.ValidationRules); resp != nil {
 		return resp
 	}
@@ -482,7 +539,12 @@ func StoreColumn(r *web.Request) *web.Response {
 		RelationTarget:  normalizeRelationTarget(form.RelationTarget),
 		SortOrder:       form.SortOrder,
 	}
-	if err := model.Create(r, &col); err != nil {
+	if err := db.Transaction(r, func(ctx context.Context) error {
+		if err := model.Create(ctx, &col); err != nil {
+			return err
+		}
+		return normalizeTemplateColumnOrder(ctx, tpl.ID)
+	}); err != nil {
 		return web.Fail(err)
 	}
 
@@ -499,12 +561,23 @@ func UpdateColumn(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	locked, err := isTemplateLocked(r, col.TemplateID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if locked {
+		return web.Invalid("template", "Struktur templat terkunci karena sudah digunakan dalam pengajuan data. Buat versi baru untuk mengubah kolom.")
+	}
+
 	form, err := r.Validate[ColumnForm]()
 	if err != nil {
 		return web.Fail(err)
 	}
 
 	columnKey := normalizeKey(form.ColumnKey)
+	if columnKey == "" {
+		return web.Invalid("column_key", "Kode kolom tidak valid.")
+	}
 	if resp := validateColumnExtras(r, col.TemplateID, col.ID, columnKey, form.RelationTarget, form.ValidationRules); resp != nil {
 		return resp
 	}
@@ -521,7 +594,12 @@ func UpdateColumn(r *web.Request) *web.Response {
 	col.RelationTarget = normalizeRelationTarget(form.RelationTarget)
 	col.SortOrder = form.SortOrder
 
-	if err := model.Save(r, &col); err != nil {
+	if err := db.Transaction(r, func(ctx context.Context) error {
+		if err := model.Save(ctx, &col); err != nil {
+			return err
+		}
+		return normalizeTemplateColumnOrder(ctx, col.TemplateID)
+	}); err != nil {
 		return web.Fail(err)
 	}
 
@@ -542,8 +620,50 @@ func DestroyColumn(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	locked, err := isTemplateLocked(r, col.TemplateID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if locked {
+		return web.Invalid("template", "Struktur templat terkunci karena sudah digunakan dalam pengajuan data. Buat versi baru untuk menghapus kolom.")
+	}
+
+	if col.IsSystemDefault {
+		return web.Invalid("column", "Kolom sistem bawaan tidak dapat dihapus.")
+	}
+
+	tpl, err := model.Query[models.DataDictionaryTemplate]().WhereEq("id", col.TemplateID).First(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	allCols, err := model.Query[models.DataDictionaryColumn]().WhereEq("template_id", col.TemplateID).Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if tpl.IsActive && len(allCols) <= 1 {
+		return web.Invalid("column", "Templat aktif minimal harus memiliki satu kolom.")
+	}
+	if tpl.IsActive && col.IsUniqueKey {
+		otherUnique := false
+		for _, c := range allCols {
+			if c.ID != col.ID && c.IsUniqueKey {
+				otherUnique = true
+				break
+			}
+		}
+		if !otherUnique {
+			return web.Invalid("column", "Kolom kunci unik terakhir pada templat aktif tidak dapat dihapus.")
+		}
+	}
+
 	oldValues := columnSnapshot(&col)
-	if err := model.Delete(r, &col); err != nil {
+	if err := db.Transaction(r, func(ctx context.Context) error {
+		if err := model.Delete(ctx, &col); err != nil {
+			return err
+		}
+		return normalizeTemplateColumnOrder(ctx, col.TemplateID)
+	}); err != nil {
 		return web.Fail(err)
 	}
 
@@ -639,6 +759,52 @@ func sortColumns(cols []models.DataDictionaryColumn) {
 		}
 		return cmp.Compare(a.ID, b.ID)
 	})
+}
+
+func isTemplateLocked(ctx context.Context, templateID int64) (bool, error) {
+	tpl, err := model.Query[models.DataDictionaryTemplate]().WhereEq("id", templateID).First(ctx)
+	if err == nil && tpl.LockedAt != nil {
+		return true, nil
+	}
+	usedByBatch, err := model.Query[models.ImportBatch]().WhereEq("template_id", templateID).Exists(ctx)
+	if err != nil {
+		return false, err
+	}
+	if usedByBatch {
+		_, _ = db.Exec(ctx, "UPDATE data_dictionary_templates SET locked_at = COALESCE(locked_at, NOW()) WHERE id = ?", templateID)
+		return true, nil
+	}
+	usedByMaster, err := model.Query[models.MasterRecord]().WhereEq("template_id", templateID).Exists(ctx)
+	if err != nil {
+		return false, err
+	}
+	if usedByMaster {
+		_, _ = db.Exec(ctx, "UPDATE data_dictionary_templates SET locked_at = COALESCE(locked_at, NOW()) WHERE id = ?", templateID)
+		return true, nil
+	}
+	return false, nil
+}
+
+func normalizeTemplateColumnOrder(ctx context.Context, templateID int64) error {
+	cols, err := model.Query[models.DataDictionaryColumn]().
+		WhereEq("template_id", templateID).
+		OrderBy("sort_order").
+		OrderBy("id").
+		Get(ctx)
+	if err != nil {
+		return err
+	}
+	sortColumns(cols)
+	for i := range cols {
+		desired := i + 1
+		if cols[i].SortOrder != desired {
+			cols[i].SortOrder = desired
+			if err := model.Save(ctx, &cols[i]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func columnSnapshot(col *models.DataDictionaryColumn) map[string]any {

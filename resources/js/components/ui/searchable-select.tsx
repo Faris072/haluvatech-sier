@@ -176,7 +176,8 @@ export function SearchableSelect({
             .then((payload: unknown) => {
                 const rawList = Array.isArray(payload)
                     ? payload
-                    : ((payload as { data?: unknown; options?: unknown })?.data ??
+                    : ((payload as { items?: unknown; data?: unknown; options?: unknown })?.items ??
+                      (payload as { data?: unknown })?.data ??
                       (payload as { options?: unknown })?.options ??
                       []);
                 const parsed: SearchableSelectOption[] = Array.isArray(rawList)

@@ -135,12 +135,8 @@ export function DocumentPreviewPanel({ batch, onClose }: DocumentPreviewPanelPro
             return data.sheets;
         }
         const headers = data.columns.map((c) => c.label);
-        const rows = data.rows.map((r) =>
-            data.columns.map((c) => formatCellValue(r.cells[c.key])),
-        );
-        const sheetName = data.file_name
-            ? data.file_name.replace(/\.[^.]+$/, '').slice(0, 28) || 'Sheet1'
-            : 'Sheet1';
+        const rows = data.rows.map((r) => data.columns.map((c) => formatCellValue(r.cells[c.key])));
+        const sheetName = data.file_name ? data.file_name.replace(/\.[^.]+$/, '').slice(0, 28) || 'Sheet1' : 'Sheet1';
         return [{ name: sheetName, headers, rows }];
     }, [data]);
 
@@ -162,8 +158,7 @@ export function DocumentPreviewPanel({ batch, onClose }: DocumentPreviewPanelPro
     const downloadUrl = data?.download_url ?? `/division-uploads/${batch.id}/file?download=1`;
     const fileUrl = data?.file_url ?? `/division-uploads/${batch.id}/file`;
 
-    const HeaderIcon =
-        viewerType === 'pdf' ? FileText : viewerType === 'image' ? ImageIcon : FileSpreadsheet;
+    const HeaderIcon = viewerType === 'pdf' ? FileText : viewerType === 'image' ? ImageIcon : FileSpreadsheet;
 
     return (
         <div className="flex h-full min-h-0 flex-col bg-[var(--haluva-color-surface)]">
@@ -180,10 +175,7 @@ export function DocumentPreviewPanel({ batch, onClose }: DocumentPreviewPanelPro
                                   : 'text-sky-600',
                         )}
                     />
-                    <span
-                        className="truncate text-[13.5px] font-medium text-[var(--haluva-color-text)]"
-                        title={title}
-                    >
+                    <span className="truncate text-[13.5px] font-medium text-[var(--haluva-color-text)]" title={title}>
                         {title}
                     </span>
                 </div>
@@ -304,11 +296,7 @@ export function DocumentPreviewPanel({ batch, onClose }: DocumentPreviewPanelPro
                         </HaluvaButton>
                     </div>
                 ) : viewerType === 'pdf' && data?.has_original_file ? (
-                    <iframe
-                        src={fileUrl}
-                        title={title}
-                        className="h-full w-full flex-1 border-0 bg-[#f3f4f6]"
-                    />
+                    <iframe src={fileUrl} title={title} className="h-full w-full flex-1 border-0 bg-[#f3f4f6]" />
                 ) : viewerType === 'image' && data?.has_original_file ? (
                     <div className="flex flex-1 items-start justify-center overflow-auto bg-[#f3f4f6] p-6">
                         <div className="rounded-xl bg-white p-2 shadow-sm ring-1 ring-black/5">
@@ -343,9 +331,7 @@ export function DocumentPreviewPanel({ batch, onClose }: DocumentPreviewPanelPro
                                                     key={cIdx}
                                                     className={cn(
                                                         'h-6 min-w-[130px] border-r border-b border-[#e5e7eb] px-2.5 text-center text-[11px] font-medium select-none',
-                                                        isColActive
-                                                            ? 'bg-[#e6f4ec] text-[#146c43]'
-                                                            : 'text-[#64748b]',
+                                                        isColActive ? 'bg-[#e6f4ec] text-[#146c43]' : 'text-[#64748b]',
                                                     )}
                                                 >
                                                     {columnLetter(cIdx)}
@@ -370,8 +356,7 @@ export function DocumentPreviewPanel({ batch, onClose }: DocumentPreviewPanelPro
                                         {Array.from({ length: totalCols }).map((_, cIdx) => {
                                             const headerText = activeSheet.headers[cIdx] ?? '';
                                             const hasHeader = cIdx < activeSheet.headers.length;
-                                            const isSelected =
-                                                selectedCell.row === 0 && selectedCell.col === cIdx;
+                                            const isSelected = selectedCell.row === 0 && selectedCell.col === cIdx;
                                             return (
                                                 <td
                                                     key={cIdx}
@@ -381,8 +366,7 @@ export function DocumentPreviewPanel({ batch, onClose }: DocumentPreviewPanelPro
                                                         hasHeader
                                                             ? 'border-[#1f7a51]/40 bg-[#146c43] text-white'
                                                             : 'border-[#e5e7eb] bg-white text-[#0f172a]',
-                                                        isSelected &&
-                                                            'ring-2 ring-inset ring-[#10b981]',
+                                                        isSelected && 'ring-2 ring-inset ring-[#10b981]',
                                                     )}
                                                     title={headerText}
                                                 >
@@ -414,8 +398,7 @@ export function DocumentPreviewPanel({ batch, onClose }: DocumentPreviewPanelPro
                                                 {Array.from({ length: totalCols }).map((__, cIdx) => {
                                                     const val = rowCells?.[cIdx] ?? '';
                                                     const isSelected =
-                                                        selectedCell.row === rIdx + 1 &&
-                                                        selectedCell.col === cIdx;
+                                                        selectedCell.row === rIdx + 1 && selectedCell.col === cIdx;
                                                     return (
                                                         <td
                                                             key={cIdx}

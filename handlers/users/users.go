@@ -1,6 +1,8 @@
 package users
 
 import (
+	"strings"
+
 	"go.laravel.com/auth"
 	"go.laravel.com/hash"
 	"go.laravel.com/inertia"
@@ -18,6 +20,8 @@ type UserFilters struct {
 	Search     string `json:"search"`
 	Role       string `json:"role"`
 	InstansiID *int64 `json:"instansi_id"`
+	Sort       string `json:"sort"`
+	Dir        string `json:"dir"`
 }
 
 type StoreUser struct {
@@ -98,9 +102,78 @@ func Index(r *web.Request) *web.Response {
 		query = query.WhereEq("instansi_id", *filters.InstansiID)
 	}
 
+	switch filters.Sort {
+	case "name":
+		if strings.EqualFold(filters.Dir, "desc") {
+			query = query.OrderByDesc("name")
+		} else {
+			query = query.OrderBy("name")
+		}
+	case "email":
+		if strings.EqualFold(filters.Dir, "desc") {
+			query = query.OrderByDesc("email")
+		} else {
+			query = query.OrderBy("email")
+		}
+	case "role":
+		if strings.EqualFold(filters.Dir, "desc") {
+			query = query.OrderByDesc("role")
+		} else {
+			query = query.OrderBy("role")
+		}
+	case "status":
+		if strings.EqualFold(filters.Dir, "desc") {
+			query = query.OrderBy("is_active")
+		} else {
+			query = query.OrderByDesc("is_active")
+		}
+	}
+
 	users, err := query.OrderBy("id").Paginate(r, r.Page(15))
 	if err != nil {
 		return web.Fail(err)
+	}
+
+	// Compute global dataset statistics across all matching users (ignoring pagination and role tab)
+	statsBase := model.Query[models.User]()
+	if filters.Search != "" {
+		pattern := "%" + filters.Search + "%"
+		statsBase = statsBase.WhereGroup(func(q *model.Builder[models.User]) *model.Builder[models.User] {
+			return q.WhereLike("name", pattern, false).OrWhereLike("email", pattern, false)
+		})
+	}
+	if filters.InstansiID != nil && *filters.InstansiID > 0 {
+		statsBase = statsBase.WhereEq("instansi_id", *filters.InstansiID)
+	}
+	allMatchingUsers, err := statsBase.Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	userStats := map[string]int{
+		"all":        len(allMatchingUsers),
+		"admin":      0,
+		"ti":         0,
+		"pic_divisi": 0,
+		"pic_master": 0,
+		"active":     0,
+		"inactive":   0,
+	}
+	for _, u := range allMatchingUsers {
+		switch u.Role {
+		case models.RoleAdmin:
+			userStats["admin"]++
+		case models.RoleTI:
+			userStats["ti"]++
+		case models.RolePicDivisi:
+			userStats["pic_divisi"]++
+		case models.RolePicMaster:
+			userStats["pic_master"]++
+		}
+		if u.IsActive {
+			userStats["active"]++
+		} else {
+			userStats["inactive"]++
+		}
 	}
 
 	instansis, err := model.Query[models.Instansi]().OrderBy("code").OrderBy("id").Get(r)
@@ -108,16 +181,30 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	divisis, err := model.Query[models.Divisi]().OrderBy("code").OrderBy("id").Get(r)
-	if err != nil {
-		return web.Fail(err)
+	var divisis []models.Divisi
+	sierConfigError := ""
+	if sierID, sierErr := actions.DefaultSIERInstansiID(r); sierErr != nil {
+		divisis = []models.Divisi{}
+		sierConfigError = sierErr.Error()
+	} else {
+		divisis, err = model.Query[models.Divisi]().
+			WhereEq("is_active", true).
+			WhereEq("instansi_id", sierID).
+			OrderBy("code").
+			OrderBy("id").
+			Get(r)
+		if err != nil {
+			return web.Fail(err)
+		}
 	}
 
 	return inertia.Render("Users/Index", inertia.Props{
-		"users":     users,
-		"instansis": instansis,
-		"divisis":   divisis,
-		"filters":   filters,
+		"users":           users,
+		"stats":           userStats,
+		"instansis":       instansis,
+		"divisis":         divisis,
+		"sierConfigError": sierConfigError,
+		"filters":         filters,
 	})
 }
 
@@ -131,14 +218,29 @@ func Store(r *web.Request) *web.Response {
 	if form.Role == models.RoleTI && !actor.IsTI() {
 		return web.Fail(auth.Deny("Hanya TI yang dapat membuat akun TI."))
 	}
-	if form.Role == models.RolePicDivisi && form.DivisiID == nil {
-		return web.Invalid("divisi_id", "Divisi wajib dipilih untuk peran PIC Divisi.")
+	if form.Role == models.RolePicDivisi && (form.DivisiID == nil || *form.DivisiID == 0) {
+		return web.Invalid("divisi_id", "Divisi wajib dipilih untuk PIC Divisi.")
+	}
+	if form.Role != models.RolePicDivisi {
+		form.DivisiID = nil
 	}
 
-	if form.InstansiID == nil && form.DivisiID != nil {
-		if div, err := model.Find[models.Divisi](r, *form.DivisiID); err == nil {
-			instID := div.InstansiID
-			form.InstansiID = &instID
+	sierID, err := actions.DefaultSIERInstansiID(r)
+	if err != nil {
+		return web.Invalid("instansi_id", err.Error())
+	}
+	form.InstansiID = &sierID
+
+	if form.DivisiID != nil {
+		div, err := model.Find[models.Divisi](r, *form.DivisiID)
+		if err != nil {
+			return web.Invalid("divisi_id", "Divisi tidak ditemukan.")
+		}
+		if div.InstansiID != sierID {
+			return web.Invalid("divisi_id", "Divisi yang dipilih bukan bagian dari kawasan SIER aktif.")
+		}
+		if !div.IsActive {
+			return web.Invalid("divisi_id", "Divisi yang diarsipkan tidak dapat ditugaskan ke pengguna baru.")
 		}
 	}
 
@@ -190,16 +292,34 @@ func Update(r *web.Request) *web.Response {
 	if form.Role == models.RoleTI && !actor.IsTI() {
 		return web.Fail(auth.Deny("Hanya TI yang dapat menetapkan role TI."))
 	}
-	if form.Role == models.RolePicDivisi && form.DivisiID == nil {
-		return web.Invalid("divisi_id", "Divisi wajib dipilih untuk peran PIC Divisi.")
+	if form.Role == models.RolePicDivisi && (form.DivisiID == nil || *form.DivisiID == 0) {
+		return web.Invalid("divisi_id", "Divisi wajib dipilih untuk PIC Divisi.")
+	}
+	if form.Role != models.RolePicDivisi {
+		form.DivisiID = nil
 	}
 
-	if form.InstansiID == nil && form.DivisiID != nil {
-		if div, err := model.Find[models.Divisi](r, *form.DivisiID); err == nil {
-			instID := div.InstansiID
-			form.InstansiID = &instID
+	if form.DivisiID != nil {
+		div, err := model.Find[models.Divisi](r, *form.DivisiID)
+		if err != nil {
+			return web.Invalid("divisi_id", "Divisi tidak ditemukan.")
+		}
+		unchangedDivisi := target.DivisiID != nil && *target.DivisiID == *form.DivisiID
+		if !unchangedDivisi {
+			sierID, sierErr := actions.DefaultSIERInstansiID(r)
+			if sierErr != nil {
+				return web.Invalid("divisi_id", sierErr.Error())
+			}
+			if div.InstansiID != sierID {
+				return web.Invalid("divisi_id", "Divisi yang dipilih bukan bagian dari kawasan SIER aktif.")
+			}
+			if !div.IsActive {
+				return web.Invalid("divisi_id", "Divisi yang diarsipkan tidak dapat dipilih sebagai penugasan baru.")
+			}
 		}
 	}
+	// Preserve existing instansi_id on user update so editing attributes never changes region unintentionally.
+	form.InstansiID = target.InstansiID
 
 	if resp := validateDivisiBelongsToInstansi(r, form.InstansiID, form.DivisiID); resp != nil {
 		return resp
@@ -210,7 +330,6 @@ func Update(r *web.Request) *web.Response {
 	target.Name = form.Name
 	target.Email = form.Email
 	target.Role = form.Role
-	target.InstansiID = form.InstansiID
 	target.DivisiID = form.DivisiID
 	target.CanViewSensitive = form.CanViewSensitive
 	target.IsActive = form.IsActive
