@@ -248,6 +248,18 @@ function buildInitialRowEdits(rows: SubmissionRow[]): Record<number, Record<stri
     return out;
 }
 
+function rowEditsEqual(a?: Record<string, string>, b?: Record<string, string>): boolean {
+    const left = a ?? {};
+    const right = b ?? {};
+    const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+    for (const k of keys) {
+        if ((left[k] ?? '') !== (right[k] ?? '')) {
+            return false;
+        }
+    }
+    return true;
+}
+
 function isValidDateString(value: string): boolean {
     let year: number;
     let month: number;
@@ -476,6 +488,7 @@ export default function Show({
         if (!file) return;
 
         setReuploadError(null);
+        lastSavedRowIdRef.current = null;
         skipUnsavedPromptRef.current = true;
         router.post(
             `/submissions/${batch.id}/reupload`,
@@ -485,6 +498,7 @@ export default function Show({
                 preserveScroll: true,
                 onStart: () => setReuploading(true),
                 onSuccess: () => {
+                    prevInitialRowEditsRef.current = null;
                     setCurrentStep(2);
                 },
                 onError: (errors) => {
@@ -501,13 +515,38 @@ export default function Show({
     const mappingSectionRef = useRef<HTMLDivElement | null>(null);
     const rowRefs = useRef<Record<number, HTMLTableRowElement | null>>({});
     const skipUnsavedPromptRef = useRef(false);
+    const lastSavedRowIdRef = useRef<number | null>(null);
+    const prevInitialRowEditsRef = useRef<Record<number, Record<string, string>> | null>(null);
 
     useEffect(() => {
         setMapping(batch.column_mapping ?? {});
     }, [batch.column_mapping]);
 
     useEffect(() => {
-        setRowEdits(buildInitialRowEdits(rows));
+        const nextInitial = buildInitialRowEdits(rows);
+        const prevInitial = prevInitialRowEditsRef.current;
+        const savedRowId = lastSavedRowIdRef.current;
+
+        setRowEdits((prev) => {
+            if (!prevInitial) {
+                return nextInitial;
+            }
+            const merged: Record<number, Record<string, string>> = {};
+            for (const r of rows) {
+                if (r.id === savedRowId) {
+                    merged[r.id] = nextInitial[r.id] ?? {};
+                    continue;
+                }
+                const prevRow = prev[r.id];
+                const prevInitRow = prevInitial[r.id];
+                const hasLocalEdits = prevRow !== undefined && !rowEditsEqual(prevRow, prevInitRow);
+                merged[r.id] = hasLocalEdits ? prevRow : (nextInitial[r.id] ?? {});
+            }
+            return merged;
+        });
+
+        prevInitialRowEditsRef.current = nextInitial;
+        lastSavedRowIdRef.current = null;
     }, [rows]);
 
     const initialRowEdits = useMemo(() => buildInitialRowEdits(rows), [rows]);
@@ -977,12 +1016,14 @@ export default function Show({
 
     const saveSingleRow = (row: SubmissionRow) => {
         setSavingRowId(row.id);
+        lastSavedRowIdRef.current = row.id;
         runWithSkipPrompt(() => {
             router.put(
                 `/submissions/${batch.id}/rows/${row.id}`,
                 { raw_data: rowEdits[row.id] ?? {} },
                 {
                     preserveScroll: true,
+                    preserveState: true,
                     onSuccess: () => {
                         const prefix = `${row.id}:`;
                         setAppliedSuggestions((prev) => {
@@ -995,6 +1036,9 @@ export default function Show({
                             return next;
                         });
                     },
+                    onError: () => {
+                        lastSavedRowIdRef.current = null;
+                    },
                     onFinish: () => setSavingRowId(null),
                 },
             );
@@ -1003,6 +1047,7 @@ export default function Show({
 
     const confirmValuesAndNext = (advanceToStep4: boolean) => {
         setConfirmingValues(true);
+        lastSavedRowIdRef.current = null;
         const rowsPayload = rows.map((row) => ({
             id: row.id,
             data: rowEdits[row.id] ?? {},
@@ -1014,6 +1059,7 @@ export default function Show({
                 {
                     preserveScroll: true,
                     onSuccess: (page) => {
+                        prevInitialRowEditsRef.current = null;
                         const updatedBatch = (page.props as unknown as SubmissionsShowProps)?.batch;
                         if (advanceToStep4 && (!updatedBatch || updatedBatch.flagged_rows === 0)) {
                             setCurrentStep(4);
