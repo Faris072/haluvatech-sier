@@ -1,11 +1,16 @@
 package services
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"math"
+	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"app/models"
 )
@@ -23,6 +28,210 @@ type AISuggestionProvider interface {
 }
 
 type MockAIProvider struct{}
+
+const (
+	defaultGeminiModel   = "gemini-2.5-flash"
+	defaultGeminiBaseURL = "https://generativelanguage.googleapis.com/v1beta"
+	defaultGeminiTimeout = 12 * time.Second
+)
+
+// GeminiAIProvider suggests column mappings via Gemini using schema metadata only (F.2-safe).
+type GeminiAIProvider struct {
+	APIKey     string
+	Model      string
+	BaseURL    string
+	HTTPClient *http.Client
+	Fallback   *MockAIProvider
+}
+
+func (g *GeminiAIProvider) SuggestMappings(ctx context.Context, entityType string, unmappedHeaders []string, columns []models.DataDictionaryColumn) ([]AISuggestion, error) {
+	if len(unmappedHeaders) == 0 || len(columns) == 0 {
+		return nil, nil
+	}
+	apiKey := strings.TrimSpace(g.APIKey)
+	if apiKey == "" {
+		return g.fallback(ctx, entityType, unmappedHeaders, columns)
+	}
+
+	model := strings.TrimSpace(g.Model)
+	if model == "" {
+		model = defaultGeminiModel
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(g.BaseURL), "/")
+	if baseURL == "" {
+		baseURL = defaultGeminiBaseURL
+	}
+	client := g.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: defaultGeminiTimeout}
+	}
+
+	reqBody, err := json.Marshal(geminiGenerateRequest{
+		Contents: []geminiContent{{
+			Parts: []geminiPart{{Text: buildMappingPrompt(entityType, unmappedHeaders, columns)}},
+		}},
+		GenerationConfig: geminiGenerationConfig{
+			ResponseMimeType: "application/json",
+			Temperature:      0.1,
+		},
+	})
+	if err != nil {
+		return g.fallback(ctx, entityType, unmappedHeaders, columns)
+	}
+
+	endpoint := fmt.Sprintf("%s/models/%s:generateContent", baseURL, model)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(reqBody))
+	if err != nil {
+		return g.fallback(ctx, entityType, unmappedHeaders, columns)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-goog-api-key", apiKey)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return g.fallback(ctx, entityType, unmappedHeaders, columns)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return g.fallback(ctx, entityType, unmappedHeaders, columns)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return g.fallback(ctx, entityType, unmappedHeaders, columns)
+	}
+
+	suggestions, ok := parseGeminiSuggestions(body, unmappedHeaders, columns)
+	if !ok {
+		return g.fallback(ctx, entityType, unmappedHeaders, columns)
+	}
+	return suggestions, nil
+}
+
+func (g *GeminiAIProvider) fallback(ctx context.Context, entityType string, unmappedHeaders []string, columns []models.DataDictionaryColumn) ([]AISuggestion, error) {
+	if g.Fallback != nil {
+		return g.Fallback.SuggestMappings(ctx, entityType, unmappedHeaders, columns)
+	}
+	return (&MockAIProvider{}).SuggestMappings(ctx, entityType, unmappedHeaders, columns)
+}
+
+type geminiGenerateRequest struct {
+	Contents         []geminiContent        `json:"contents"`
+	GenerationConfig geminiGenerationConfig `json:"generationConfig"`
+}
+
+type geminiContent struct {
+	Parts []geminiPart `json:"parts"`
+}
+
+type geminiPart struct {
+	Text string `json:"text"`
+}
+
+type geminiGenerationConfig struct {
+	ResponseMimeType string  `json:"responseMimeType"`
+	Temperature      float64 `json:"temperature"`
+}
+
+type geminiGenerateResponse struct {
+	Candidates []struct {
+		Content struct {
+			Parts []geminiPart `json:"parts"`
+		} `json:"content"`
+	} `json:"candidates"`
+}
+
+func buildMappingPrompt(entityType string, unmappedHeaders []string, columns []models.DataDictionaryColumn) string {
+	type columnMeta struct {
+		ColumnKey    string `json:"column_key"`
+		DisplayLabel string `json:"display_label"`
+		DataType     string `json:"data_type"`
+		IsRequired   bool   `json:"is_required"`
+	}
+	colMeta := make([]columnMeta, 0, len(columns))
+	for _, col := range columns {
+		colMeta = append(colMeta, columnMeta{
+			ColumnKey:    col.ColumnKey,
+			DisplayLabel: col.DisplayLabel,
+			DataType:     string(col.DataType),
+			IsRequired:   col.IsRequired,
+		})
+	}
+	payload, _ := json.Marshal(struct {
+		EntityType      string       `json:"entity_type"`
+		UnmappedHeaders []string     `json:"unmapped_headers"`
+		TargetColumns   []columnMeta `json:"target_columns"`
+	}{
+		EntityType:      entityType,
+		UnmappedHeaders: unmappedHeaders,
+		TargetColumns:   colMeta,
+	})
+	return "Map each unmapped source header to at most one target column key using only the schema metadata below. " +
+		"Return a JSON array of objects with keys: source_header, target_column_key, confidence (0..1), reason (brief Indonesian explanation). " +
+		"Enforce 1-to-1 mapping and omit uncertain matches.\nMetadata:\n" + string(payload)
+}
+
+func parseGeminiSuggestions(body []byte, unmappedHeaders []string, columns []models.DataDictionaryColumn) ([]AISuggestion, bool) {
+	var resp geminiGenerateResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, false
+	}
+	if len(resp.Candidates) == 0 || len(resp.Candidates[0].Content.Parts) == 0 {
+		return nil, false
+	}
+
+	rawText := strings.TrimSpace(resp.Candidates[0].Content.Parts[0].Text)
+	rawText = strings.TrimPrefix(rawText, "```json")
+	rawText = strings.TrimPrefix(rawText, "```")
+	rawText = strings.TrimSuffix(rawText, "```")
+	rawText = strings.TrimSpace(rawText)
+
+	var parsed []AISuggestion
+	if err := json.Unmarshal([]byte(rawText), &parsed); err != nil {
+		return nil, false
+	}
+
+	validHeaders := make(map[string]bool, len(unmappedHeaders))
+	for _, h := range unmappedHeaders {
+		validHeaders[h] = true
+	}
+	validColumns := make(map[string]bool, len(columns))
+	for _, c := range columns {
+		validColumns[c.ColumnKey] = true
+	}
+
+	usedHeaders := make(map[string]bool, len(unmappedHeaders))
+	usedTargets := make(map[string]bool, len(columns))
+	out := make([]AISuggestion, 0, len(parsed))
+	for _, s := range parsed {
+		if !validHeaders[s.SourceHeader] || !validColumns[s.TargetColumnKey] {
+			continue
+		}
+		if usedHeaders[s.SourceHeader] || usedTargets[s.TargetColumnKey] {
+			continue
+		}
+		usedHeaders[s.SourceHeader] = true
+		usedTargets[s.TargetColumnKey] = true
+
+		conf := s.Confidence
+		if math.IsNaN(conf) || conf < 0 {
+			conf = 0
+		} else if conf > 1 {
+			conf = 1
+		}
+		out = append(out, AISuggestion{
+			SourceHeader:    s.SourceHeader,
+			TargetColumnKey: s.TargetColumnKey,
+			Confidence:      math.Round(conf*100) / 100,
+			Reason:          strings.TrimSpace(s.Reason),
+		})
+	}
+	if len(out) == 0 {
+		return nil, false
+	}
+	return out, true
+}
 
 var domainSynonyms = map[string][]string{
 	"npwp":        {"npwp"},
